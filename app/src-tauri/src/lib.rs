@@ -481,9 +481,16 @@ pub fn run() {
         ])
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_persisted_scope::init())
+        .plugin(tauri_plugin_http::init());
+
+    // shell/opener/dialog/sharekit/clipboard-manager/device-info have no
+    // HarmonyOS support upstream (dialog/clipboard-manager need a real
+    // mobile-plugin bridge; the others are simply unneeded for a first OHOS
+    // version -- see document/HarmonyOS_适配可行性评估.md).
+    #[cfg(not(target_env = "ohos"))]
+    let builder = builder
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_sharekit::init())
         .plugin(tauri_plugin_clipboard_manager::init())
