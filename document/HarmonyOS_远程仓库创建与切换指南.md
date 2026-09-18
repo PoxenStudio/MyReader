@@ -96,9 +96,25 @@ git commit -m "packages/tauri: switch to poxenstudio fork with HarmonyOS support
 
 ## 五、验证清单
 
-- [ ] `poxenstudio/tauri`、`poxenstudio/wry`、`poxenstudio/tao` 三个仓库已创建，`ohos-merge-eval`（或对应分支名）已推送
-- [ ] `packages/tauri/Cargo.toml` 的 `wry`/`tao` patch 改成指向 `poxenstudio` fork 的 git rev，不再是本地路径
-- [ ] `.gitmodules` 里 `packages/tauri` 的 URL 改成 `poxenstudio/tauri.git`
-- [ ] 重新跑一遍 `ops/harmony/hello-world` 的 `ohos build`，确认切换到远程 fork 后依然能产出 `.hap`（不再依赖 `ops/harmony/vendor/`）
-- [ ] `app/src-tauri` 的 Android / iOS / 桌面三端各打一次包，确认切换 `packages/tauri` 指向后没有引入回归
-- [ ] 确认没有把 `myreader-release-key.jks` 之类的敏感文件带进任何一次提交
+- [x] `poxenstudio/tauri`、`poxenstudio/wry`、`poxenstudio/tao` 三个仓库已创建，分支已推送（`tauri`: `ohos-merge-eval`；`wry`/`tao`: `feat/open-harmony-ohos-ability-pin`）
+- [x] `packages/tauri/Cargo.toml` 的 `wry`/`tao` patch 改成指向 `poxenstudio` fork 的 git rev，不再是本地路径
+- [x] `.gitmodules` 里 `packages/tauri` 的 URL 改成 `poxenstudio/tauri.git`（自建 Gitea 服务器地址）
+- [x] 重新跑一遍 `ops/harmony/hello-world` 的 `ohos build`，确认切换到远程 fork 后依然能产出 `.hap`（不再依赖 `ops/harmony/vendor/`）——已验证，`BUILD SUCCESSFUL`
+- [x] 桌面端 `cargo check` + 完整 debug 构建（含链接）已验证通过
+- [ ] Android / iOS 各打一次包，确认切换 `packages/tauri` 指向后没有引入回归——**还没做**，需要各自的完整工具链（iOS 需要 macOS + Xcode，本机没有）
+- [x] 确认没有把 `myreader-release-key.jks` 之类的敏感文件带进任何一次提交
+
+### 遇到的一个坑：本地未提交的修复不会被 `git push HEAD` 带上去
+
+推 `wry`/`tao` 到 `poxenstudio` fork 时第一次踩了个坑：`openharmony-ability` 的 commit 锁定补丁虽然已经写进了 `ops/harmony/vendor/wry`、`vendor/tao` 的 `Cargo.toml` 文件，但**只是工作区改动，没有 `git commit`**——`git push poxenstudio HEAD:...` 推的是上一个已提交的 commit，不包含这个修复，导致 `packages/tauri` 指向 fork 后又重新触发了同一个 `openharmony-ability` 断裂问题（`wry` 依赖 `webview` feature，但被 pin 的默认分支已经在重构里删掉了这个 feature）。教训：**改完 `ops/harmony/vendor/` 里的文件后，推到远程 fork 之前一定要先 `git status` 确认改动已经提交**，这两个目录容易被当成"临时草稿"而忘记提交。
+
+### 遇到的另一个坑：cargo 内置 git 客户端连不上自建 Gitea
+
+`cargo update`/`cargo build` 在解析 `wry`/`tao` 的 git 依赖时报 `Unable to exchange encryption keys`——cargo 内置的 libgit2/libssh2 不支持这台 Gitea 服务器用的 SSH 密钥交换算法，但系统自带的 `git`/`ssh` 命令能正常连接（`git push` 已经用它成功过）。解决方法是在项目根目录加了 `.cargo/config.toml`：
+
+```toml
+[net]
+git-fetch-with-cli = true
+```
+
+这会让 cargo 拉取 git 依赖时改用系统的 `git` 命令而不是内置库，是官方文档推荐的标准解法，不是本项目特有的 hack。
