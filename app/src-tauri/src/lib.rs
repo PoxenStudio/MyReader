@@ -463,6 +463,16 @@ pub fn run() {
             #[cfg(desktop)]
             spawn_fresh_browser::spawn_fresh_browser,
             nightly_update::verify_update_signature,
+            #[cfg(target_env = "ohos")]
+            ohos::db::ohos_db_open,
+            #[cfg(target_env = "ohos")]
+            ohos::db::ohos_db_execute,
+            #[cfg(target_env = "ohos")]
+            ohos::db::ohos_db_select,
+            #[cfg(target_env = "ohos")]
+            ohos::db::ohos_db_batch,
+            #[cfg(target_env = "ohos")]
+            ohos::db::ohos_db_close,
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             nightly_update::install_nightly_update,
         ])
@@ -479,7 +489,9 @@ pub fn run() {
     #[cfg(not(target_env = "ohos"))]
     let builder = builder.plugin(tauri_plugin_os::init());
     #[cfg(target_env = "ohos")]
-    let builder = builder.plugin(ohos::os_shim::init());
+    let builder = builder
+        .plugin(ohos::os_shim::init())
+        .manage(ohos::db::DbInstances::default());
 
     #[cfg(not(target_os = "android"))]
     let builder = builder.plugin(tauri_plugin_turso::init());

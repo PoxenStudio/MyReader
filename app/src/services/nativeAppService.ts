@@ -893,8 +893,18 @@ export class NativeAppService extends BaseAppService {
     opts?: DatabaseOpts,
   ): Promise<DatabaseService> {
     const fullPath = await this.resolveFilePath(path, base);
-    const { NativeDatabaseService } = await import('./database/nativeDatabaseService');
-    const db = await NativeDatabaseService.open(`sqlite:${fullPath}`, opts);
+    // turso_core has no OHOS target; that platform uses a standard SQLite
+    // engine instead (see document/HarmonyOS_适配可行性评估.md).
+    const db =
+      OS_TYPE === 'ohos'
+        ? await (await import('./database/harmonyDatabaseService')).HarmonyDatabaseService.open(
+            fullPath,
+            opts,
+          )
+        : await (await import('./database/nativeDatabaseService')).NativeDatabaseService.open(
+            `sqlite:${fullPath}`,
+            opts,
+          );
     const { migrate } = await import('./database/migrate');
     const { getMigrations } = await import('./database/migrations');
     await migrate(db, getMigrations(schema));

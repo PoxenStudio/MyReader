@@ -33,7 +33,7 @@ minisign-verify = "0.2"
 log = "0.4"
 thiserror = "2"
 walkdir = "2"
-tokio = { version = "1", features = ["fs"] }
+tokio = { version = "1", features = ["fs", "sync"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 futures-util = "0.3"
 futures = "0.3.31"
@@ -148,3 +148,8 @@ winreg = "0.52"
 
 [target.'cfg(target_os = "android")'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_env = "ohos")'.dependencies]
+# turso_core doesn't target OHOS; standard SQLite cross-compiles there without
+# issue (see document/HarmonyOS_适配可行性评估.md).
+rusqlite = { version = "0.32", features = ["bundled"] }
