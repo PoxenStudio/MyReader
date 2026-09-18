@@ -4,6 +4,9 @@ docker/.env
 # HarmonyOS research: local clones of upstream feat/open-harmony branches,
 # not submodules of record yet (see ops/harmony/README.md)
 /ops/harmony/vendor/
+# ...and the throwaway hello-world scaffold used to verify the toolchain
+# (stage 1 of document/HarmonyOS_阶段一任务清单.md) -- not myreader code.
+/ops/harmony/hello-world/
 
 # dependencies
 /node_modules
