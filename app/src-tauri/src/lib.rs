@@ -12,6 +12,9 @@ mod windows;
 #[cfg(target_os = "android")]
 mod android;
 
+#[cfg(target_env = "ohos")]
+mod ohos;
+
 use tauri::utils::config::BackgroundThrottlingPolicy;
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
@@ -468,16 +471,21 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
-        .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_sharekit::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_device_info::init());
 
+    #[cfg(not(target_env = "ohos"))]
+    let builder = builder.plugin(tauri_plugin_os::init());
+    #[cfg(target_env = "ohos")]
+    let builder = builder.plugin(ohos::os_shim::init());
+
     #[cfg(not(target_os = "android"))]
     let builder = builder.plugin(tauri_plugin_turso::init());
 
-    let builder = builder.plugin(tauri_plugin_native_bridge::init())
+    let builder = builder
+        .plugin(tauri_plugin_native_bridge::init())
         .plugin(tauri_plugin_native_tts::init())
         .plugin(tauri_plugin_webview_upgrade::init())
         // Serves local file byte-ranges to `RemoteFile` via `?path=&start=&end=`

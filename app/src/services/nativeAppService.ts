@@ -63,7 +63,11 @@ declare global {
   }
 }
 
-const OS_TYPE = osType();
+// `@tauri-apps/plugin-os` has no HarmonyOS type in its own union (the plugin
+// has no OHOS support upstream); the native side injects `'ohos'` into the
+// same global anyway (see src-tauri/src/ohos/os_shim.rs), so widen the type
+// here rather than at every comparison below.
+const OS_TYPE = osType() as ReturnType<typeof osType> | 'ohos';
 
 const safeDecodePath = (input: string) => {
   try {
@@ -544,29 +548,30 @@ const DIST_CHANNEL = (process.env['NEXT_PUBLIC_DIST_CHANNEL'] || 'readest') as D
 export class NativeAppService extends BaseAppService {
   fs = nativeFileSystem;
   override appPlatform = 'tauri' as AppPlatform;
-  override isAppDataSandbox = ['android', 'ios'].includes(OS_TYPE);
-  override isMobile = ['android', 'ios'].includes(OS_TYPE);
+  override isAppDataSandbox = ['android', 'ios', 'ohos'].includes(OS_TYPE);
+  override isMobile = ['android', 'ios', 'ohos'].includes(OS_TYPE);
   override isAndroidApp = OS_TYPE === 'android';
   override isIOSApp = OS_TYPE === 'ios';
   override isMacOSApp = OS_TYPE === 'macos';
   override isLinuxApp = OS_TYPE === 'linux';
   override isWindowsApp = OS_TYPE === 'windows';
-  override isMobileApp = ['android', 'ios'].includes(OS_TYPE);
+  override isMobileApp = ['android', 'ios', 'ohos'].includes(OS_TYPE);
   override isDesktopApp = ['macos', 'windows', 'linux'].includes(OS_TYPE);
   override isAppImage = Boolean(window.__MYBOOKS_IS_APPIMAGE);
   override isEink = Boolean(window.__MYBOOKS_IS_EINK);
   override hasTrafficLight = OS_TYPE === 'macos';
-  override hasWindow = !(OS_TYPE === 'ios' || OS_TYPE === 'android');
-  override hasWindowBar = !(OS_TYPE === 'ios' || OS_TYPE === 'android');
-  override hasContextMenu = !(OS_TYPE === 'ios' || OS_TYPE === 'android');
+  override hasWindow = !['ios', 'android', 'ohos'].includes(OS_TYPE);
+  override hasWindowBar = !['ios', 'android', 'ohos'].includes(OS_TYPE);
+  override hasContextMenu = !['ios', 'android', 'ohos'].includes(OS_TYPE);
   // No desktop platform draws a rounded, transparent window anymore: the Linux
   // window is opaque with square corners to avoid the WebKitGTK "turns
   // invisible while busy" bug (#3682).
   override hasRoundedWindow = false;
-  override hasSafeAreaInset = OS_TYPE === 'ios' || OS_TYPE === 'android';
+  override hasSafeAreaInset = ['ios', 'android', 'ohos'].includes(OS_TYPE);
   override hasHaptics = OS_TYPE === 'ios' || OS_TYPE === 'android';
   override hasUpdater =
     OS_TYPE !== 'ios' &&
+    OS_TYPE !== 'ohos' &&
     !process.env['NEXT_PUBLIC_DISABLE_UPDATER'] &&
     !window.__MYBOOKS_UPDATER_DISABLED;
   // orientation lock is not supported on iPad
