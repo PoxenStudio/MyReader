@@ -433,7 +433,6 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_websocket::init())
-        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_oauth::init())
         .invoke_handler(tauri::generate_handler![
             start_server,
@@ -473,6 +472,10 @@ pub fn run() {
             ohos::db::ohos_db_batch,
             #[cfg(target_env = "ohos")]
             ohos::db::ohos_db_close,
+            #[cfg(target_env = "ohos")]
+            ohos::process::ohos_exit,
+            #[cfg(target_env = "ohos")]
+            ohos::process::ohos_relaunch,
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             nightly_update::install_nightly_update,
         ])
@@ -492,6 +495,9 @@ pub fn run() {
     let builder = builder
         .plugin(ohos::os_shim::init())
         .manage(ohos::db::DbInstances::default());
+
+    #[cfg(not(target_env = "ohos"))]
+    let builder = builder.plugin(tauri_plugin_process::init());
 
     #[cfg(not(target_os = "android"))]
     let builder = builder.plugin(tauri_plugin_turso::init());

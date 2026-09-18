@@ -1,6 +1,6 @@
 import { getAllWindows, getCurrentWindow } from '@tauri-apps/api/window';
 import { emitTo, TauriEvent } from '@tauri-apps/api/event';
-import { exit } from '@tauri-apps/plugin-process';
+import { exit } from '@/utils/process';
 import { type as osType } from '@tauri-apps/plugin-os';
 import { eventDispatcher } from './event';
 

@@ -7,7 +7,7 @@ import {
   RiLoader2Line,
 } from 'react-icons/ri';
 import { documentDir, join } from '@tauri-apps/api/path';
-import { relaunch } from '@tauri-apps/plugin-process';
+import { relaunch } from '@/utils/process';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
