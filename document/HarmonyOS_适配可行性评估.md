@@ -193,7 +193,8 @@
 2. **阶段二（fork 合并评估）—— ✅ 已完成合并验证（2026-09-18），结论：可行，风险比预期低很多**：详见文末「[阶段二实施记录](#阶段二实施记录2026-09-18)」。核心结论——`readest/tauri` 相对 `tauri-apps/tauri` 官方 `dev` 分支的真实自定义补丁只有 5 个文件、68 行（Windows/iOS 相关的小特性，跟鸿蒙代码零交集），实际 `git merge tauri-apps/feat/open-harmony` 只冲突了 1 个文件，已解决并验证**合并后的 tauri 分支能完整编译出 `.hap`**。
 3. **阶段三（插件移植，按已确认优先级）—— 进行中（2026-09-18 起）**：`os`、`HarmonyDatabaseService`、`process`、`fs`、`http` 均已实现，详见文末「[阶段三实施记录](#阶段三实施记录2026-09-18)」。**关键发现：`fs`/`http` 的实际移植工作量远小于最初预估**——`http` 在鸿蒙目标上完全不需要改代码，`fs` 桌面实现只有 40 行、真正的读写逻辑是平台无关的公共代码，照抄一份就行，不是"参照 tauri/wry/tao 那种深度适配"级别的工作量。
    - ✅ 已实现：`os`（用一个极小的本地插件注入平台常量）、`HarmonyDatabaseService`（新写，标准 SQLite/`rusqlite`）、`process`（`exit` 直接可用，`relaunch` 暂时退化成 `exit(0)`，没找到鸿蒙侧重启 API）、`fs`（照抄 `desktop.rs` 加一个 `ohos.rs`）、`http`（零改动，仅需环境层面的空格路径规避）；
-   - 待实现：`websocket`（Edge TTS 流式朗读、mybooks 实时同步事件依赖它）、`native-bridge` 里的后台朗读音频子功能——按你的要求，这两项暂不影响核心阅读体验，先不做；
+   - ✅ **`websocket` 经排查确认零改动即可用**（跟 `http`/`persisted-scope` 一样，源码里没有任何平台专属代码，用 `hello-world` 实测交叉编译+打包成功），而且它在 `app/src-tauri/src/lib.rs` 里本来就是无条件注册的，不需要额外改代码——严格说这一项"已经能用"，只是还没有接入真实鸿蒙工程做端到端验证（Edge TTS 流式朗读、mybooks 实时同步事件依赖它，按优先级排在 `native-bridge` 后台朗读音频之前）；
+   - 待实现：`native-bridge` 里的后台朗读音频子功能——按你的要求暂不影响核心阅读体验，先不做；
    - 已确认不需要（第一版）：`opener`、`deep-link`、`haptics`、`sharekit`、`device-info`、`native-tts`、`turso`、`webview-upgrade`、`shell`（真的需要移动端原生桥接代码，且仅用于桌面更新器）；
    - 待定：`oauth`（桌面回环服务器，移动端是否完全走 deep-link 待确认）、`dialog`/`clipboard-manager`（源码里有 `mobile.rs`，需要真的写 ArkTS/NAPI 桥接才能用，先排除在鸿蒙构建之外）。
 4. 每个阶段结束时重新评估是否继续，因为上游（`tauri`/`wry`/`tao` 官方 OHOS 分支）仍在快速变化，工作量估算会随之调整；`plugins-workspace` 分支目前是空的，值得定期回去看一眼上游有没有开始动。
@@ -279,6 +280,6 @@
 
 ### 对本文档"待办工作量"判断的修正
 
-- **`fs`/`http` 不应该再和"需要自己从零做鸿蒙适配"的 `websocket`/`process`（relaunch 部分）归为一类**——它们的实际工作量接近"新增一个 40 行文件"和"零改动"，不是"深度平台移植"。
+- **`fs`/`http`/`websocket` 不应该再和"需要自己从零做鸿蒙适配"的 `process`（仅 relaunch 部分）归为一类**——`http`/`websocket`/`persisted-scope` 是零改动，`fs` 是"新增一个 40 行文件"，都不是"深度平台移植"级别的工作量。
 - 这也提示一个可以复用的排查方法：官方插件在鸿蒙上报错时，先看是不是真的缺平台实现（像 `fs` 那样，能在源码里直接找到 `#[cfg(target_os = "android")]`/`#[cfg(desktop)]` 之类的分支，鸿蒙那个分支缺失），还是环境/工具链问题（像 `http` 那次的路径空格）——后者往往被误判成"鸿蒙不兼容"，其实换个思路很快能绕过去。
-- `websocket` 插件目前还没有验证过是否属于"http 这一类"（零改动或小改动）还是"shell 这一类"（需要真的移动端桥接）——按你的要求这次先不做，但下次有空可以先用同样的 hello-world 实验方法验证一下，可能比预期的工作量更小。
+- **后续追加验证（同日）**：`websocket` 插件也用同样的 `hello-world` 实验方法测了一遍——源码里没有任何平台专属代码（跟 `persisted-scope` 一样），交叉编译到 `aarch64-unknown-linux-ohos` 直接打包成功，属于"http 这一类"（零改动）而不是"shell 这一类"。它在 `app/src-tauri/src/lib.rs` 里本来就是无条件注册的，代码层面不需要任何改动；`oauth` 插件（本地回环 HTTP 服务器）快速看了一眼源码，同样没有平台专属代码，大概率也是零改动，但这次没有实测验证。
