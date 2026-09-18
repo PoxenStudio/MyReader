@@ -190,7 +190,7 @@
 ## 六、建议的分阶段计划
 
 1. **阶段一（环境验证，本次已完成脚本部分 + 本地仓库克隆）**：详细任务拆分见 [`HarmonyOS_阶段一任务清单.md`](./HarmonyOS_阶段一任务清单.md)。简述：跑通 `ops/harmony/setup-env.ps1`，人工完成 Huawei 账号注册 + DevEco Studio/SDK 安装，在本地已克隆的 `ops/harmony/vendor/tauri`（`feat/open-harmony` 分支）里编译出带 `open-harmony` 子命令的 `cargo-tauri`，用它给一个全新的空白 demo（不是 myreader 代码）跑 `open-harmony init/build`，验证能在本机打出 `.hap` 并装到模拟器。这一步**不涉及本项目代码**，只验证工具链；用到的 6 个上游子仓库本阶段只在本地开发，不回到 myreader 项目仓库（见第四节）。
-2. **阶段二（fork 合并评估）**：对比 `readest/tauri`（`packages/tauri`，本项目当前依赖）与本地 `ops/harmony/vendor/tauri` 的 `feat/open-harmony` 分支的 diff，评估 rebase 成本；`tauri-plugin-fs` 同理对比 `packages/tauri-plugins` 与官方 fork。这一步决定要不要在 GitHub 上建正式 fork、要不要切换 submodule 指向。
+2. **阶段二（fork 合并评估）—— ✅ 已完成合并验证（2026-09-18），结论：可行，风险比预期低很多**：详见文末「[阶段二实施记录](#阶段二实施记录2026-09-18)」。核心结论——`readest/tauri` 相对 `tauri-apps/tauri` 官方 `dev` 分支的真实自定义补丁只有 5 个文件、68 行（Windows/iOS 相关的小特性，跟鸿蒙代码零交集），实际 `git merge tauri-apps/feat/open-harmony` 只冲突了 1 个文件，已解决并验证**合并后的 tauri 分支能完整编译出 `.hap`**。
 3. **阶段三（插件移植，按已确认优先级）**：
    - 必需：`fs`、`http`、`os`、`websocket`、`process` —— 这四个官方插件**没有任何上游 OHOS 工作**（`plugins-workspace` 的 `feat/open-harmony` 分支是空的），需要参照 `tauri`/`wry`/`tao` 的鸿蒙适配方式自己动手；
    - 必需：新写 `HarmonyDatabaseService`（标准 SQLite，替代 turso）；
@@ -231,3 +231,26 @@
 - **阶段一（工具链验证）不受影响**：验证的是"能不能编译出 `open-harmony` 版 `cargo-tauri` 并跑通 hello world"，跟插件生态成熟度无关，仍然是当前唯一该做的下一步。
 - **阶段三（插件移植）的优先级列表不需要改**，但 `native-bridge` 细化拆分时应该去看一眼 `openharmony-ability` 的 `plugin-window`/`plugin-app-control`/`plugin-files` 能不能直接拿来用，而不是从零手写 NAPI 绑定——这是新增的一个可以省力气的地方，值得在阶段三开始前再看一眼 `openharmony-ability` 是否发布了正式 `1.0.0`（目前是 `1.0.0-beta.0`）。
 - **建议下次复核周期**：`plugins-workspace` 之前两个月只有一次无实质内容的 force-push，`openharmony-ability` 反而是变化最大的仓库，说明鸿蒙生态的活跃度更多在社区桥接层而不是 Tauri 官方插件层——下次复核可以间隔 1-2 个月，重点盯 `plugins-workspace`（一旦真的开始动 `fs`/`http` 就是本方案最大的利好）和 `openharmony-ability` 的正式 1.0 发布。
+
+## 阶段二实施记录（2026-09-18）
+
+阶段一验证通过（见阶段一任务清单文档）当天直接推进了阶段二：评估 `readest/tauri`（`packages/tauri` submodule）能否与官方 `feat/open-harmony` 合并。
+
+### 关键发现：readest 的自定义补丁比想象中小得多
+
+用 `git merge-base` 找到 `packages/tauri` 当前锁定的 commit（`readest-2.11` 分支）与 `tauri-apps/tauri` 官方 `dev` 分支的真实分叉点（`aebf38c8`，2026-07-11），再对比发现：**readest 相对官方 `dev` 分支的自定义改动只有 5 个文件、净增 68 行**——NSIS 安装包罗马尼亚语翻译、Windows 无边框窗口缩放（`undecorated_resizing.rs`）、iOS 隐藏 Home 指示条、一处 `event/mod.rs` 小改动。此前"要先确认两边 diff 是否冲突"的顾虑，基于这个结果可以判断风险很低——这些改动全部是桌面/iOS 相关，和鸿蒙代码路径没有交集。
+
+### 实测合并结果
+
+在本地 `packages/tauri` 里新建分支 `ohos-merge-eval`，执行 `git merge tauri-apps/feat/open-harmony`：
+- `crates/tauri-runtime-wry/src/lib.rs`：自动合并成功，无需人工干预。
+- `crates/tauri-runtime-wry/src/undecorated_resizing.rs`：唯一冲突。原因是 readest 和上游 `dev` 分支各自独立重写了同一个 Linux GTK 无边框缩放函数；由于整个文件在 `target_env = "ohos"` 时会被完全排除编译，冲突与鸿蒙适配本身无关，处理方式是保留 readest 的版本、补上 `not(target_env = "ohos")` 这一个 cfg 条件。
+
+在这份合并出来的分支上编译 `tauri-cli`（含 `ohos` 子命令）成功，并且——把 `ops/harmony/hello-world` 的依赖从 `ops/harmony/vendor/tauri` 切到这份合并分支后——**完整走完 `ohos build` 全流程，产出了 `.hap`**，验证了合并结果真实可用，不只是文本上没有冲突标记。过程中额外发现：合并进来的 `packages/tauri` 里 `crates/tauri`、`crates/tauri-runtime` 的 `openharmony-ability` 依赖同样没锁定 commit，撞上了阶段一记录过的同一个 8 月 5 日破坏性重构，补了同样的 `rev` 锁定。
+
+### 当前状态与待你决定的事
+
+- 所有改动目前只存在于 `packages/tauri` 这个 submodule 自己的本地 git 历史里（分支 `ohos-merge-eval`），**没有推送到任何远程**，myreader 主仓库的 submodule 指针也没有改动——避免了"别人 clone 之后 submodule 拉不到 commit"的问题。
+- `packages/tauri` 的 `[patch.crates-io]` 里 `wry`/`tao` 目前指向本地路径 `ops/harmony/vendor/wry`/`vendor/tao`（因为只有这两份本地副本打了 `openharmony-ability` 的锁定补丁，上游 `feat/open-harmony` 分支本身没有），这只是验证阶段的权宜写法，不能直接推送使用。
+- **需要你决定**：要不要把这次合并推到 GitHub 上（推到 `readest/tauri` 需要该仓库的写权限；更规范的做法是先建 `poxenstudio/tauri`、`poxenstudio/wry`、`poxenstudio/tao` 三个正式 fork，把 `wry`/`tao` 的 `openharmony-ability` 锁定补丁也提交上去，再把 `packages/tauri` 的 `[patch.crates-io]` 从本地路径改成指向这些 fork 的 git rev）。这一步涉及创建/推送到外部仓库，我没有替你做。
+- 阶段三（插件移植）现在有了一个已验证可用的 tauri 分支作为地基，理论上可以随时启动，不再卡在"fork 能不能合并"这个不确定性上。
