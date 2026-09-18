@@ -9,7 +9,7 @@
 | `poxenstudio/tauri` | `readest/tauri`（推荐）或 `tauri-apps/tauri` | 存放本地 `packages/tauri` 里的 `ohos-merge-eval` 分支（readest 补丁 + 官方鸿蒙支持 + `openharmony-ability` commit 锁定） | 必须 |
 | `poxenstudio/wry` | `tauri-apps/wry` | 存放本地 `ops/harmony/vendor/wry` 里打了 `openharmony-ability` 锁定补丁的版本 | 必须 |
 | `poxenstudio/tao` | `tauri-apps/tao` | 同上，存放 `ops/harmony/vendor/tao` 的锁定补丁版本 | 必须 |
-| `poxenstudio/tauri-plugins-workspace` | `readest/tauri-plugins-workspace`（`packages/tauri-plugins`） | 存放 `packages/tauri-plugins` 里的 `ohos-fs-support` 分支（给 `tauri-plugin-fs` 加了鸿蒙支持，见可行性评估文档「阶段三实施记录」） | **现在就需要**（阶段三已经用到了，之前写"阶段三再说"已经过时） |
+| `poxenstudio/tauri-plugins-workspace` | `readest/tauri-plugins-workspace`（`packages/tauri-plugins`） | 存放 `packages/tauri-plugins` 里的 `ohos-fs-support` 分支（给 `tauri-plugin-fs` 加了鸿蒙支持，见可行性评估文档「阶段三实施记录」） | ✅ 已创建、已推送、submodule 已切换 |
 
 为什么必须建这三个（而不是继续用本地路径）：`packages/tauri` 当前的 `[patch.crates-io]` 里 `wry`/`tao` 写的是本地路径 `ops/harmony/vendor/wry`/`vendor/tao`，这两个目录本身在 `.gitignore` 里被排除、不受版本控制——只要换一台机器、或者这两个目录被清理，构建就会失效。改成指向真实 fork 的 git commit 之后才是可以长期依赖、可以分享给其他人的状态。
 
@@ -128,8 +128,8 @@ git commit -m "packages/tauri-plugins: switch to poxenstudio fork with OHOS fs s
 - [x] 桌面端 `cargo check` + 完整 debug 构建（含链接）已验证通过
 - [ ] Android / iOS 各打一次包，确认切换 `packages/tauri` 指向后没有引入回归——**还没做**，需要各自的完整工具链（iOS 需要 macOS + Xcode，本机没有）
 - [x] 确认没有把 `myreader-release-key.jks` 之类的敏感文件带进任何一次提交
-- [ ] `poxenstudio/tauri-plugins-workspace` 仓库已创建，`ohos-fs-support` 分支已推送——**还没做**，`packages/tauri-plugins` 目前只在本地新分支上，没推送到任何远程
-- [ ] `.gitmodules` 里 `packages/tauri-plugins` 的 URL 改成 `poxenstudio/tauri-plugins-workspace.git`——**还没做**
+- [x] `poxenstudio/tauri-plugins-workspace` 仓库已创建，`ohos-fs-support` 分支已推送
+- [x] `.gitmodules` 里 `packages/tauri-plugins` 的 URL 改成 `poxenstudio/tauri-plugins-workspace.git`，submodule 已切到该分支，桌面端 `cargo check` 验证通过
 
 ### 遇到的一个坑：本地未提交的修复不会被 `git push HEAD` 带上去
 
