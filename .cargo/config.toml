@@ -1,0 +1,6 @@
+# poxenstudio/wry and poxenstudio/tao (used by packages/tauri's
+# [patch.crates-io] for HarmonyOS support) are hosted on a private Gitea
+# server whose SSH key exchange isn't supported by cargo's bundled libgit2.
+# Shelling out to the system git/ssh (already working) avoids that.
+[net]
+git-fetch-with-cli = true
