@@ -24,7 +24,7 @@
 gh repo fork readest/tauri --org poxenstudio --clone=false
 
 cd packages/tauri
-git remote add poxenstudio https://github.com/poxenstudio/tauri.git
+git remote add poxenstudio ssh://git@192.168.31.102:8222/POXEN/tauri.git
 git push poxenstudio ohos-merge-eval:ohos-merge-eval
 ```
 
@@ -34,7 +34,7 @@ git push poxenstudio ohos-merge-eval:ohos-merge-eval
 gh repo fork tauri-apps/wry --org poxenstudio --clone=false
 
 cd ops/harmony/vendor/wry
-git remote add poxenstudio https://github.com/poxenstudio/wry.git
+git remote add poxenstudio ssh://git@192.168.31.102:8222/POXEN/wry.git
 git push poxenstudio HEAD:feat/open-harmony-ohos-ability-pin
 ```
 
@@ -44,7 +44,7 @@ git push poxenstudio HEAD:feat/open-harmony-ohos-ability-pin
 gh repo fork tauri-apps/tao --org poxenstudio --clone=false
 
 cd ops/harmony/vendor/tao
-git remote add poxenstudio https://github.com/poxenstudio/tao.git
+git remote add poxenstudio ssh://git@192.168.31.102:8222/POXEN/tao.git
 git push poxenstudio HEAD:feat/open-harmony-ohos-ability-pin
 ```
 
@@ -62,8 +62,8 @@ tao = { path = "../../ops/harmony/vendor/tao" }
 改成：
 
 ```toml
-wry = { git = "https://github.com/poxenstudio/wry.git", rev = "<第二步推送后的 wry commit hash>" }
-tao = { git = "https://github.com/poxenstudio/tao.git", rev = "<第二步推送后的 tao commit hash>" }
+wry = { git = "ssh://git@192.168.31.102:8222/POXEN/wry.git", rev = "<第二步推送后的 wry commit hash>" }
+tao = { git = "ssh://git@192.168.31.102:8222/POXEN/tao.git", rev = "<第二步推送后的 tao commit hash>" }
 ```
 
 改完在 `packages/tauri` 目录下跑一遍 `cargo update -p wry -p tao`，确认能正常解析，然后提交这个改动到 `ohos-merge-eval` 分支并再推一次：
@@ -80,7 +80,7 @@ git push poxenstudio ohos-merge-eval:ohos-merge-eval
 `packages/tauri` 这个 submodule 目前在 `.gitmodules` 里指向 `readest/tauri.git`。因为 `ohos-merge-eval` 分支现在推的是 `poxenstudio/tauri`，需要把 submodule 的 URL 也改过去：
 
 ```powershell
-git config -f .gitmodules submodule.packages/tauri.url https://github.com/poxenstudio/tauri.git
+git config -f .gitmodules submodule.packages/tauri.url ssh://git@192.168.31.102:8222/POXEN/tauri.git
 git submodule sync packages/tauri
 
 cd packages/tauri
