@@ -6,7 +6,7 @@
 	url = ssh://git@192.168.31.102:8222/POXEN/tauri.git
 [submodule "packages/tauri-plugins"]
 	path = packages/tauri-plugins
-	url = https://github.com/readest/tauri-plugins-workspace.git
+	url = ssh://git@192.168.31.102:8222/POXEN/tauri-plugins-workspace.git
 [submodule "packages/simplecc-wasm"]
 	path = packages/simplecc-wasm
 	url = https://github.com/readest/simplecc-wasm.git
