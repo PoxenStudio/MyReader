@@ -191,12 +191,11 @@
 
 1. **阶段一（环境验证，本次已完成脚本部分 + 本地仓库克隆）**：详细任务拆分见 [`HarmonyOS_阶段一任务清单.md`](./HarmonyOS_阶段一任务清单.md)。简述：跑通 `ops/harmony/setup-env.ps1`，人工完成 Huawei 账号注册 + DevEco Studio/SDK 安装，在本地已克隆的 `ops/harmony/vendor/tauri`（`feat/open-harmony` 分支）里编译出带 `open-harmony` 子命令的 `cargo-tauri`，用它给一个全新的空白 demo（不是 myreader 代码）跑 `open-harmony init/build`，验证能在本机打出 `.hap` 并装到模拟器。这一步**不涉及本项目代码**，只验证工具链；用到的 6 个上游子仓库本阶段只在本地开发，不回到 myreader 项目仓库（见第四节）。
 2. **阶段二（fork 合并评估）—— ✅ 已完成合并验证（2026-09-18），结论：可行，风险比预期低很多**：详见文末「[阶段二实施记录](#阶段二实施记录2026-09-18)」。核心结论——`readest/tauri` 相对 `tauri-apps/tauri` 官方 `dev` 分支的真实自定义补丁只有 5 个文件、68 行（Windows/iOS 相关的小特性，跟鸿蒙代码零交集），实际 `git merge tauri-apps/feat/open-harmony` 只冲突了 1 个文件，已解决并验证**合并后的 tauri 分支能完整编译出 `.hap`**。
-3. **阶段三（插件移植，按已确认优先级）**：
-   - 必需：`fs`、`http`、`os`、`websocket`、`process` —— 这四个官方插件**没有任何上游 OHOS 工作**（`plugins-workspace` 的 `feat/open-harmony` 分支是空的），需要参照 `tauri`/`wry`/`tao` 的鸿蒙适配方式自己动手；
-   - 必需：新写 `HarmonyDatabaseService`（标准 SQLite，替代 turso）；
-   - 必需：`native-bridge` 里的后台朗读音频子功能；
-   - 已确认不需要（第一版）：`opener`、`deep-link`、`haptics`、`sharekit`、`device-info`、`native-tts`、`turso`、`webview-upgrade`；
-   - 待定：`oauth`（桌面回环服务器，移动端是否完全走 deep-link 待确认）、`dialog`（是否照搬移动端绕过方案）。
+3. **阶段三（插件移植，按已确认优先级）—— 进行中（2026-09-18 起）**：`os`、`HarmonyDatabaseService`、`process`、`fs`、`http` 均已实现，详见文末「[阶段三实施记录](#阶段三实施记录2026-09-18)」。**关键发现：`fs`/`http` 的实际移植工作量远小于最初预估**——`http` 在鸿蒙目标上完全不需要改代码，`fs` 桌面实现只有 40 行、真正的读写逻辑是平台无关的公共代码，照抄一份就行，不是"参照 tauri/wry/tao 那种深度适配"级别的工作量。
+   - ✅ 已实现：`os`（用一个极小的本地插件注入平台常量）、`HarmonyDatabaseService`（新写，标准 SQLite/`rusqlite`）、`process`（`exit` 直接可用，`relaunch` 暂时退化成 `exit(0)`，没找到鸿蒙侧重启 API）、`fs`（照抄 `desktop.rs` 加一个 `ohos.rs`）、`http`（零改动，仅需环境层面的空格路径规避）；
+   - 待实现：`websocket`（Edge TTS 流式朗读、mybooks 实时同步事件依赖它）、`native-bridge` 里的后台朗读音频子功能——按你的要求，这两项暂不影响核心阅读体验，先不做；
+   - 已确认不需要（第一版）：`opener`、`deep-link`、`haptics`、`sharekit`、`device-info`、`native-tts`、`turso`、`webview-upgrade`、`shell`（真的需要移动端原生桥接代码，且仅用于桌面更新器）；
+   - 待定：`oauth`（桌面回环服务器，移动端是否完全走 deep-link 待确认）、`dialog`/`clipboard-manager`（源码里有 `mobile.rs`，需要真的写 ArkTS/NAPI 桥接才能用，先排除在鸿蒙构建之外）。
 4. 每个阶段结束时重新评估是否继续，因为上游（`tauri`/`wry`/`tao` 官方 OHOS 分支）仍在快速变化，工作量估算会随之调整；`plugins-workspace` 分支目前是空的，值得定期回去看一眼上游有没有开始动。
 
 本文档不包含阶段一之后的具体实现，待阶段一验证结果出来后再规划详细任务拆分。
@@ -254,3 +253,32 @@
 - `packages/tauri` 的 `[patch.crates-io]` 里 `wry`/`tao` 目前指向本地路径 `ops/harmony/vendor/wry`/`vendor/tao`（因为只有这两份本地副本打了 `openharmony-ability` 的锁定补丁，上游 `feat/open-harmony` 分支本身没有），这只是验证阶段的权宜写法，不能直接推送使用。
 - **需要你决定**：要不要把这次合并推到 GitHub 上（推到 `readest/tauri` 需要该仓库的写权限；更规范的做法是先建 `poxenstudio/tauri`、`poxenstudio/wry`、`poxenstudio/tao` 三个正式 fork，把 `wry`/`tao` 的 `openharmony-ability` 锁定补丁也提交上去，再把 `packages/tauri` 的 `[patch.crates-io]` 从本地路径改成指向这些 fork 的 git rev）。这一步涉及创建/推送到外部仓库，我没有替你做。
 - 阶段三（插件移植）现在有了一个已验证可用的 tauri 分支作为地基，理论上可以随时启动，不再卡在"fork 能不能合并"这个不确定性上。
+
+## 阶段三实施记录（2026-09-18）
+
+阶段二完成当天直接推进了阶段三，按"os → HarmonyDatabaseService → process → fs/http"的顺序做，全部实现在 `app/src-tauri/src/ohos/` 这个新模块下（`os_shim.rs`、`db.rs`、`process.rs`），前端对应新增/修改了少量文件。
+
+### os、HarmonyDatabaseService、process：按预期完成
+
+- **`os`**：`tauri-plugin-os` 官方鸿蒙分支是空的，不做真移植，用一个只有 `js_init_script` 的极小本地插件在 `target_env = "ohos"` 时注入和官方插件同名的 `window.__TAURI_OS_PLUGIN_INTERNALS__` 全局对象，前端 `type()`/`arch()` 调用完全不用改。同步给 `nativeAppService.ts` 里依赖 `OS_TYPE` 的 `isMobile`/`isAppDataSandbox`/`hasSafeAreaInset`/`hasUpdater` 等平台判定加上了 `ohos` 分类。
+- **`HarmonyDatabaseService`**：`turso_core` 没有鸿蒙目标支持，改用标准 SQLite（`rusqlite`，`bundled` feature 自带编译 C 源码）。新写了 5 个 Tauri command（open/execute/select/batch/close），JSON↔SQL 值转换（尤其 blob 编码）对齐了 `tauri-plugin-turso` 的既有约定，保证两个引擎在 `select()` 返回值上形状一致。
+- **`process`**：`exit(code)` 直接用 `std::process::exit`。`relaunch()` 目前没找到任何鸿蒙侧"重启当前 ability"的 API（`openharmony-ability` 的 app-control 插件也只有 `terminate`），先做成 `exit(0)` 的兜底，用户需要手动重新打开——这是已知限制，记在代码注释里。
+
+这三项都无法在真实鸿蒙目标上跑通编译验证（`app/src-tauri` 当时还没打通完整的鸿蒙编译链），验证方式是：临时把 `#[cfg(target_env = "ohos")]` 替换成 `#[cfg(all())]`（强制启用）在桌面目标上跑 `cargo check` + `clippy`，确认 Rust 语法/类型/逻辑正确，再恢复真实门槛；桌面构建全程不受影响。
+
+### fs / http：关键发现——实际工作量比预估小得多
+
+这是本次阶段三最重要的发现。最初评估（第三节）认为 `fs`/`http` 和 `websocket`/`process`/`os` 一样"没有任何上游 OHOS 工作，需要参照 `tauri`/`wry`/`tao` 的鸿蒙适配方式自己动手"，暗示的工作量级别接近"给一个网络/文件系统库整体做平台移植"。实测下来**并不是这样**：
+
+1. 用 `ops/harmony/hello-world` 直接把 `tauri-plugin-http = "2"`（官方 crates.io 版本）加进依赖、注册插件，交叉编译到 `aarch64-unknown-linux-ohos`——**一次编译错误都没有，直接过了**。唯一挡路的是一个和鸿蒙完全无关的环境问题：`ohrs` 拼接 C 编译器 `-I` 参数时没有给带空格的路径加引号（这台机器 DevEco Studio 装在 `Program Files` 下），导致 `ring`（`reqwest`/`rustls` 的传递依赖）的 C 代码编译失败。用 `New-Item -ItemType Junction` 建一个不含空格的目录联接（`D:\DevEcoStudio` → `D:\Program Files\Huawei\DevEco Studio`）绕过后，`http` 插件完整编译通过。
+2. `tauri-plugin-fs` 确实有编译错误——但根因不是"逻辑需要重写"，而是这个 crate 的 `Fs<R>` 结构体只在 `android`/`desktop`/`ios` 三个平台模块里定义，鸿蒙压根没有对应模块可用。读了源码才发现，**桌面版 `desktop.rs` 只有 40 行**：一个 `Fs<R>` 元组结构体，加一个 `open()` 方法把路径转换成 `std::fs::File`。真正的读写/`mkdir`/`readDir`/`copy`/`remove`/`stat` 全部 1885 行逻辑在 `commands.rs` 里，是完全平台无关的公共代码，只是调用 `Fs<R>::open()` 或直接用 `std::fs`。鸿蒙有正常的 POSIX 文件系统访问（不像 Android 需要 SAF/content-URI 那一套间接层，也不像 iOS 需要 security-scoped resource），所以鸿蒙版 `ohos.rs` 可以**逐字照抄 `desktop.rs`**，只改了错误提示文案。
+3. `tauri-plugin-persisted-scope` 同样零改动即可用（这个插件本来就没有任何平台专属代码）。
+4. `tauri-plugin-shell` **确实需要真的移动端桥接代码**：它的 `mobile` cfg 分支（鸿蒙会命中，因为 `mobile = target_os=="ios" || target_os=="android" || target_env=="ohos"`）依赖一个当前并不完整的 handle 类型，编译报"cannot find value `handle`"和重复定义 `open` 两个错误。好在 `shell` 插件在本项目里只给桌面更新器的"执行安装命令"用（`UpdaterWindow.tsx` 里的 `Command`），而 `hasUpdater` 在鸿蒙上已经是 `false`（`os` 插件那次改动定的），这条 UI 路径鸿蒙上根本不会渲染，直接排除这个插件不影响功能。
+
+改动落地：给 `packages/tauri-plugins/plugins/fs`（myreader 自己的 fork，`packages/tauri` 同款操作模式）加了 `ohos.rs` + `lib.rs` 里的 `#[cfg(target_env = "ohos")]` 分支，提交在该 submodule 本地新分支 `ohos-fs-support` 里（还没推送/没切换 myreader 的 submodule 指针，跟 `packages/tauri` 当初的处理方式一致）。`app/src-tauri/src/lib.rs` 原来 `fs`/`http`/`persisted-scope`/`shell`/`opener`/`dialog`/`sharekit`/`clipboard-manager`/`device-info` 九个插件绑在同一条 `.plugin(...)` 链上，拆成了两条：`fs`/`http`/`persisted-scope` 无条件启用，其余六个整体 `#[cfg(not(target_env = "ohos"))]`（`dialog`/`clipboard-manager` 源码里也有 `mobile.rs`，同样需要真实 NAPI 桥接才能在鸿蒙上用，先跟着排除）。用 `ops/harmony/hello-world` 实测这三个插件一起编译打包出了 `.hap`。
+
+### 对本文档"待办工作量"判断的修正
+
+- **`fs`/`http` 不应该再和"需要自己从零做鸿蒙适配"的 `websocket`/`process`（relaunch 部分）归为一类**——它们的实际工作量接近"新增一个 40 行文件"和"零改动"，不是"深度平台移植"。
+- 这也提示一个可以复用的排查方法：官方插件在鸿蒙上报错时，先看是不是真的缺平台实现（像 `fs` 那样，能在源码里直接找到 `#[cfg(target_os = "android")]`/`#[cfg(desktop)]` 之类的分支，鸿蒙那个分支缺失），还是环境/工具链问题（像 `http` 那次的路径空格）——后者往往被误判成"鸿蒙不兼容"，其实换个思路很快能绕过去。
+- `websocket` 插件目前还没有验证过是否属于"http 这一类"（零改动或小改动）还是"shell 这一类"（需要真的移动端桥接）——按你的要求这次先不做，但下次有空可以先用同样的 hello-world 实验方法验证一下，可能比预期的工作量更小。

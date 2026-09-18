@@ -9,7 +9,7 @@
 | `poxenstudio/tauri` | `readest/tauri`（推荐）或 `tauri-apps/tauri` | 存放本地 `packages/tauri` 里的 `ohos-merge-eval` 分支（readest 补丁 + 官方鸿蒙支持 + `openharmony-ability` commit 锁定） | 必须 |
 | `poxenstudio/wry` | `tauri-apps/wry` | 存放本地 `ops/harmony/vendor/wry` 里打了 `openharmony-ability` 锁定补丁的版本 | 必须 |
 | `poxenstudio/tao` | `tauri-apps/tao` | 同上，存放 `ops/harmony/vendor/tao` 的锁定补丁版本 | 必须 |
-| `poxenstudio/tauri-plugins-workspace` | `readest/tauri-plugins-workspace`（`packages/tauri-plugins`） | 阶段三要给 `fs`/`http`/`os`/`websocket`/`process` 加鸿蒙支持时才需要，现在可以先不建 | 阶段三再说 |
+| `poxenstudio/tauri-plugins-workspace` | `readest/tauri-plugins-workspace`（`packages/tauri-plugins`） | 存放 `packages/tauri-plugins` 里的 `ohos-fs-support` 分支（给 `tauri-plugin-fs` 加了鸿蒙支持，见可行性评估文档「阶段三实施记录」） | **现在就需要**（阶段三已经用到了，之前写"阶段三再说"已经过时） |
 
 为什么必须建这三个（而不是继续用本地路径）：`packages/tauri` 当前的 `[patch.crates-io]` 里 `wry`/`tao` 写的是本地路径 `ops/harmony/vendor/wry`/`vendor/tao`，这两个目录本身在 `.gitignore` 里被排除、不受版本控制——只要换一台机器、或者这两个目录被清理，构建就会失效。改成指向真实 fork 的 git commit 之后才是可以长期依赖、可以分享给其他人的状态。
 
@@ -48,7 +48,17 @@ git remote add poxenstudio ssh://git@192.168.31.102:8222/POXEN/tao.git
 git push poxenstudio HEAD:feat/open-harmony-ohos-ability-pin
 ```
 
-推送完成后，记下三个仓库里实际的 commit hash（`git rev-parse HEAD`），下一步要用。
+### 4. `poxenstudio/tauri-plugins-workspace`（阶段三新增，给 `fs` 加了鸿蒙支持）
+
+```powershell
+gh repo fork readest/tauri-plugins-workspace --org poxenstudio --clone=false
+
+cd packages/tauri-plugins
+git remote add poxenstudio ssh://git@192.168.31.102:8222/POXEN/tauri-plugins-workspace.git
+git push poxenstudio ohos-fs-support:ohos-fs-support
+```
+
+推送完成后，记下四个仓库里实际的 commit hash（`git rev-parse HEAD`），下一步要用。
 
 ## 三、把 `packages/tauri` 的补丁从本地路径改成指向 fork
 
@@ -92,7 +102,22 @@ git add .gitmodules packages/tauri
 git commit -m "packages/tauri: switch to poxenstudio fork with HarmonyOS support merged in"
 ```
 
-**这一步之前务必确认**：`app/src-tauri` 现有的 Android/iOS/桌面构建在切换后仍然正常——`ohos-merge-eval` 分支比 readest 当前 pin 的 commit新了不少（合并进了 tauri-apps `dev` 分支 2026-07-11 到之后的一堆改动），理论上兼容，但没有实际跑过 myreader 自己的构建验证过，建议切换后在本地把 Android/iOS/桌面各打一次包确认没有回归，再推送到 `dev/harmony` 分支。
+`packages/tauri-plugins` 同理，改成指向 `poxenstudio/tauri-plugins-workspace`：
+
+```powershell
+git config -f .gitmodules submodule.packages/tauri-plugins.url ssh://git@192.168.31.102:8222/POXEN/tauri-plugins-workspace.git
+git submodule sync packages/tauri-plugins
+
+cd packages/tauri-plugins
+git fetch poxenstudio ohos-fs-support
+git checkout poxenstudio/ohos-fs-support
+cd ..
+
+git add .gitmodules packages/tauri-plugins
+git commit -m "packages/tauri-plugins: switch to poxenstudio fork with OHOS fs support"
+```
+
+**这一步之前务必确认**：`app/src-tauri` 现有的 Android/iOS/桌面构建在切换后仍然正常——`ohos-merge-eval` 分支比 readest 当前 pin 的 commit新了不少（合并进了 tauri-apps `dev` 分支 2026-07-11 到之后的一堆改动），理论上兼容，但没有实际跑过 myreader 自己的构建验证过，建议切换后在本地把 Android/iOS/桌面各打一次包确认没有回归，再推送到 `dev/harmony` 分支。`packages/tauri-plugins` 那边的改动只加了一个新文件（`ohos.rs`），风险低很多。
 
 ## 五、验证清单
 
@@ -103,6 +128,8 @@ git commit -m "packages/tauri: switch to poxenstudio fork with HarmonyOS support
 - [x] 桌面端 `cargo check` + 完整 debug 构建（含链接）已验证通过
 - [ ] Android / iOS 各打一次包，确认切换 `packages/tauri` 指向后没有引入回归——**还没做**，需要各自的完整工具链（iOS 需要 macOS + Xcode，本机没有）
 - [x] 确认没有把 `myreader-release-key.jks` 之类的敏感文件带进任何一次提交
+- [ ] `poxenstudio/tauri-plugins-workspace` 仓库已创建，`ohos-fs-support` 分支已推送——**还没做**，`packages/tauri-plugins` 目前只在本地新分支上，没推送到任何远程
+- [ ] `.gitmodules` 里 `packages/tauri-plugins` 的 URL 改成 `poxenstudio/tauri-plugins-workspace.git`——**还没做**
 
 ### 遇到的一个坑：本地未提交的修复不会被 `git push HEAD` 带上去
 
