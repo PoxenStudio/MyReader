@@ -70,10 +70,10 @@
 
 ### D. 生成并构建一个不依赖 myreader 代码的最小 Demo
 
-10. 在 `ops/harmony/` 下新建一个独立目录（如 `ops/harmony/hello-world/`，同样加入 `.gitignore`，不进 myreader 主代码/不受版本控制），用官方脚手架生成一个全新的最小 Tauri 项目（不是修改 `app/` 下的本项目代码）。
-11. 用第 8 步编译出的 `cargo-tauri` 二进制，在这个全新项目目录里执行 `open-harmony init`，生成 OHOS 工程骨架（会用到第 A 节配置好的 SDK/签名）。
-12. 执行 `open-harmony build`（或先 `open-harmony dev` 连模拟器调试），确认能产出 `.hap` 文件。
-13. 把生成的 `.hap` 安装到第 A 节第 6 步创建的模拟器，确认应用能正常启动并显示默认的 Tauri webview 页面。
+10. ✅ **已完成（2026-09-18）**：在 `ops/harmony/hello-world/` 下用 `npm create tauri-app@latest`（vanilla 模板，Tauri v2）生成了一个全新的最小项目（该目录已加入 `.gitignore`，不进 myreader 主代码）。为了不引入无关变量，先移除了脚手架自带的 `tauri-plugin-opener`（第三节已确认这个官方插件仓库对鸿蒙零支持，第一版也用不到）。
+11. ✅ **已完成**：用第 8 步编译出的 `cargo-tauri` 执行 `ohos init`（`open-harmony` 是它的别名），成功生成了 `src-tauri/gen/ohos` 工程骨架。
+12. ✅ **已完成，产出 `.hap`**：`ohos build --debug` 最终执行成功，产物在 `ops/harmony/hello-world/src-tauri/gen/ohos/entry/build/default/outputs/default/entry-default-unsigned.hap`（约 10.9MB，未签名）。**这一步过程中实际踩到并修复了 5 个真实的、当前仍然存在的坑，详见下面「执行记录」——不是文档臆测，是这次跑通留下的第一手记录**，对阶段二/三评估工作量很有参考价值。
+13. ⏳ **待做（需要 DevEco Studio GUI，你之前已经验证过签名+ Mate X7 模拟器可用）**：产物是未签名的 `entry-default-unsigned.hap`（`build-profile.json5` 里没配 `signingConfigs`，`hvigor` 直接跳过了签名步骤）。下一步是在 DevEco Studio 里打开 `ops/harmony/hello-world/src-tauri/gen/ohos` 这个工程，用你之前用过的 "Automatically generate signature" 生成签名配置，然后 Run 到 Mate X7 模拟器上，确认能启动并显示默认的 Tauri webview 页面。
 
 ### E. 记录结果，作为阶段二的输入
 
@@ -92,3 +92,13 @@
 - 把 `OHOS_SDK_HOME` 设为 `D:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony`，并把 `tools\hvigor\bin`、`tools\ohpm\bin` 加入用户级 PATH（`setx`，需要新终端才生效）。
 - **结论：本节 A/B 两节里"可脚本化 + DevEco Studio 已经带了的部分"全部就绪。真正还卡着阶段一往前走的只剩：(1) 华为账号实名认证状态需要你自己确认，(2) 用已认证账号在 DevEco Studio 里生成一次调试签名证书，(3) 实测启动一个模拟器确认能正常进桌面。这三步做完就可以进入 C 节——编译带 `open-harmony` 子命令的 `cargo-tauri`。**
 - **同日补充**：你确认华为账号状态正常（实名认证已完成），并且已经用一个简单应用在 **Mate X7** 模拟器上运行成功——这同时验证了签名证书生效、模拟器能正常使用。**至此 A 节 6 条全部完成，阶段一的前置条件已经清零，下一步是 C 节：编译带 `open-harmony` 子命令的 `cargo-tauri`。**
+- **同日补充 2**：C 节编译成功（见上），产物 `cargo-tauri.exe` 验证通过。随后开始 D 节，用官方脚手架生成 `ops/harmony/hello-world/` 最小项目，执行 `ohos init` 成功。执行 `ohos build --debug` 时依次遇到并修复了以下 5 个问题，最终**编译 + 打包全部成功，产出了 `entry-default-unsigned.hap`**：
+
+  1. **`OHOS_HOME` 环境变量搞错了名字**：`cargo-mobile2`（`ohos build` 底层依赖）读的是 `OHOS_HOME`，不是本文档/`setup-env.ps1` 一直在用的 `OHOS_SDK_HOME`；而且它在 Windows 上找不到这个变量时会退回硬编码的 `C:\Program Files\Huawei\DevEco Studio\...`——这台机器装在 D 盘，直接触发"目录不存在"报错。修法：显式设置 `OHOS_HOME` 和 `DEV_ECO_STUDIO_INSTALL_PATH` 两个环境变量指向实际的 D 盘路径（`ohpm` 路径探测走的是后者）。
+  2. **`wry`（`feat/open-harmony` 分支）的 Git 依赖 `openharmony-ability` 没有锁定 commit**：`wry`/`tao`/`tauri`/`tauri-runtime` 四处地方都用 `git = "...", features = ["webview"]` 这种不带 `rev` 的写法，会一直跟着 `openharmony-ability` 的 `main` 分支走。这个仓库在 2026-08-05 做了一次"pluginize native bridge capabilities"重构，把 `webview` feature 拆分成了独立的 `openharmony-ability-plugin-webview` crate，导致 `wry` 现在用官方分支直接构建必然报"`openharmony-ability` 没有 `webview` feature"而失败——**这是一个当前时间点真实存在、会挡住所有人的上游断裂，不是本项目特有的问题**。本地修法：把这四处 Git 依赖统一锁定到重构前的兼容 commit `c912c93d9a618f5a5b2e0c635bbe66604309c447`（2026-08-05，pluginize 提交的上一个提交）。这个锁定只改了本地 `ops/harmony/vendor/` 里的文件，不影响 myreader 仓库；上游迟早需要更新 `feat/open-harmony` 分支跟上 `openharmony-ability` 的新架构。
+  3. **补丁版本号/`workspace = {}` 排查走了弯路**：一开始误以为是 `[patch.crates-io]` 版本号或 `wry` 自带的 `workspace = {}` 声明导致补丁"not used in the crate graph"，试了几种版本号/去掉声明都没用；用 `cargo update -p wry --precise` 才挖出上面第 2 条的真正原因（`cargo update` 的报错信息比 `cargo build`/`generate-lockfile` 的警告详细得多，下次遇到"patch not used"优先用这个排查）。
+  4. **`capabilities/default.json` 忘了同步删除 `opener:default` 权限**：移除 `tauri-plugin-opener` 依赖后，脚手架生成的 `capabilities/default.json` 里还留着对应的权限声明，导致 `tauri-build` 报"Permission opener:default not found"。这是自己改漏的，跟鸿蒙适配无关，删掉那一行权限声明即可。
+  5. **`#[tauri::mobile_entry_point]` 宏在鸿蒙上需要额外的直接依赖**：这个宏展开后引用 `napi_ohos`/`napi_derive_ohos`，但鸿蒙的 `ohos init` 脚手架不会自动把这两个 crate 加进生成项目的 `Cargo.toml`（对比 `ops/harmony/vendor/tauri/examples/api/src-tauri/Cargo.toml` 才发现官方自己的示例是手动加的）。修法：在消费方项目的 `Cargo.toml` 里加一段 `[target.'cfg(target_env = "ohos")'.dependencies]`，声明 `napi-ohos = "1.1"` 和 `napi-derive-ohos = "1.1"`。
+  6. **（一次误判，记录下来避免下次白跑）** 打包阶段一度看起来"卡死"——`ohpm`/`hvigor` 相关的 `node.exe`/`java.exe` 进程跑了 40 多分钟、3 秒 CPU 采样增量是 0，怀疑是某个交互式确认卡住了。杀掉进程重跑后发现其实 `ohpm install` 只要几秒，真正的报错是 `hvigor` 内部会再拉起一次 `cargo tauri ohos dev-eco-studio-script ...`，而这次嵌套调用走的是系统 `PATH` 上的 `cargo`，找不到我们自己编译、只在本地某个 target/release 目录下的 `cargo-tauri.exe`。把这个目录也加进 `PATH` 后立刻几秒内跑完，说明之前的"卡死"大概率只是采样时机不巧撞上了下载/守护进程启动的短暂空闲，不是真的死锁。**结论：以后觉得"卡住了"，先看有没有明确的报错落地（哪怕要等几分钟），不要急着假设是交互阻塞。**
+
+  **产出**：`ops/harmony/hello-world/src-tauri/gen/ohos/entry/build/default/outputs/default/entry-default-unsigned.hap`（约 10.9MB）。剩最后一步（D 节第 13 步）：在 DevEco Studio 里签名并装到 Mate X7 模拟器验证能启动。
