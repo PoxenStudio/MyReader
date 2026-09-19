@@ -119,7 +119,6 @@
       ]
     },
     "websocket:default",
-    "dialog:default",
     "os:default",
     "core:window:default",
     "core:window:allow-close",
@@ -142,55 +141,12 @@
     "core:webview:allow-webview-close",
     "core:path:allow-resolve-directory",
     "log:default",
-    "shell:default",
     "process:default",
     "process:allow-exit",
     "process:allow-restart",
     "oauth:allow-start",
     "oauth:allow-cancel",
-    "sign-in-with-apple:default",
-    "opener:default",
-    {
-      "identifier": "opener:allow-open-url",
-      "allow": [
-        {
-          "url": "alipays:*"
-        }
-      ]
-    },
-    {
-      "identifier": "shell:allow-spawn",
-      "allow": [
-        {
-          "name": "start-readest",
-          "cmd": "cmd",
-          "args": ["/C", "start", "", { "validator": "^.*MyReader(.*)\\.exe$" }]
-        },
-        {
-          "name": "chmod-appimage",
-          "cmd": "chmod",
-          "args": ["+x", { "validator": "^.*MyReader(.*)\\.AppImage$" }]
-        },
-        {
-          "name": "launch-appimage",
-          "cmd": "setsid",
-          "args": [{ "validator": "^.*MyReader(.*)\\.AppImage$" }]
-        }
-      ]
-    },
-    "biometric:default",
-    "haptics:allow-vibrate",
-    "haptics:allow-impact-feedback",
-    "haptics:allow-notification-feedback",
-    "haptics:allow-selection-feedback",
-    "deep-link:default",
-    "sharekit:default",
-    "clipboard-manager:allow-write-text",
-    "clipboard-manager:allow-read-text",
-    "device-info:default",
-    "native-tts:default",
     "native-bridge:default",
-    "sentry:default",
     "allow-start-server",
     "allow-download-file",
     "allow-upload-file",

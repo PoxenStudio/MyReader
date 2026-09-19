@@ -12,17 +12,40 @@ tauri::ios_plugin_binding!(init_plugin_native_bridge);
 // initializes the Kotlin or Swift plugin classes
 pub fn init<R: Runtime, C: DeserializeOwned>(
     _app: &AppHandle<R>,
-    api: PluginApi<R, C>,
+    #[allow(unused_variables)] api: PluginApi<R, C>,
 ) -> crate::Result<NativeBridge<R>> {
     #[cfg(target_os = "android")]
     let handle = api.register_android_plugin("com.mybooks.native_bridge", "NativeBridgePlugin")?;
     #[cfg(target_os = "ios")]
     let handle = api.register_ios_plugin(init_plugin_native_bridge)?;
+    #[cfg(target_env = "ohos")]
+    let handle = OhosHandle(std::marker::PhantomData);
     Ok(NativeBridge(handle))
 }
 
+// No ArkTS-side counterpart exists yet (see document/HarmonyOS_适配可行性评估.md),
+// so every call through this handle reports the platform as unsupported.
+#[cfg(target_env = "ohos")]
+pub struct OhosHandle<R: Runtime>(std::marker::PhantomData<fn() -> R>);
+
+#[cfg(target_env = "ohos")]
+impl<R: Runtime> OhosHandle<R> {
+    pub fn run_mobile_plugin<T: DeserializeOwned, P: serde::Serialize>(
+        &self,
+        _command: &str,
+        _payload: P,
+    ) -> crate::Result<T> {
+        Err(crate::Error::UnsupportedPlatformError)
+    }
+}
+
+#[cfg(target_env = "ohos")]
+type Handle<R> = OhosHandle<R>;
+#[cfg(not(target_env = "ohos"))]
+type Handle<R> = PluginHandle<R>;
+
 /// Access to the native-bridge APIs.
-pub struct NativeBridge<R: Runtime>(PluginHandle<R>);
+pub struct NativeBridge<R: Runtime>(Handle<R>);
 
 impl<R: Runtime> NativeBridge<R> {
     pub fn auth_with_safari(&self, payload: AuthRequest) -> crate::Result<AuthResponse> {

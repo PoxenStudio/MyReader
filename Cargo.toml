@@ -39,4 +39,16 @@ rust-version = "1.77.2"
 
 [patch.crates-io]
 tauri = { path = "packages/tauri/crates/tauri" }
+tauri-build = { path = "packages/tauri/crates/tauri-build" }
+tauri-plugin = { path = "packages/tauri/crates/tauri-plugin" }
+tauri-utils = { path = "packages/tauri/crates/tauri-utils" }
 tauri-plugin-fs = { path = "packages/tauri-plugins/plugins/fs" }
+tauri-plugin-log = { path = "packages/tauri-plugins/plugins/log" }
+# Only needed for the OHOS target: packages/tauri's own [patch] (wry/tao ->
+# poxenstudio forks) doesn't propagate here, since app/src-tauri builds as
+# part of *this* root workspace, not packages/tauri's. Without this, wry/tao
+# resolve to the unpatched crates.io releases, which have no OHOS support
+# and no openharmony-ability commit pin (see
+# document/HarmonyOS_适配可行性评估.md).
+wry = { git = "ssh://git@192.168.31.102:8222/POXEN/wry.git", rev = "c5c6c437b8cfcf4395d75ecc8ea63dcaa3c0b0bd" }
+tao = { git = "ssh://git@192.168.31.102:8222/POXEN/tao.git", rev = "a75eee3cea715bc7a4377454c7850c1a97d8f528" }

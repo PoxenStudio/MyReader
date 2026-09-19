@@ -4,3 +4,6 @@
 # Shelling out to the system git/ssh (already working) avoids that.
 [net]
 git-fetch-with-cli = true
+# This network intermittently drops the TLS handshake to crates.io
+# (schannel renegotiation failures); retry instead of failing the whole build.
+retry = 10

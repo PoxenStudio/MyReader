@@ -1,0 +1,53 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "non-ohos",
+  "description": "Permissions for plugins with no HarmonyOS support (see document/HarmonyOS_适配可行性评估.md): dialog/clipboard-manager need a real mobile-plugin bridge, sentry's permission schema isn't found for this target for unknown reasons, the rest are simply unneeded for a first OHOS version.",
+  "platforms": ["macOS", "windows", "linux", "android", "iOS"],
+  "windows": ["main", "updater", "reader-*", "nas-login-*"],
+  "permissions": [
+    "sentry:default",
+    "dialog:default",
+    "shell:default",
+    "opener:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "alipays:*"
+        }
+      ]
+    },
+    {
+      "identifier": "shell:allow-spawn",
+      "allow": [
+        {
+          "name": "start-readest",
+          "cmd": "cmd",
+          "args": ["/C", "start", "", { "validator": "^.*MyReader(.*)\\.exe$" }]
+        },
+        {
+          "name": "chmod-appimage",
+          "cmd": "chmod",
+          "args": ["+x", { "validator": "^.*MyReader(.*)\\.AppImage$" }]
+        },
+        {
+          "name": "launch-appimage",
+          "cmd": "setsid",
+          "args": [{ "validator": "^.*MyReader(.*)\\.AppImage$" }]
+        }
+      ]
+    },
+    "biometric:default",
+    "haptics:allow-vibrate",
+    "haptics:allow-impact-feedback",
+    "haptics:allow-notification-feedback",
+    "haptics:allow-selection-feedback",
+    "deep-link:default",
+    "sharekit:default",
+    "clipboard-manager:allow-write-text",
+    "clipboard-manager:allow-read-text",
+    "device-info:default",
+    "native-tts:default",
+    "sign-in-with-apple:default"
+  ]
+}

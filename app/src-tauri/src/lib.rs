@@ -48,7 +48,7 @@ use tauri_plugin_native_bridge::register_select_directory_callback;
 #[cfg(target_os = "android")]
 use tauri_plugin_native_bridge::{NativeBridgeExt, OpenExternalUrlRequest};
 use tauri_plugin_oauth::start;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_env = "ohos")))]
 use tauri_plugin_opener::OpenerExt;
 use transfer_file::{download_file, upload_file};
 
@@ -319,6 +319,9 @@ const NO_PROXY_VALUE: &str = "127.0.0.1,localhost,::1,0.0.0.0,10.0.0.0/8,172.16.
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_env = "ohos")]
+    ohos::install_panic_log();
+
     // reqwest (used by tauri-plugin-http) applies macOS system proxy settings via
     // Proxy::system() by default. Browsers automatically bypass proxy for local
     // addresses, but reqwest does not. Without this, tauriFetch to self-hosted
@@ -476,7 +479,7 @@ pub fn run() {
             ohos::process::ohos_exit,
             #[cfg(target_env = "ohos")]
             ohos::process::ohos_relaunch,
-            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            #[cfg(desktop)]
             nightly_update::install_nightly_update,
         ])
         .plugin(tauri_plugin_fs::init())
@@ -506,17 +509,20 @@ pub fn run() {
     #[cfg(not(target_env = "ohos"))]
     let builder = builder.plugin(tauri_plugin_process::init());
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(all(not(target_os = "android"), not(target_env = "ohos")))]
     let builder = builder.plugin(tauri_plugin_turso::init());
 
     let builder = builder
         .plugin(tauri_plugin_native_bridge::init())
-        .plugin(tauri_plugin_native_tts::init())
-        .plugin(tauri_plugin_webview_upgrade::init())
         // Serves local file byte-ranges to `RemoteFile` via `?path=&start=&end=`
         // (range-in-URL, not a `Range` header) so Android's WebView doesn't
         // re-apply the offset. Scope-gated by `asset_protocol_scope`.
         .register_asynchronous_uri_scheme_protocol(range_file::SCHEME, range_file::handle);
+
+    #[cfg(not(target_env = "ohos"))]
+    let builder = builder
+        .plugin(tauri_plugin_native_tts::init())
+        .plugin(tauri_plugin_webview_upgrade::init());
 
     #[cfg(desktop)]
     let builder = builder.plugin(
@@ -536,6 +542,7 @@ pub fn run() {
             .build(),
     );
 
+    #[cfg(not(target_env = "ohos"))]
     let builder = builder.plugin(tauri_plugin_deep_link::init());
 
     #[cfg(desktop)]
@@ -569,6 +576,10 @@ pub fn run() {
     #[cfg(feature = "webdriver")]
     let builder = builder.plugin(tauri_plugin_webdriver::init());
 
+    // The plugin's ACL permission schema doesn't get picked up for the OHOS
+    // target for unknown reasons -- skip crash reporting there for now (see
+    // document/HarmonyOS_适配可行性评估.md).
+    #[cfg(not(target_env = "ohos"))]
     let builder = match sentry_guard.as_ref() {
         Some(client) => builder.plugin(tauri_plugin_sentry::init(client)),
         None => builder,
@@ -607,7 +618,7 @@ pub fn run() {
                 allow_dir_in_scopes(app, path);
             });
 
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            #[cfg(any(target_os = "windows", all(target_os = "linux", not(target_env = "ohos"))))]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 let _ = app.deep_link().register_all();
@@ -705,7 +716,7 @@ pub fn run() {
                                 }
                             });
                         }
-                        #[cfg(not(target_os = "android"))]
+                        #[cfg(not(any(target_os = "android", target_env = "ohos")))]
                         {
                             let _ = app_handle.opener().open_url(url_str, None::<&str>);
                         }

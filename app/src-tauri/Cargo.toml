@@ -42,29 +42,17 @@ reqwest = { version = "0.12", default-features = false, features = [
   "json",
   "stream",
 ] }
-tauri = { version = "2", features = [ "protocol-asset", "unstable" ] }
+tauri = { version = "2", default-features = false, features = [ "wry", "compression", "common-controls-v6", "dynamic-acl", "protocol-asset", "unstable" ] }
 tauri-build = "2"
 tauri-plugin-log = "2"
 tauri-plugin-fs = "2"
-tauri-plugin-dialog = "2"
 tauri-plugin-os = "2"
 tauri-plugin-http = { version = "2", features = ["dangerous-settings", "unsafe-headers"] }
-tauri-plugin-shell = "2"
 tauri-plugin-process = "2"
 tauri-plugin-oauth = "2"
-tauri-plugin-opener = "2"
-tauri-plugin-deep-link = "2"
-tauri-plugin-sign-in-with-apple = "1.0.2"
-tauri-plugin-haptics = "2"
-tauri-plugin-biometric = "2"
 tauri-plugin-persisted-scope = "2"
 tauri-plugin-native-bridge = { path = "./plugins/tauri-plugin-native-bridge" }
-tauri-plugin-native-tts = { path = "./plugins/tauri-plugin-native-tts" }
-tauri-plugin-webview-upgrade = { path = "./plugins/tauri-plugin-webview-upgrade" }
 tauri-plugin-websocket = "2"
-tauri-plugin-sharekit = "0.3"
-tauri-plugin-clipboard-manager = "2"
-tauri-plugin-device-info = "1.0.1"
 tauri-plugin-webdriver = { version = "0.2", optional = true }
 
 # Native EPUB import path (Q1): zip + quick-xml + md5.
@@ -119,6 +107,32 @@ sentry = { version = "0.42", default-features = false, features = [
   "reqwest",
   "rustls",
 ] }
+
+# No HarmonyOS support upstream: shell/opener/deep-link raw target_os="linux"
+# code paths (dbus/gtk) also match OHOS's target_os; dialog/clipboard-manager
+# need a real mobile-plugin bridge; the rest are simply unneeded for a first
+# OHOS version. See document/HarmonyOS_适配可行性评估.md.
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+tauri-plugin-shell = "2"
+tauri-plugin-sign-in-with-apple = "1.0.2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-haptics = "2"
+tauri-plugin-biometric = "2"
+tauri-plugin-native-tts = { path = "./plugins/tauri-plugin-native-tts" }
+tauri-plugin-webview-upgrade = { path = "./plugins/tauri-plugin-webview-upgrade" }
+tauri-plugin-sharekit = "0.3"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-device-info = "1.0.1"
+# x11/dbus are desktop-Linux window-system integration; OHOS's target_os is
+# also "linux" but isn't a traditional X11/D-Bus desktop, so pull fontconfig/
+# libdbus-sys in only for real Linux desktop builds.
+tauri = { version = "2", features = ["x11", "dbus"] }
+# The plugin's ACL permission schema doesn't get picked up for the OHOS
+# target for unknown reasons (see document/HarmonyOS_适配可行性评估.md); the
+# bare `sentry` crate below (which does the actual init/reporting) stays
+# unconditional.
 tauri-plugin-sentry = { version = "0.5", default-features = false }
 
 [target."cfg(target_os = \"macos\")".dependencies]
@@ -132,13 +146,13 @@ objc2 = "0.6"
 objc2-authentication-services = "0.3"
 objc2-foundation = { version = "0.3", features = ["NSError", "NSArray"] }
 
-[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+[target.'cfg(any(target_os = "macos", windows, all(target_os = "linux", not(target_env = "ohos"))))'.dependencies]
 tauri-plugin-cli = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(all(not(target_os = "android"), not(target_env = "ohos")))'.dependencies]
 tauri-plugin-turso = { path = "./plugins/tauri-plugin-turso" }
 
 [target.'cfg(windows)'.dependencies]
@@ -153,3 +167,7 @@ libc = "0.2"
 # turso_core doesn't target OHOS; standard SQLite cross-compiles there without
 # issue (see document/HarmonyOS_适配可行性评估.md).
 rusqlite = { version = "0.32", features = ["bundled"] }
+# The generated #[tauri::mobile_entry_point] needs these in scope directly
+# on OHOS -- see ops/harmony/hello-world/src-tauri/Cargo.toml.
+napi-ohos = { version = "1.1" }
+napi-derive-ohos = { version = "1.1" }
