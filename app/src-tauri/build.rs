@@ -50,6 +50,13 @@ fn main() {
             "spawn_fresh_browser",
             "verify_update_signature",
             "install_nightly_update",
+            "ohos_db_open",
+            "ohos_db_execute",
+            "ohos_db_select",
+            "ohos_db_batch",
+            "ohos_db_close",
+            "ohos_exit",
+            "ohos_relaunch",
         ]),
     ))
     .expect("failed to run tauri-build");

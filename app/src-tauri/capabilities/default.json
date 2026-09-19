@@ -170,6 +170,13 @@
     "allow-clip-url",
     "allow-spawn-fresh-browser",
     "allow-verify-update-signature",
-    "allow-install-nightly-update"
+    "allow-install-nightly-update",
+    "allow-ohos-db-open",
+    "allow-ohos-db-execute",
+    "allow-ohos-db-select",
+    "allow-ohos-db-batch",
+    "allow-ohos-db-close",
+    "allow-ohos-exit",
+    "allow-ohos-relaunch"
   ]
 }

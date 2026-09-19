@@ -47,7 +47,13 @@ const parseCLIOpenWithFiles = async () => {
 };
 
 const parseIntentOpenWithFiles = async (appService: AppService | null) => {
-  const urls = await getCurrent();
+  let urls: string[] | null = null;
+  try {
+    urls = await getCurrent();
+  } catch (err) {
+    console.warn('deep-link getCurrent failed (plugin unavailable?)', err);
+    return null;
+  }
   if (urls && urls.length > 0) {
     console.log('Intent Open with URL:', urls);
     return urls

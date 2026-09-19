@@ -330,9 +330,10 @@ export const nativeFileSystem: FileSystem = {
       } catch {
         return await new NativeFile(fp, fname, baseDir ? baseDir : null).open();
       }
-    } else if (OS_TYPE === 'ios') {
+    } else if (OS_TYPE === 'ios' || OS_TYPE === 'ohos') {
       // On iOS, importing picker Inbox files should use NativeFile to avoid
-      // fetch/HEAD issues.
+      // fetch/HEAD issues. OHOS has no verified asset-protocol path, so it
+      // reads through the fs plugin as well.
       return await new NativeFile(fp, fname, baseDir ? baseDir : null).open();
     } else {
       // NOTE: RemoteFile currently performs about 2× faster than NativeFile
