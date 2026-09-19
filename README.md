@@ -162,16 +162,13 @@ cargo install ohrs
 cd packages/tauri && cargo build --release -p tauri-cli   # 产物: packages/tauri/target/release/cargo-tauri(.exe)
 ```
 
-3. 设置环境变量（PowerShell，示例；`setup-env.ps1` 可检查工具链是否齐全）：
+3. 设置环境变量。每个新的 PowerShell 窗口都要执行一次（`cargo-tauri` 不是全局安装的，不执行会提示“无法识别 cargo-tauri”）：
 
 ```powershell
-$env:OHOS_HOME = "D:\DevEcoStudio\sdk\default\openharmony"
-$env:OHOS_SDK_HOME = $env:OHOS_HOME
-$env:DEV_ECO_STUDIO_INSTALL_PATH = "D:\DevEcoStudio"
-$env:JAVA_HOME = "D:\DevEcoStudio\jbr"
-# hvigor 会在构建中回调 `cargo tauri ohos ...`，所以 cargo-tauri 所在目录必须在 PATH 中
-$env:Path = "D:\DevEcoStudio\tools\hvigor\bin;D:\DevEcoStudio\tools\ohpm\bin;D:\DevEcoStudio\jbr\bin;$PWD\packages\tauri\target\release;$env:Path"
+. .\ops\harmony\env.ps1                      # DevEco 装在别处时: -DevEco "E:\DevEcoStudio"
 ```
+
+该脚本设置 `OHOS_HOME`、`DEV_ECO_STUDIO_INSTALL_PATH`、`JAVA_HOME`，并把 `hvigorw`/`ohpm`/`hdc`/`cargo-tauri` 所在目录加入 PATH（hvigor 构建中会回调 `cargo tauri ohos ...`，所以 `cargo-tauri` 必须在 PATH 中）。`ops/harmony/setup-env.ps1` 可检查工具链是否齐全。
 
 4. 仓库根目录 `.cargo/config.toml` 已设置 `git-fetch-with-cli`（自建 Gitea 上的 wry/tao fork 需要用系统 git 拉取）；需要能访问 `ssh://git@192.168.31.102:8222/POXEN/`。
 
