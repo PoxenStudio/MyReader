@@ -1,4 +1,18 @@
-import { invoke, Channel } from '@tauri-apps/api/core';
+import { invoke as tauriInvoke, Channel, type InvokeArgs } from '@tauri-apps/api/core';
+
+// Platforms without a native-bridge implementation (e.g. HarmonyOS) reject every
+// call with "Unsupported platform". Report that as a failed result instead of
+// throwing, so callers that await these calls don't abort their own flow.
+async function invoke<T = unknown>(cmd: string, args?: InvokeArgs): Promise<T> {
+  try {
+    return await tauriInvoke<T>(cmd, args);
+  } catch (err) {
+    if (cmd.startsWith('plugin:native-bridge|') && String(err).includes('Unsupported platform')) {
+      return { success: false, error: String(err) } as T;
+    }
+    throw err;
+  }
+}
 
 export interface CopyURIRequest {
   uri: string;

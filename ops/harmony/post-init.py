@@ -1,0 +1,62 @@
+"""Apply the local fixes that `app/src-tauri/gen/ohos` loses whenever it is regenerated.
+
+Run after `cargo tauri ohos init` AND after the first `ohos build` (which is what
+downloads `@ohos-rs/ability` into gen/ohos/oh_modules), then build again:
+
+    python ops/harmony/post-init.py
+
+Idempotent. Patches applied to the ohpm-fetched `@ohos-rs/ability` package:
+  - enable DOM storage / database on the ArkWeb component (otherwise
+    localStorage is null and the frontend fails to start)
+  - route the system Back key to the webview's history (otherwise Back exits
+    the app instead of returning to the previous page)
+"""
+import subprocess
+import sys
+from pathlib import Path
+
+repo = Path(__file__).resolve().parents[2]
+gen = repo / "app" / "src-tauri" / "gen" / "ohos"
+pkgs = list((gen / "oh_modules" / ".ohpm").glob("@ohos-rs+ability@*/oh_modules/@ohos-rs/ability/src/main/ets"))
+if not pkgs:
+    sys.exit("@ohos-rs/ability not found under gen/ohos/oh_modules; run `ohos build` once first.")
+ets = pkgs[0]
+
+
+def patch(path: Path, marker: str, old: str, new: str):
+    text = path.read_text(encoding="utf-8")
+    if marker in text:
+        print("already patched:", path.name, marker)
+        return
+    if old not in text:
+        sys.exit(f"anchor not found in {path}: {old!r}")
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    print("patched:", path.name, marker)
+
+
+webview = ets / "webview" / "DefaultWebview.ets"
+patch(webview, ".domStorageAccess(true)",
+      "    .javaScriptAccess(data?.javascriptEnable)\n",
+      "    .javaScriptAccess(data?.javascriptEnable)\n    .domStorageAccess(true)\n    .databaseAccess(true)\n")
+patch(webview, "goBackInWebview",
+      "export interface WebviewStyle {",
+      "export const webviewControllers: web_webview.WebviewController[] = [];\n\n"
+      "export function goBackInWebview(): boolean {\n"
+      "  for (let i = webviewControllers.length - 1; i >= 0; i--) {\n"
+      "    const c = webviewControllers[i];\n"
+      "    if (c.accessBackward()) {\n      c.backward();\n      return true;\n    }\n  }\n  return false;\n}\n\n"
+      "export interface WebviewStyle {")
+patch(webview, "webviewControllers.push",
+      "      data.controller = new web_webview.WebviewController(data.webTag) as WebviewController;\n    }\n",
+      "      data.controller = new web_webview.WebviewController(data.webTag) as WebviewController;\n    }\n"
+      "    webviewControllers.push(data.controller as web_webview.WebviewController);\n")
+
+main_page = ets / "components" / "MainPage.ets"
+patch(main_page, "goBackInWebview",
+      'import { DefaultXComponent } from "./DefaultXComponent";',
+      'import { DefaultXComponent } from "./DefaultXComponent";\nimport { goBackInWebview } from "../webview/DefaultWebview";')
+patch(main_page, "onBackPress",
+      "struct Index {\n",
+      "struct Index {\n  onBackPress(): boolean {\n    return goBackInWebview();\n  }\n\n")
+
+subprocess.run([sys.executable, str(Path(__file__).with_name("apply-icons.py"))], check=True)

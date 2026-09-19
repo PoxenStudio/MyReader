@@ -147,12 +147,79 @@ pnpm tauri ios dev
 pnpm tauri ios dev --host
 ```
 
+OpenHarmony / HarmonyOS（实验性，详见 `document/HarmonyOS_适配可行性评估.md`）:
+
+官方 `tauri-cli` 不含 `ohos` 子命令，需要用仓库内 `packages/tauri`（已合并上游 `feat/open-harmony`）自行编译 CLI，因此下面的命令都用 `cargo-tauri` 而不是 `pnpm tauri`。
+
+**环境准备（一次性）**
+
+1. 安装 [DevEco Studio](https://developer.huawei.com/consumer/cn/deveco-studio/)（自带 SDK、`hvigorw`、`ohpm`、`hdc`、模拟器），并用华为账号登录。安装路径**不要含空格**：`ohrs` 拼接 `CFLAGS` 时不加引号，`Program Files` 这类路径会让 `ring` 等 C 依赖编译失败。已装在含空格的路径时，建立目录联接：`New-Item -ItemType Junction -Path D:\DevEcoStudio -Target "D:\Program Files\Huawei\DevEco Studio"`（PowerShell），下文以 `D:\DevEcoStudio` 为例。
+2. 安装 Rust 目标、`ohrs`，并编译带 `ohos` 子命令的 CLI：
+
+```bash
+rustup target add aarch64-unknown-linux-ohos x86_64-unknown-linux-ohos
+cargo install ohrs
+cd packages/tauri && cargo build --release -p tauri-cli   # 产物: packages/tauri/target/release/cargo-tauri(.exe)
+```
+
+3. 设置环境变量（PowerShell，示例；`setup-env.ps1` 可检查工具链是否齐全）：
+
+```powershell
+$env:OHOS_HOME = "D:\DevEcoStudio\sdk\default\openharmony"
+$env:OHOS_SDK_HOME = $env:OHOS_HOME
+$env:DEV_ECO_STUDIO_INSTALL_PATH = "D:\DevEcoStudio"
+$env:JAVA_HOME = "D:\DevEcoStudio\jbr"
+# hvigor 会在构建中回调 `cargo tauri ohos ...`，所以 cargo-tauri 所在目录必须在 PATH 中
+$env:Path = "D:\DevEcoStudio\tools\hvigor\bin;D:\DevEcoStudio\tools\ohpm\bin;D:\DevEcoStudio\jbr\bin;$PWD\packages\tauri\target\release;$env:Path"
+```
+
+4. 仓库根目录 `.cargo/config.toml` 已设置 `git-fetch-with-cli`（自建 Gitea 上的 wry/tao fork 需要用系统 git 拉取）；需要能访问 `ssh://git@192.168.31.102:8222/POXEN/`。
+
+**初始化与补丁（`gen/ohos` 被 .gitignore 排除，每次 init 后都要重做）**
+
+```bash
+cd app
+cargo-tauri ohos init
+cargo-tauri ohos build --debug -t x86_64   # 第一次构建，用来让 ohpm 下载 @ohos-rs/ability
+cd ..
+python ops/harmony/post-init.py             # 补丁：WebView 开启 DOM storage、返回键、应用图标
+```
+
+签名（一次性）：用 DevEco Studio 的 **File → Open** 打开 `app/src-tauri/gen/ohos`，在 **Project Structure → Signing Configs** 勾选 *Automatically generate signature*（或直接点 Run 让 IDE 修复）。调试签名档案与包名 `com.poxenstudio.myreader` 绑定，生成后会写入 `gen/ohos/build-profile.json5`，之后可全部走命令行。
+
+**构建与安装**
+
+```bash
+cd app
+# 模拟器是 x86_64，真机是 arm64（aarch64）
+cargo-tauri ohos build --debug -t x86_64
+cargo-tauri ohos build --debug -t aarch64
+# 产物: app/src-tauri/gen/ohos/entry/build/default/outputs/default/entry-default-signed.hap
+```
+
+```bash
+# 启动模拟器并安装运行（hdc 在 $OHOS_HOME/toolchains，模拟器在 DevEco Studio/tools/emulator）
+Emulator.exe -start "Mate X7"
+hdc list targets
+hdc install entry-default-signed.hap
+hdc shell "aa start -a EntryAbility -b com.poxenstudio.myreader"
+```
+
+注意事项：
+
+- 必须在 `app/` 目录执行 `cargo-tauri`（在 `app/src-tauri` 下会误用插件目录里的 `package.json` 构建前端）。
+- 需要修改 `Cargo.toml` 中 fork 的依赖后，先删除根目录 `Cargo.lock` 再构建。
+- 模拟器锁屏时 `aa start` 会失败，先 `hdc shell "power-shell wakeup"` 并上滑解锁。
+- 目前未实现的功能：文件选择/导入对话框、后台朗读、原生桥接（`native-bridge`）、应用内更新；这些调用会返回 “Unsupported platform”。
+- 调试 WebView：`hdc fport tcp:9333 localabstract:webview_devtools_remote_<pid>` 后即可用 Chrome DevTools 协议连接。
+
 ### 5. 生产环境构建
 
 ```bash
 pnpm tauri build
 pnpm tauri android build
 pnpm tauri ios build
+# OpenHarmony 见上文（在 app/ 下执行 cargo-tauri ohos build）
 ```
 
 ### 6. 使用 Nix 设置开发环境
