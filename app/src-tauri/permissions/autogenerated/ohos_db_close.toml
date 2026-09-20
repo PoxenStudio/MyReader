@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ohos-db-close"
+description = "Enables the ohos_db_close command without any pre-configured scope."
+commands.allow = ["ohos_db_close"]
+
+[[permission]]
+identifier = "deny-ohos-db-close"
+description = "Denies the ohos_db_close command without any pre-configured scope."
+commands.deny = ["ohos_db_close"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ohos-exit"
+description = "Enables the ohos_exit command without any pre-configured scope."
+commands.allow = ["ohos_exit"]
+
+[[permission]]
+identifier = "deny-ohos-exit"
+description = "Denies the ohos_exit command without any pre-configured scope."
+commands.deny = ["ohos_exit"]

@@ -182,7 +182,7 @@ cd ..
 python ops/harmony/post-init.py             # 补丁：WebView 开启 DOM storage、返回键、应用图标
 ```
 
-签名（一次性）：用 DevEco Studio 的 **File → Open** 打开 `app/src-tauri/gen/ohos`，在 **Project Structure → Signing Configs** 勾选 *Automatically generate signature*（或直接点 Run 让 IDE 修复）。调试签名档案与包名 `com.poxenstudio.myreader` 绑定，生成后会写入 `gen/ohos/build-profile.json5`，之后可全部走命令行。
+签名（一次性）：用 DevEco Studio 的 **File → Open** 打开 `app/src-tauri/gen/ohos`，在 **Project Structure → Signing Configs** 勾选 *Automatically generate signature*（或直接点 Run 让 IDE 修复）。调试签名档案与包名 `myreader.poxen.top`（见 `app/src-tauri/tauri.ohos.conf.json`，仅鸿蒙使用）绑定，生成后会写入 `gen/ohos/build-profile.json5`，之后可全部走命令行。
 
 **构建与安装**
 
@@ -199,7 +199,7 @@ cargo-tauri ohos build --debug -t aarch64
 Emulator.exe -start "Mate X7"
 hdc list targets
 hdc install entry-default-signed.hap
-hdc shell "aa start -a EntryAbility -b com.poxenstudio.myreader"
+hdc shell "aa start -a EntryAbility -b myreader.poxen.top"
 ```
 
 注意事项：

@@ -41,6 +41,8 @@ Entitlements*.plist
 
 # local confs
 tauri.*.conf.json
+# shared HarmonyOS-only overrides (bundle name)
+!tauri.ohos.conf.json
 
 # vercel
 .vercel

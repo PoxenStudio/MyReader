@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ohos-relaunch"
+description = "Enables the ohos_relaunch command without any pre-configured scope."
+commands.allow = ["ohos_relaunch"]
+
+[[permission]]
+identifier = "deny-ohos-relaunch"
+description = "Denies the ohos_relaunch command without any pre-configured scope."
+commands.deny = ["ohos_relaunch"]
