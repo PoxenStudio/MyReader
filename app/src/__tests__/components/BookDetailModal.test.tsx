@@ -12,6 +12,7 @@ vi.mock('@/hooks/useTranslation', () => ({
 const appSvc = {
   getBookFileSize: vi.fn(async () => 1024),
   fetchBookDetails: vi.fn(async () => null),
+  loadBookConfig: vi.fn(async () => ({ pendingReadingSeconds: {} })),
 };
 
 vi.mock('@/context/EnvContext', () => ({
@@ -152,7 +153,6 @@ describe('BookDetailModal purge-on-delete routing', () => {
           isOpen
           onClose={vi.fn()}
           handleBookDelete={handlers.handleBookDelete}
-          handleBookDeleteCloudBackup={vi.fn()}
           handleBookDeleteLocalCopy={vi.fn()}
           handleBookPurge={handlers.handleBookPurge}
         />
@@ -160,8 +160,9 @@ describe('BookDetailModal purge-on-delete routing', () => {
     );
 
   const openStandardDelete = (container: HTMLElement) => {
-    fireEvent.click(container.querySelector('button[aria-label="Delete Book Options"]')!);
-    fireEvent.click(screen.getByText('Remove from Cloud & Device'));
+    // The per-scope delete dropdown is gone: BookDetailView now exposes a
+    // single delete button that opens the confirmation alert directly.
+    fireEvent.click(container.querySelector('button[title="Delete Book"]')!);
   };
 
   it('shows the purge toggle on the standard delete and routes to purge when enabled', () => {
