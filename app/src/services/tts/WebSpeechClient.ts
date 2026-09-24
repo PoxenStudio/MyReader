@@ -114,6 +114,9 @@ export class WebSpeechClient implements TTSClient {
         populateVoices();
       } else if (this.#synth.onvoiceschanged !== undefined) {
         this.#synth.onvoiceschanged = populateVoices;
+        // Some engines (HarmonyOS ArkWeb) report no voices and never fire
+        // voiceschanged, yet still speak with the system default voice.
+        setTimeout(populateVoices, 2000);
       } else {
         console.warn('Voiceschanged event not supported.');
         resolve();
