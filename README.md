@@ -165,12 +165,12 @@ cd packages/tauri && cargo build --release -p tauri-cli   # 产物: packages/tau
 3. 设置环境变量。每个新的 PowerShell 窗口都要执行一次（`cargo-tauri` 不是全局安装的，不执行会提示“无法识别 cargo-tauri”）：
 
 ```powershell
-. .\ops\harmony\env.ps1                      # DevEco 装在别处时: -DevEco "E:\DevEcoStudio"
+. .\ops\harmony\env.ps1        # DevEco 装在别处时: -DevEco "E:\DevEcoStudio"
 ```
 
 该脚本设置 `OHOS_HOME`、`DEV_ECO_STUDIO_INSTALL_PATH`、`JAVA_HOME`，并把 `hvigorw`/`ohpm`/`hdc`/`cargo-tauri` 所在目录加入 PATH（hvigor 构建中会回调 `cargo tauri ohos ...`，所以 `cargo-tauri` 必须在 PATH 中）。`ops/harmony/setup-env.ps1` 可检查工具链是否齐全。
 
-4. 仓库根目录 `.cargo/config.toml` 已设置 `git-fetch-with-cli`（自建 Gitea 上的 wry/tao fork 需要用系统 git 拉取）；需要能访问 `ssh://git@192.168.31.102:8222/POXEN/`。
+4. 仓库根目录 `.cargo/config.toml` 已设置 `git-fetch-with-cli`。
 
 **初始化与补丁（`gen/ohos` 被 .gitignore 排除，每次 init 后都要重做）**
 
@@ -182,7 +182,7 @@ cd ..
 python ops/harmony/post-init.py             # 补丁：WebView 开启 DOM storage、返回键、应用图标
 ```
 
-签名（一次性）：用 DevEco Studio 的 **File → Open** 打开 `app/src-tauri/gen/ohos`，在 **Project Structure → Signing Configs** 勾选 *Automatically generate signature*（或直接点 Run 让 IDE 修复）。调试签名档案与包名 `myreader.poxen.top`（见 `app/src-tauri/tauri.ohos.conf.json`，仅鸿蒙使用）绑定，生成后会写入 `gen/ohos/build-profile.json5`，之后可全部走命令行。
+签名（一次性）：用 DevEco Studio 的 **File → Open** 打开 `app/src-tauri/gen/ohos`，在 **Project Structure → Signing Configs** 勾选 *Automatically generate signature*（或直接点 Run 让 IDE 修复）。调试签名档案与包名 `com.poxen.myreaderohos`（见 `app/src-tauri/tauri.ohos.conf.json`，仅鸿蒙使用）绑定，生成后会写入 `gen/ohos/build-profile.json5`，之后可全部走命令行。
 
 **构建与安装**
 
@@ -199,7 +199,7 @@ cargo-tauri ohos build --debug -t aarch64
 Emulator.exe -start "Mate X7"
 hdc list targets
 hdc install entry-default-signed.hap
-hdc shell "aa start -a EntryAbility -b myreader.poxen.top"
+hdc shell "aa start -a EntryAbility -b com.poxen.myreaderohos"
 ```
 
 注意事项：
