@@ -552,6 +552,7 @@ export class NativeAppService extends BaseAppService {
   override isAppDataSandbox = ['android', 'ios', 'ohos'].includes(OS_TYPE);
   override isMobile = ['android', 'ios', 'ohos'].includes(OS_TYPE);
   override isAndroidApp = OS_TYPE === 'android';
+  override isOhosApp = OS_TYPE === 'ohos';
   override isIOSApp = OS_TYPE === 'ios';
   override isMacOSApp = OS_TYPE === 'macos';
   override isLinuxApp = OS_TYPE === 'linux';

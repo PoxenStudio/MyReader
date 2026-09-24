@@ -48,6 +48,7 @@ export abstract class BaseAppService implements AppService {
   isLinuxApp = false;
   isAppDataSandbox = false;
   isAndroidApp = false;
+  isOhosApp = false;
   isIOSApp = false;
   isWindowsApp = false;
   isMobileApp = false;

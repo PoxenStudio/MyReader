@@ -97,6 +97,7 @@ export interface AppService {
   isAppDataSandbox: boolean;
   isMobileApp: boolean;
   isAndroidApp: boolean;
+  isOhosApp: boolean;
   isIOSApp: boolean;
   isMacOSApp: boolean;
   isLinuxApp: boolean;

@@ -46,9 +46,14 @@ export const useTheme = ({
         }
       });
       handleSystemUIVisibility(true);
+    } else if (appService?.isOhosApp) {
+      // The OHOS window is not laid out full screen (EntryAbility), so the
+      // status bar already sits outside the webview; the 24px default would
+      // add an extra gap above the headers.
+      setStatusBarHeight(0);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appService?.isAndroidApp]);
+  }, [appService?.isAndroidApp, appService?.isOhosApp]);
 
   const handleSystemUIVisibility = useCallback(
     (updateInsets = false) => {
