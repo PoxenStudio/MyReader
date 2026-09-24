@@ -8,6 +8,9 @@ downloads `@ohos-rs/ability` into gen/ohos/oh_modules), then build again:
 Idempotent. Patches applied to the ohpm-fetched `@ohos-rs/ability` package:
   - enable DOM storage / database on the ArkWeb component (otherwise
     localStorage is null and the frontend fails to start)
+  - hide ArkWeb's own text-selection menu (copy / select all / ...) so a
+    long-press only shows the reader's annotation popup; the native selection
+    handles stay
   - route the system Back key to the webview's history (otherwise Back exits
     the app instead of returning to the previous page)
 """
@@ -38,6 +41,13 @@ webview = ets / "webview" / "DefaultWebview.ets"
 patch(webview, ".domStorageAccess(true)",
       "    .javaScriptAccess(data?.javascriptEnable)\n",
       "    .javaScriptAccess(data?.javascriptEnable)\n    .domStorageAccess(true)\n    .databaseAccess(true)\n")
+patch(webview, ".editMenuOptions(",
+      "    .domStorageAccess(true)\n",
+      "    .domStorageAccess(true)\n"
+      "    .editMenuOptions({\n"
+      "      onCreateMenu: (menuItems: Array<TextMenuItem>): Array<TextMenuItem> => [],\n"
+      "      onMenuItemClick: (menuItem: TextMenuItem, range: TextRange): boolean => false,\n"
+      "    })\n")
 patch(webview, "goBackInWebview",
       "export interface WebviewStyle {",
       "export const webviewControllers: web_webview.WebviewController[] = [];\n\n"
