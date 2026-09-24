@@ -321,6 +321,8 @@ const NO_PROXY_VALUE: &str = "127.0.0.1,localhost,::1,0.0.0.0,10.0.0.0/8,172.16.
 pub fn run() {
     #[cfg(target_env = "ohos")]
     ohos::install_panic_log();
+    #[cfg(target_env = "ohos")]
+    ohos::setup_sandbox_env();
 
     // reqwest (used by tauri-plugin-http) applies macOS system proxy settings via
     // Proxy::system() by default. Browsers automatically bypass proxy for local
