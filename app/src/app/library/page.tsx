@@ -172,7 +172,7 @@ const LibraryPageWithSearchParams = () => {
 const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchParams | null }) => {
   const router = useAppRouter();
   const { envConfig, appService } = useEnv();
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, status: loginStatus } = useAuth();
   const source = searchParams?.get('source') || 'local';
   const {
     library: libraryBooks,
@@ -1876,12 +1876,15 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       </div>
 
       <div className='flex flex-row flex-1 min-h-0 w-full relative'>
-        <LibraryDrawer
-          isOpen={isDrawerOpen}
-          onClose={() => setIsDrawerOpen(false)}
-          onOpen={() => setIsDrawerOpen(true)}
-          onNavigate={() => setCloudBooksLoading(true)}
-        />
+        {/* Logged out: the header shows the login button and the sidebar is hidden */}
+        {loginStatus !== 'logged_out' && (
+          <LibraryDrawer
+            isOpen={isDrawerOpen}
+            onClose={() => setIsDrawerOpen(false)}
+            onOpen={() => setIsDrawerOpen(true)}
+            onNavigate={() => setCloudBooksLoading(true)}
+          />
+        )}
 
         <div className='flex flex-col flex-1 min-w-0 h-full relative'>
           {(loading || isSyncing) && (

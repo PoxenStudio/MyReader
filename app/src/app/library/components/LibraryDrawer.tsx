@@ -434,7 +434,7 @@ const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
       {/* Drawer Container */}
       <div
         className={clsx(
-          'absolute inset-y-0 left-0 z-30 flex flex-col border-r border-base-300 w-64 transition-all duration-300 ease-in-out overflow-hidden',
+          'absolute inset-y-0 left-0 z-30 flex flex-col border-r border-base-300 w-48 transition-all duration-300 ease-in-out overflow-hidden',
           viewSettings?.isEink ? 'bg-base-100' : 'bg-base-200',
           'lg:static lg:inset-auto lg:self-stretch lg:h-full',
           isOpen ? 'translate-x-0' : '-translate-x-full',

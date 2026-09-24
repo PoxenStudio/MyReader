@@ -294,7 +294,10 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
         <div className='exclude-title-bar-mousedown relative flex w-full items-center pl-2 sm:pl-4'>
           <button
             onClick={onToggleDrawer}
-            className='btn btn-ghost p-1 h-9 min-h-9 mr-1 flex items-center justify-center text-base-content/70'
+            className={clsx(
+              'btn btn-ghost p-1 h-9 min-h-9 mr-1 flex items-center justify-center text-base-content/70',
+              status === 'logged_out' && 'hidden',
+            )}
             aria-label={isDrawerOpen ? _('Collapse Sidebar') : _('Expand Sidebar')}
           >
             {isDrawerOpen ? (
