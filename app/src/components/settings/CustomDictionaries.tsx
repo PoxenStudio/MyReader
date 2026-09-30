@@ -26,11 +26,10 @@ import { CSS } from '@dnd-kit/utilities';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useFileSelector } from '@/hooks/useFileSelector';
-import { isTauriAppPlatform } from '@/services/environment';
 import { useCustomDictionaryStore } from '@/store/customDictionaryStore';
 import { eventDispatcher } from '@/utils/event';
 import { evictProvider, isSystemDictionaryEnabled } from '@/services/dictionaries/registry';
-import { BUILTIN_PROVIDER_IDS } from '@/services/dictionaries/types';
+import { BUILTIN_PROVIDER_IDS, SITE_DICT_PREFIX } from '@/services/dictionaries/types';
 import {
   clearRememberedLookupApp,
   getRememberedLookupApp,
@@ -39,6 +38,7 @@ import {
   type RememberedLookupApp,
 } from '@/services/dictionaries/systemDictionary';
 import { testMyDictConnection } from '@/services/dictionaries/providers/myDictProvider';
+import { isServerDictConfigured } from '@/services/dictionaries/providers/serverDictProvider';
 import type {
   ImportedDictionary,
   MyDictEntry,
@@ -68,7 +68,7 @@ interface CustomDictionariesProps {
 interface ProviderRow {
   id: string;
   label: string;
-  kind: 'builtin' | 'stardict' | 'mdict' | 'dict' | 'slob' | 'web' | 'mydict';
+  kind: 'builtin' | 'stardict' | 'mdict' | 'dict' | 'slob' | 'web' | 'mydict' | 'server';
   badge: string;
   imported?: ImportedDictionary;
   /** Set on `kind: 'web'` rows. The shape distinguishes deletable custom
@@ -118,6 +118,7 @@ const builtinLabel = (id: string, _: (key: string) => string): string => {
   if (id === BUILTIN_PROVIDER_IDS.wikipedia) return _('Wikipedia');
   if (id === BUILTIN_PROVIDER_IDS.systemDictionary) return _('System Dictionary');
   if (id === BUILTIN_PROVIDER_IDS.myBooks) return _('MyBooks Dictionary');
+  if (id === BUILTIN_PROVIDER_IDS.mydictServer) return _('MyDict Service');
   if (id === BUILTIN_PROVIDER_IDS.baiduBaike) return _('Baidu Baike');
   return id;
 };
@@ -335,6 +336,11 @@ const CustomDictionaries: React.FC<CustomDictionariesProps> = ({ onBack }) => {
   // off when the drop target is the first or last row — there's nothing
   // beyond either end, so scrolling further is just visual noise.
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  // Hide the MyDict Service row unless the deployment set MYDICT_SERVER_URL.
+  const [serverDictConfigured, setServerDictConfigured] = useState(false);
+  useEffect(() => {
+    void isServerDictConfigured().then(setServerDictConfigured);
+  }, []);
   const toggleDeleteMode = () =>
     setIsDeleteMode((v) => {
       const next = !v;
@@ -475,6 +481,7 @@ const CustomDictionaries: React.FC<CustomDictionariesProps> = ({ onBack }) => {
     const dictById = new Map(dictionaries.map((d) => [d.id, d]));
     const webById = new Map((settings.webSearches ?? []).map((w) => [w.id, w]));
     const myDictById = new Map((settings.myDicts ?? []).map((m) => [m.id, m]));
+    const serverDictById = new Map((settings.serverDicts ?? []).map((d) => [d.id, d]));
     const rows: ProviderRow[] = [];
     // Cache cross-row platform checks so we don't re-walk navigator
     // for every system-id encounter (and so the first iteration
@@ -502,19 +509,7 @@ const CustomDictionaries: React.FC<CustomDictionariesProps> = ({ onBack }) => {
         });
         continue;
       }
-      if (id === BUILTIN_PROVIDER_IDS.myBooks || id === BUILTIN_PROVIDER_IDS.baiduBaike) {
-        // Both go through `@tauri-apps/plugin-http` — neither upstream sends
-        // CORS headers, so a web-build `fetch` would be blocked. Hide the
-        // row entirely on web rather than show a toggle that can't work.
-        if (!isTauriAppPlatform()) continue;
-        rows.push({
-          id,
-          label: builtinLabel(id, _),
-          kind: 'builtin',
-          badge: _('Built-in'),
-        });
-        continue;
-      }
+      if (id === BUILTIN_PROVIDER_IDS.mydictServer && !serverDictConfigured) continue;
       if (id.startsWith('builtin:')) {
         rows.push({
           id,
@@ -537,8 +532,15 @@ const CustomDictionaries: React.FC<CustomDictionariesProps> = ({ onBack }) => {
         });
         continue;
       }
+      if (id.startsWith(SITE_DICT_PREFIX)) {
+        // Configured by the MyBooks admin: togglable and sortable here, but
+        // edited only on the MyBooks settings page.
+        const entry = serverDictById.get(id);
+        if (!entry) continue;
+        rows.push({ id, label: entry.name, kind: 'server', badge: _('Server') });
+        continue;
+      }
       if (id.startsWith('mydict:')) {
-        if (!isTauriAppPlatform()) continue;
         const m = myDictById.get(id);
         if (!m || m.deletedAt) continue;
         rows.push({ id, label: m.name, kind: 'mydict', badge: _('MyDict'), myDict: m });
@@ -940,34 +942,32 @@ const CustomDictionaries: React.FC<CustomDictionariesProps> = ({ onBack }) => {
             {importing ? _('Importing…') : _('Import Dictionary')}
           </span>
         </button>
-        {isTauriAppPlatform() && (
-          <button
-            type='button'
-            onClick={openAddMyDict}
+        <button
+          type='button'
+          onClick={openAddMyDict}
+          className={clsx(
+            'eink-bordered group flex h-11 items-center justify-center gap-2.5',
+            'border-base-200 bg-base-100 rounded-lg border px-4',
+            'text-base-content text-sm font-medium',
+            'transition-colors duration-150',
+            'hover:border-base-300 hover:bg-base-300/40',
+            'active:bg-base-200/80',
+            'focus-visible:ring-base-content/15 focus-visible:outline-none focus-visible:ring-2',
+          )}
+        >
+          <span
             className={clsx(
-              'eink-bordered group flex h-11 items-center justify-center gap-2.5',
-              'border-base-200 bg-base-100 rounded-lg border px-4',
-              'text-base-content text-sm font-medium',
+              'eink-inverted',
+              'flex h-5 w-5 items-center justify-center rounded-full',
+              'bg-base-200 text-base-content/60',
               'transition-colors duration-150',
-              'hover:border-base-300 hover:bg-base-300/40',
-              'active:bg-base-200/80',
-              'focus-visible:ring-base-content/15 focus-visible:outline-none focus-visible:ring-2',
+              'group-hover:bg-base-content group-hover:text-base-100',
             )}
           >
-            <span
-              className={clsx(
-                'eink-inverted',
-                'flex h-5 w-5 items-center justify-center rounded-full',
-                'bg-base-200 text-base-content/60',
-                'transition-colors duration-150',
-                'group-hover:bg-base-content group-hover:text-base-100',
-              )}
-            >
-              <MdAdd className='h-3.5 w-3.5' />
-            </span>
-            <span className='line-clamp-1'>{_('Add MyDict')}</span>
-          </button>
-        )}
+            <MdAdd className='h-3.5 w-3.5' />
+          </span>
+          <span className='line-clamp-1'>{_('Add MyDict')}</span>
+        </button>
         <button
           type='button'
           onClick={openAddWebSearch}

@@ -32,11 +32,56 @@ export interface DictionaryLookupContext {
   bg?: string;
   /** Theme foreground color (e.g. `#1a1a1a`). Forwarded into shadow-scoped CSS. */
   fg?: string;
+  /**
+   * Real translation function (from `useTranslation`), for providers that
+   * build DOM text directly in `lookup()` instead of going through a React
+   * component. Module-level `stubTranslation` only marks keys for the i18n
+   * scanner and returns them untranslated — it must not be used for text
+   * that lands in `container` here. Optional so unit tests can omit it;
+   * providers should fall back to the identity function when absent.
+   */
+  _?: (key: string, options?: Record<string, number | string>) => string;
 }
 
 export type DictionaryLookupOutcome =
   | { ok: true; headword?: string; sourceLabel?: string }
   | { ok: false; reason: 'empty' | 'unsupported' | 'error'; message?: string };
+
+/**
+ * 生词本的一条记录是**词条级**的：`(词, 词典)`。同一部词典里一个词只有一条，
+ * 不同词典的同名词条互不冲突（中文词典的『人気』与 NHK 的『人気』都能收藏）。
+ */
+export interface VocabEntryRef {
+  dictionaryId: number;
+  /** 词条词头——服务端按 `(dictionary_id, word)` 精确查找，不能发选区原文 */
+  word: string;
+}
+
+/** 生词本操作的结果（成功 / 重复 / 未授权 / 其它错误）。 */
+export type VocabResult =
+  | { status: 'ok' }
+  /** 409：该词典下已收藏，或生词本达上限；`message` 是服务端原文 */
+  | { status: 'duplicate'; message?: string }
+  | { status: 'unauthorized' }
+  | { status: 'error'; message: string };
+
+/**
+ * Optional provider capability: the dictionary server's wordbook (生词本).
+ * Only the MyDict-family providers have it — the notebook lives on the
+ * server, which snapshots the entry's phonetic/definition itself (following
+ * `@@@LINK=` redirects) and de-duplicates per (word, dictionary).
+ *
+ * Declared as a capability rather than a provider-id check so the
+ * per-dictionary star appears exactly when a usable wordbook exists.
+ */
+export interface VocabCapability {
+  /** Human-readable source name, used in toasts ("已加入生词本（MyDict）"). */
+  label: string;
+  /** 该词已收藏的「词典 id → 生词本条目 id」，用于星标状态与取消收藏 */
+  listSaved(word: string): Promise<Map<number, number>>;
+  addEntry(ref: VocabEntryRef): Promise<VocabResult>;
+  removeItem(itemId: number): Promise<VocabResult>;
+}
 
 export interface DictionaryProvider {
   /** Stable id, e.g. `builtin:wiktionary`, `stardict:abc123`, `mdict:xyz`. */
@@ -50,6 +95,11 @@ export interface DictionaryProvider {
   lookup(word: string, ctx: DictionaryLookupContext): Promise<DictionaryLookupOutcome>;
   /** Release object URLs / caches. Called when the provider is removed or replaced. */
   dispose?(): void;
+  /**
+   * Set when the provider's server offers a wordbook (生词本) — the renderer
+   * then draws the per-dictionary star in each group header.
+   */
+  vocab?: VocabCapability;
 }
 
 /**
@@ -169,6 +219,20 @@ export interface MyDictEntry {
   deletedAt?: number;
 }
 
+/**
+ * MyDict server configured by the MyBooks admin for the embedded web reader
+ * (MyBooks settings → reader → dictionaries). The reader only knows its id
+ * and name: lookups go through MyBooks' `/api/reader/dict/<siteId>/*`, so the
+ * server address and token never reach the browser. Web-embed only.
+ */
+export interface SiteDictEntry {
+  /** `server:<siteId>` */
+  id: string;
+  /** Id of the entry in MyBooks' `READER_MYDICTS`. */
+  siteId: string;
+  name: string;
+}
+
 export interface DictionarySettings {
   /** Provider id order shown in the popup tab strip. Includes builtin ids. */
   providerOrder: string[];
@@ -184,6 +248,13 @@ export interface DictionarySettings {
   /** User-added MyDict servers (Tauri-only). */
   myDicts?: MyDictEntry[];
   /**
+   * The site dictionaries this reader last saw from MyBooks (embedded web
+   * build). Doubles as the "already seen" set: a site dictionary missing here
+   * is new and gets added with the admin's default, one present here keeps
+   * the user's own toggle.
+   */
+  serverDicts?: SiteDictEntry[];
+  /**
    * Font-size multiplier for the dictionary popup content (independent of the
    * main reading view, #4443). `1` = the default sizes; larger values scale
    * every provider's rendered definition up. Drives the `--dict-font-scale`
@@ -191,6 +262,12 @@ export interface DictionarySettings {
    * `font-size` rules and the MDict shadow `::part(dict-content)` rule alike.
    */
   fontScale?: number;
+  /** Local sync bookkeeping (never synced): last local save, device clock. */
+  dictModifiedAt?: number;
+  /** Server `updatedAt` of this device's last successful push or pull. */
+  dictSyncedAt?: number;
+  /** A local edit has not reached the server yet. */
+  dictSyncDirty?: boolean;
 }
 
 /** Stable ids for the built-in providers. */
@@ -220,7 +297,13 @@ export const BUILTIN_PROVIDER_IDS = {
    * Tauri-only for the same CORS reason as {@link BUILTIN_PROVIDER_IDS.myBooks}.
    */
   baiduBaike: 'builtin:baidu-baike',
+
+  /** The deployment's own MyDict server (`MYDICT_SERVER_URL`); web-embed only. */
+  mydictServer: 'builtin:mydict-server',
 } as const;
+
+/** Provider-id prefix of the site dictionaries (see {@link SiteDictEntry}). */
+export const SITE_DICT_PREFIX = 'server:';
 
 export type BuiltinProviderId = (typeof BUILTIN_PROVIDER_IDS)[keyof typeof BUILTIN_PROVIDER_IDS];
 

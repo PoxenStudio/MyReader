@@ -20,12 +20,12 @@ import type {
   MyDictEntry,
   WebSearchEntry,
 } from './types';
-import { BUILTIN_PROVIDER_IDS } from './types';
+import { BUILTIN_PROVIDER_IDS, SITE_DICT_PREFIX } from './types';
 import { isSystemDictionarySupported } from './systemDictionary';
-import { isTauriAppPlatform } from '@/services/environment';
 import { wiktionaryProvider } from './providers/wiktionaryProvider';
 import { wikipediaProvider } from './providers/wikipediaProvider';
 import { myBooksDictProvider } from './providers/myBooksDictProvider';
+import { serverDictProvider } from './providers/serverDictProvider';
 import { baiduBaikeProvider } from './providers/baiduBaikeProvider';
 import { createStarDictProvider, type DictionaryFileOpener } from './providers/starDictProvider';
 import { createMdictProvider } from './providers/mdictProvider';
@@ -33,6 +33,7 @@ import { createDictProvider } from './providers/dictProvider';
 import { createSlobProvider } from './providers/slobProvider';
 import { createWebSearchProvider } from './providers/webSearchProvider';
 import { createMyDictProvider } from './providers/myDictProvider';
+import { createSiteDictProvider } from './providers/siteDictProvider';
 import { getBuiltinWebSearch } from './webSearchTemplates';
 
 const instanceCache = new Map<string, DictionaryProvider>();
@@ -51,14 +52,15 @@ interface RegistryArgs {
 const builtinFor = (id: string): DictionaryProvider | undefined => {
   if (id === BUILTIN_PROVIDER_IDS.wiktionary) return wiktionaryProvider;
   if (id === BUILTIN_PROVIDER_IDS.wikipedia) return wikipediaProvider;
-  // MyBooks and Baidu Baike both go through `@tauri-apps/plugin-http` —
-  // neither upstream sends CORS headers, so a web-build `fetch` would be
-  // blocked. Returning `undefined` on web makes `getEnabledProviders` skip
-  // the id (same as a disabled provider) so no broken tab appears.
-  if (id === BUILTIN_PROVIDER_IDS.myBooks)
-    return isTauriAppPlatform() ? myBooksDictProvider : undefined;
-  if (id === BUILTIN_PROVIDER_IDS.baiduBaike)
-    return isTauriAppPlatform() ? baiduBaikeProvider : undefined;
+  // Neither upstream sends CORS headers; web builds relay through
+  // `/api/mybooks/*` (see the providers).
+  if (id === BUILTIN_PROVIDER_IDS.myBooks) return myBooksDictProvider;
+  // The MyDict server configured on the MyBooks deployment itself
+  // (MYDICT_SERVER_URL); transitional alongside the site dictionaries. Its
+  // lookup route only exists in the embedded web server, and the provider
+  // reports itself unsupported everywhere else.
+  if (id === BUILTIN_PROVIDER_IDS.mydictServer) return serverDictProvider;
+  if (id === BUILTIN_PROVIDER_IDS.baiduBaike) return baiduBaikeProvider;
   // System dictionary is a sentinel — it has no in-popup UI. The
   // annotator handles it before reaching the popup; the registry
   // filters it out of `getEnabledProviders` so no empty tab appears.
@@ -91,11 +93,18 @@ const getOrCreate = (
     return builtin;
   }
   if (id.startsWith('mydict:')) {
-    // Tauri-only, same CORS reason as the built-in MyBooks provider.
-    if (!isTauriAppPlatform()) return undefined;
+    // Web builds relay through `/api/mybooks/mydict/query` (see myDictProvider.ts).
     const entry = (settings.myDicts ?? []).find((d: MyDictEntry) => d.id === id);
     if (!entry || entry.deletedAt) return undefined;
     const provider = createMyDictProvider(entry);
+    instanceCache.set(id, provider);
+    return provider;
+  }
+  if (id.startsWith(SITE_DICT_PREFIX)) {
+    // MyBooks-configured MyDict servers, queried by MyBooks itself.
+    const entry = (settings.serverDicts ?? []).find((d) => d.id === id);
+    if (!entry) return undefined;
+    const provider = createSiteDictProvider(entry);
     instanceCache.set(id, provider);
     return provider;
   }
@@ -158,7 +167,7 @@ export const getEnabledProviders = ({
       if (provider) out.push(provider);
       continue;
     }
-    if (id.startsWith('web:') || id.startsWith('mydict:')) {
+    if (id.startsWith('web:') || id.startsWith('mydict:') || id.startsWith(SITE_DICT_PREFIX)) {
       const provider = getOrCreate(id, undefined, undefined, settings);
       if (provider) out.push(provider);
       continue;

@@ -42,6 +42,8 @@ export interface DictionaryResultsState {
   canGoBack: boolean;
   goBack: () => void;
   visibleDefinitionProviders: DictionaryProvider[];
+  /** Every enabled dictionary finished without a result. */
+  noDefinitionResults: boolean;
   webSearchProviders: DictionaryProvider[];
   /** Whether the web-search section renders above the dictionaries one (#5083). */
   webSearchFirst: boolean;
@@ -81,6 +83,7 @@ export function useDictionaryResults({
   const { dictionaries, settings } = useCustomDictionaryStore();
   const isDarkMode = useThemeStore((s) => s.isDarkMode);
   const themeCode = useThemeStore((s) => s.themeCode);
+  const _ = useTranslation();
 
   const computedProviders = getEnabledProviders({
     settings,
@@ -267,6 +270,7 @@ export function useDictionaryResults({
                 isDarkMode,
                 bg: themeCode.bg,
                 fg: themeCode.fg,
+                _,
               });
               if (controller.signal.aborted) return;
               if (outcome.ok || outcome.reason !== 'empty') break;
@@ -297,7 +301,7 @@ export function useDictionaryResults({
     });
 
     return () => controllers.forEach((c) => c.abort());
-  }, [currentWord, definitionProviders, lang, pushWord, isDarkMode, themeCode.bg, themeCode.fg]);
+  }, [currentWord, definitionProviders, lang, pushWord, isDarkMode, themeCode.bg, themeCode.fg, _]);
 
   // Visible cards = providers that are still loading or finished with a
   // result. Empty/unsupported/error cards are removed entirely.
@@ -306,6 +310,10 @@ export function useDictionaryResults({
     if (!card) return true;
     return card.state === 'loading' || card.state === 'loaded';
   });
+
+  // Empty/unsupported/error cards are dropped, which would leave the popup blank.
+  const noDefinitionResults =
+    definitionProviders.length > 0 && visibleDefinitionProviders.length === 0;
 
   const resolveWebSearchUrl = useCallback(
     (id: string): string | undefined => {
@@ -342,6 +350,7 @@ export function useDictionaryResults({
     canGoBack,
     goBack,
     visibleDefinitionProviders,
+    noDefinitionResults,
     webSearchProviders,
     webSearchFirst,
     cards,
@@ -436,6 +445,7 @@ interface DictionaryResultsBodyProps extends DictionaryResultsState {}
 
 export const DictionaryResultsBody: React.FC<DictionaryResultsBodyProps> = ({
   visibleDefinitionProviders,
+  noDefinitionResults,
   webSearchProviders,
   webSearchFirst,
   cards,
@@ -452,6 +462,12 @@ export const DictionaryResultsBody: React.FC<DictionaryResultsBodyProps> = ({
   // `first:pt-2` keeps the leading section's tighter top padding whichever of
   // the two comes first.
   const sectionClassName = 'px-4 pt-4 first:pt-2';
+
+  const unavailableSection = noDefinitionResults && (
+    <section className={sectionClassName}>
+      <p className='not-eink:opacity-70 text-sm'>{_('No results available')}</p>
+    </section>
+  );
 
   const definitionsSection = visibleDefinitionProviders.length > 0 && (
     <section className={sectionClassName}>
@@ -473,6 +489,14 @@ export const DictionaryResultsBody: React.FC<DictionaryResultsBodyProps> = ({
                 tabIndex={0}
                 aria-expanded={expanded}
                 onClick={(e) => {
+                  // Clicks inside a provider's shadow-root content (MDict, the
+                  // server dictionary, …) arrive retargeted to the shadow host:
+                  // they are text selection and link taps inside an entry, not
+                  // "fold this card". Folding here clips the card to `max-h-40`,
+                  // which reads as the results vanishing mid-read.
+                  if ((e.target as Element | null)?.classList?.contains('dict-shadow-host')) {
+                    return;
+                  }
                   const path = e.nativeEvent.composedPath();
                   for (const node of path) {
                     if (node === e.currentTarget) break;
@@ -568,10 +592,12 @@ export const DictionaryResultsBody: React.FC<DictionaryResultsBodyProps> = ({
           <>
             {webSearchSection}
             {definitionsSection}
+            {unavailableSection}
           </>
         ) : (
           <>
             {definitionsSection}
+            {unavailableSection}
             {webSearchSection}
           </>
         )}

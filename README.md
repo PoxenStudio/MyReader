@@ -30,7 +30,44 @@ Android UI
 3. 增加对MyBooks书籍的下载及阅读支持。 书籍信息分为本地和云端两类, 但不需要做自动同步的操作。之前的多云端同步的功能需要禁用，只做为MyBooks中书籍下载和本地阅读的功能。
 4. Library中的搜索区分当前书架为本地图书时即搜索本地图书，其它情况则为使用MyBooks的搜索接口进行搜索，并使用书架展示。
 5. 支持将阅读数据同步到MyBooks。
+6. 支持MathML及Latex公式显示。
+7. 支持自建英汉词典、汉字词典等，以及百度百科词典。支持连接自己部署的MyDict服务提供的词典。
+
 注意：连接MyBooks服务不需要配置WebDAV同步数据，而是使用自定义协议自动同步阅读数据。
+
+## 词典与翻译
+
+<p align="center">
+  <img src="document/dict_manager.png" alt="MyBooks"></a>
+</p>
+
+其中MyBooks词典是我们基于我们自研的[MyDict](https://github.com/poxenstudio/mydict)服务搭建，内置英汉词典、汉语词典及古地名词典。
+
+看原著时遇到字词可以查：
+<p align="center">
+  <img src="document/dict_mybooks.png" alt="MyBooks"></a>
+</p>
+
+也有百度百科可查:
+<p align="center">
+  <img src="document/dict_baidu_baike.png" alt="Baike"></a>
+</p>
+
+看英文时查词：
+<p align="center">
+  <img src="document/dict_english.png" alt="English Dictionary"></a>
+</p>
+
+也可以选中进行翻译:
+<p align="center">
+  <img src="document/translation.png" alt="Translation"></a>
+</p>
+
+觉得词典不满意，可以自己部署MyDict服务，在词典中添加即可:
+<p align="center">
+  <img src="document/dict_add.png" alt="Add dict"></a>
+</p>
+
 
 ## 安装运行
 在Release中下载对应平台的安装包进行安装。所有安装包都没有进行签名，macOS下需要下载后对下载的dmg执行如下命令:
@@ -81,6 +118,23 @@ pnpm install
 # 将 vendor 库复制到 public 目录
 pnpm --filter @poxenstudio/myreader setup-vendors
 ```
+
+`app/public/vendor/` 是由上面命令生成的（不入库）。**每次 `git submodule update` 带来 foliate-js 更新后，都要重新运行一次 `setup-vendors`**，否则 public 里仍是旧版 pdfjs，构建会报类型错误：
+
+```
+./public/vendor/pdfjs/pdf.min.mjs
+Type error: Declaration emit for this file requires using private name 'BaseException'.
+```
+
+`setup-pdfjs`、`setup-vendors` 等脚本定义在 `app/package.json` 中，在仓库根目录直接运行 `pnpm setup-pdfjs` 会报"不是内部或外部命令"。请使用 `--filter`，或先进入 `app` 目录：
+
+```bash
+pnpm --filter @poxenstudio/myreader setup-pdfjs
+# 或
+cd app && pnpm setup-pdfjs
+```
+
+GitHub Actions 与 Docker 构建每次都会在检出后重新运行 `setup-vendors`，不受影响。
 
 ### 3. 验证依赖安装
 
@@ -217,7 +271,17 @@ pnpm tauri build
 pnpm tauri android build
 pnpm tauri ios build
 # OpenHarmony 见上文（在 app/ 下执行 cargo-tauri ohos build）
+# 生成未签名的 ipa（个人开发团队不支持 Associated Domains，签名会失败）
+pnpm tauri ios build --no-sign
 ```
+
+> **注意（本地 Xcode 26.5+）：** 链接时 `$(TOOLCHAIN_DIR)` 可能被解析为 Metal 工具链，找不到 Swift 兼容库，会报 `Undefined symbols: __swift_FORCE_LOAD_$_swiftCompatibility56` 或 `library 'swiftCompatibility56' not found`。在仓库根目录运行 `./patch_ios_swift_compat.sh` 即可自动修改（可重复运行）。脚本做的是：在 `app/src-tauri/gen/apple/project.yml` 的 `MyReader_iOS` → `settings.base` 中加入：
+>
+> ```yaml
+> OTHER_LDFLAGS: $(inherited) -L$(DT_TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) -lswiftCompatibility56
+> ```
+>
+> 并在 `MyReader.xcodeproj/project.pbxproj` 的 debug、release 两个 target 配置中同样加入 `OTHER_LDFLAGS = ("$(inherited)", "-L$(DT_TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)", "-lswiftCompatibility56");`（或在 Xcode 的 Build Settings → Other Linker Flags 中添加）。`gen` 目录不入库，每次 `pnpm tauri ios init` 后都要重新运行脚本；CI 不受影响。
 
 ### 6. 使用 Nix 设置开发环境
 

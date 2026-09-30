@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { EnvConfigType, isTauriAppPlatform } from '@/services/environment';
+import { EnvConfigType, isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
 import type {
   DictionarySettings,
   ImportedDictionary,
@@ -7,15 +7,144 @@ import type {
   WebSearchEntry,
 } from '@/services/dictionaries/types';
 import { BUILTIN_PROVIDER_IDS, BUILTIN_WEB_SEARCH_IDS } from '@/services/dictionaries/types';
+import { evictProvider } from '@/services/dictionaries/registry';
+import {
+  applySiteDefaults,
+  fetchSiteDictConfig,
+  reconcileSiteDicts,
+  syncWithSiteConfig,
+} from '@/services/dictionaries/siteDictionaries';
 import { useSettingsStore } from './settingsStore';
 
-// MyBooks and Baidu Baike are Tauri-only (see `registry.ts`'s `builtinFor`)
-// — on web they'd never resolve to a working provider, so Wiktionary/
-// Wikipedia stay the default-open pair there. On native builds these two
-// replace them as the default-open pair; existing users' persisted
-// `providerEnabled` still wins over this default on upgrade (see the merge
-// in `loadCustomDictionaries`), so nobody's current toggle choice is reset.
-const isTauri = isTauriAppPlatform();
+// ---------------------------------------------------------------------------
+// Cross-device sync of the dictionary panel settings (embedded web build).
+//
+// The panel settings live in each browser's IndexedDB and are excluded from
+// settings sync upstream (myDicts is not even in Readest's settings
+// whitelist), so a toggle made on one device never reached another. The
+// embedded Next server stores a small per-MyBooks-user JSON file
+// (`/api/mybooks/mydict/user-settings` -> /data/reader/dict-settings/), and
+// this store pulls it on boot (server wins) and pushes on every save.
+//
+// Separately, the MyBooks admin's site dictionaries (siteDictionaries.ts)
+// seed a brand-new reader's settings, are reconciled on every load, and can
+// be re-applied on demand via `syncSiteDictionaries`.
+
+/** The user has never saved dictionary settings on any device. */
+const NO_SYNCED_SETTINGS = 'missing' as const;
+
+const USER_SETTINGS_URL = '/api/mybooks/mydict/user-settings';
+const PUSH_DEBOUNCE_MS = 500;
+
+const fetchServerDictSettings = async (): Promise<
+  | {
+      updatedAt: number;
+      settings: Partial<DictionarySettings>;
+    }
+  | typeof NO_SYNCED_SETTINGS
+  | null
+> => {
+  try {
+    const res = await fetch(USER_SETTINGS_URL, {
+      signal: AbortSignal.timeout(8000),
+    });
+    // Only an explicit 404 means "nothing synced yet" — a network failure must
+    // not be mistaken for it, or first-run defaults would overwrite (and then
+    // push over) the user's real synced copy.
+    if (res.status === 404) return NO_SYNCED_SETTINGS;
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      updatedAt?: number;
+      settings?: Partial<DictionarySettings>;
+    };
+    if (typeof data.updatedAt !== 'number' || !data.settings) return null;
+    return { updatedAt: data.updatedAt, settings: data.settings };
+  } catch {
+    return null;
+  }
+};
+
+const syncableFields = (settings: DictionarySettings): Partial<DictionarySettings> => ({
+  providerOrder: settings.providerOrder,
+  providerEnabled: settings.providerEnabled,
+  myDicts: settings.myDicts,
+  serverDicts: settings.serverDicts,
+  webSearches: settings.webSearches,
+  fontScale: settings.fontScale,
+});
+
+const putServerDictSettings = async (
+  fields: Partial<DictionarySettings>,
+  keepalive = false,
+): Promise<number | null> => {
+  try {
+    const res = await fetch(USER_SETTINGS_URL, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: fields }),
+      keepalive,
+      ...(keepalive ? {} : { signal: AbortSignal.timeout(8000) }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { updatedAt?: number };
+    return typeof data.updatedAt === 'number' ? data.updatedAt : null;
+  } catch {
+    return null;
+  }
+};
+
+// Push queue: one PUT in flight at a time; a PUT clears the dirty flag only
+// if no newer edit arrived meanwhile.
+let localRevision = 0;
+let pushTimer: ReturnType<typeof setTimeout> | null = null;
+let pushInFlight: Promise<void> | null = null;
+let pushEnvConfig: EnvConfigType | null = null;
+let pageHideHooked = false;
+
+/**
+ * Overlay the remote dictionary fields onto `base`, then re-run the same
+ * reconciliation the local load does: prune user-added MyDict entries that the
+ * remote copy tombstoned, and backfill builtins the remote snapshot predates
+ * (e.g. the server dictionary provider) with their default-enable semantics.
+ */
+const applyRemoteDictSettings = (
+  base: DictionarySettings,
+  remote: Partial<DictionarySettings>,
+): DictionarySettings => {
+  const merged: DictionarySettings = { ...base };
+  if (remote.providerOrder) merged.providerOrder = remote.providerOrder;
+  if (remote.providerEnabled) merged.providerEnabled = remote.providerEnabled;
+  if (remote.myDicts) merged.myDicts = remote.myDicts;
+  if (remote.serverDicts) merged.serverDicts = remote.serverDicts;
+  if (remote.webSearches) merged.webSearches = remote.webSearches;
+  if (typeof remote.fontScale === 'number') merged.fontScale = remote.fontScale;
+
+  const liveMyDictIds = new Set(
+    (merged.myDicts ?? []).filter((m) => !m.deletedAt).map((m) => m.id),
+  );
+  merged.providerOrder = merged.providerOrder.filter(
+    (id) => !id.startsWith('mydict:') || liveMyDictIds.has(id),
+  );
+
+  const orderSet = new Set(merged.providerOrder);
+  for (const id of DEFAULT_DICTIONARY_SETTINGS.providerOrder) {
+    if (!orderSet.has(id)) {
+      merged.providerOrder = [...merged.providerOrder, id];
+      orderSet.add(id);
+    }
+  }
+  merged.providerEnabled = {
+    ...DEFAULT_DICTIONARY_SETTINGS.providerEnabled,
+    ...merged.providerEnabled,
+  };
+  return merged;
+};
+
+// MyBooks and Baidu Baike replace Wiktionary/Wikipedia as the default-open
+// pair on every platform (web relays them through `/api/mybooks/*`);
+// existing users' persisted `providerEnabled` still wins over this default on
+// upgrade (see the merge in `loadCustomDictionaries`), so nobody's current
+// toggle choice is reset.
 
 /**
  * Built-in web-search ids are seeded into `providerOrder` but disabled by
@@ -34,6 +163,13 @@ const DEFAULT_DICTIONARY_SETTINGS: DictionarySettings = {
   providerOrder: [
     BUILTIN_PROVIDER_IDS.systemDictionary,
     BUILTIN_PROVIDER_IDS.myBooks,
+    // The MyDict server configured on the MyBooks deployment itself
+    // (MYDICT_SERVER_URL / MYDICT_SERVER_TOKEN): queries are relayed
+    // server-side, so it costs a browser zero configuration. Harmless
+    // elsewhere — without those env vars the provider reports itself
+    // unsupported and its card is dropped from the popup. Transitional
+    // alongside the admin-configured site dictionaries.
+    BUILTIN_PROVIDER_IDS.mydictServer,
     BUILTIN_PROVIDER_IDS.baiduBaike,
     BUILTIN_PROVIDER_IDS.wiktionary,
     BUILTIN_PROVIDER_IDS.wikipedia,
@@ -44,16 +180,18 @@ const DEFAULT_DICTIONARY_SETTINGS: DictionarySettings = {
     // vice versa) via the settings UI's exclusivity rule. Default off
     // so existing users see no behavior change on upgrade.
     [BUILTIN_PROVIDER_IDS.systemDictionary]: false,
-    [BUILTIN_PROVIDER_IDS.myBooks]: isTauri,
-    [BUILTIN_PROVIDER_IDS.baiduBaike]: isTauri,
-    [BUILTIN_PROVIDER_IDS.wiktionary]: !isTauri,
-    [BUILTIN_PROVIDER_IDS.wikipedia]: !isTauri,
+    [BUILTIN_PROVIDER_IDS.myBooks]: true,
+    [BUILTIN_PROVIDER_IDS.mydictServer]: true,
+    [BUILTIN_PROVIDER_IDS.baiduBaike]: true,
+    [BUILTIN_PROVIDER_IDS.wiktionary]: false,
+    [BUILTIN_PROVIDER_IDS.wikipedia]: false,
     [BUILTIN_WEB_SEARCH_IDS.google]: false,
     [BUILTIN_WEB_SEARCH_IDS.urban]: false,
     [BUILTIN_WEB_SEARCH_IDS.merriamWebster]: false,
     [BUILTIN_WEB_SEARCH_IDS.goodreads]: false,
   },
   webSearches: [],
+  serverDicts: [],
   fontScale: 1,
 };
 
@@ -115,7 +253,98 @@ interface DictionaryStoreState {
   loadCustomDictionaries(envConfig: EnvConfigType): Promise<void>;
   /** Persist current state back into settings. */
   saveCustomDictionaries(envConfig: EnvConfigType): Promise<void>;
+  /**
+   * "Sync Dictionary Settings" (embedded web build): re-apply the MyBooks
+   * admin's dictionary config and turn every other dictionary off, then save.
+   * Resolves `false`, leaving the settings untouched, when the config can't
+   * be fetched.
+   */
+  syncSiteDictionaries(envConfig: EnvConfigType): Promise<boolean>;
 }
+
+/** Persist locally without stamping or pushing (not a user edit). */
+const persistLocally = (envConfig: EnvConfigType) => {
+  const { settings, setSettings, saveSettings } = useSettingsStore.getState();
+  const { dictionaries, settings: dictSettings } = useCustomDictionaryStore.getState();
+  const next = {
+    ...settings,
+    customDictionaries: dictionaries.map(toSettingsDict),
+    dictionarySettings: dictSettings,
+  };
+  setSettings(next);
+  saveSettings(envConfig, next);
+};
+
+const runPush = async (): Promise<void> => {
+  const envConfig = pushEnvConfig;
+  const store = useCustomDictionaryStore;
+  if (!envConfig || !store.getState().settings.dictSyncDirty) return;
+  const revision = localRevision;
+  const updatedAt = await putServerDictSettings(syncableFields(store.getState().settings));
+  if (updatedAt === null) return; // stays dirty; retried later
+  const current = store.getState().settings;
+  store.setState({
+    settings: {
+      ...current,
+      dictSyncedAt: updatedAt,
+      dictSyncDirty: revision !== localRevision,
+    },
+  });
+  persistLocally(envConfig);
+};
+
+const drainPushQueue = (): Promise<void> => {
+  if (pushInFlight) return pushInFlight;
+  pushInFlight = (async () => {
+    try {
+      let revision: number;
+      do {
+        revision = localRevision;
+        await runPush();
+      } while (
+        revision !== localRevision &&
+        useCustomDictionaryStore.getState().settings.dictSyncDirty
+      );
+    } finally {
+      pushInFlight = null;
+    }
+  })();
+  return pushInFlight;
+};
+
+const schedulePush = (envConfig: EnvConfigType) => {
+  pushEnvConfig = envConfig;
+  if (pushTimer) clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => {
+    pushTimer = null;
+    void drainPushQueue();
+  }, PUSH_DEBOUNCE_MS);
+  // Flush on tab close; `keepalive` lets the PUT outlive the page.
+  if (!pageHideHooked && typeof window !== 'undefined') {
+    pageHideHooked = true;
+    window.addEventListener('pagehide', () => {
+      if (!pushTimer) return;
+      clearTimeout(pushTimer);
+      pushTimer = null;
+      const { settings } = useCustomDictionaryStore.getState();
+      if (settings.dictSyncDirty) void putServerDictSettings(syncableFields(settings), true);
+    });
+  }
+};
+
+/** Push any pending edit now. */
+export const flushDictSettingsPush = async (): Promise<void> => {
+  if (pushTimer) {
+    clearTimeout(pushTimer);
+    pushTimer = null;
+  }
+  await drainPushQueue();
+};
+
+/** Site dictionaries are named by the admin; drop cached providers so a rename shows up. */
+const evictSiteProviders = (...lists: (DictionarySettings['serverDicts'] | undefined)[]) => {
+  for (const list of lists) for (const entry of list ?? []) evictProvider(entry.id);
+};
 
 function toSettingsDict(dict: ImportedDictionary): ImportedDictionary {
   // Strip transient fields before persisting. `unavailable` is recomputed at
@@ -457,25 +686,84 @@ export const useCustomDictionaryStore = create<DictionaryStoreState>((set, get) 
         defaultProviderId: persistedSettings.defaultProviderId,
         webSearches: persistedSettings.webSearches ?? [],
         myDicts: persistedSettings.myDicts ?? [],
+        serverDicts: persistedSettings.serverDicts ?? [],
         fontScale: persistedSettings.fontScale ?? DEFAULT_DICTIONARY_SETTINGS.fontScale,
+        // Local sync bookkeeping must survive the merge.
+        dictModifiedAt: persistedSettings.dictModifiedAt,
+        dictSyncedAt: persistedSettings.dictSyncedAt,
+        dictSyncDirty: persistedSettings.dictSyncDirty,
       };
       set({ dictionaries, settings: settingsMerged });
+
+      // Pull the cross-device copy. Compares server timestamps only; an
+      // unpushed local edit wins and is pushed instead.
+      const web = isWebAppPlatform();
+      if (web || isTauriAppPlatform()) {
+        const [remote, siteConfig] = await Promise.all([
+          web ? fetchServerDictSettings() : null,
+          fetchSiteDictConfig(),
+        ]);
+        const local = get().settings;
+        if (
+          remote &&
+          remote !== NO_SYNCED_SETTINGS &&
+          remote.updatedAt > (local.dictSyncedAt ?? 0) &&
+          !local.dictSyncDirty
+        ) {
+          const reconciled = applyRemoteDictSettings(local, remote.settings);
+          set({ settings: { ...reconciled, dictSyncedAt: remote.updatedAt } });
+          persistLocally(envConfig);
+        } else if (web && local.dictSyncDirty) {
+          schedulePush(envConfig);
+        }
+
+        // Site dictionaries (MyBooks admin config). A reader with no settings
+        // here and none synced from another device starts from the admin's
+        // defaults; everyone else keeps their own toggles and only picks up
+        // added / removed / renamed site dictionaries.
+        if (siteConfig) {
+          const current = get().settings;
+          const isFirstRun = !current.dictModifiedAt && remote === NO_SYNCED_SETTINGS;
+          const next = isFirstRun
+            ? applySiteDefaults(current, siteConfig)
+            : reconcileSiteDicts(current, siteConfig);
+          if (next !== current) {
+            evictSiteProviders(current.serverDicts, next.serverDicts);
+            set({ settings: next });
+            await get().saveCustomDictionaries(envConfig);
+          }
+        }
+      }
     } catch (error) {
       console.error('Failed to load custom dictionaries settings:', error);
     }
   },
 
+  syncSiteDictionaries: async (envConfig) => {
+    const siteConfig = await fetchSiteDictConfig();
+    if (!siteConfig) return false;
+    const current = get().settings;
+    const next = syncWithSiteConfig(current, siteConfig);
+    evictSiteProviders(current.serverDicts, next.serverDicts);
+    set({ settings: next });
+    await get().saveCustomDictionaries(envConfig);
+    return true;
+  },
+
   saveCustomDictionaries: async (envConfig) => {
     try {
-      const { settings, setSettings, saveSettings } = useSettingsStore.getState();
-      const { dictionaries, settings: dictSettings } = get();
-      const next = {
-        ...settings,
-        customDictionaries: dictionaries.map(toSettingsDict),
-        dictionarySettings: dictSettings,
-      };
-      setSettings(next);
-      saveSettings(envConfig, next);
+      // Persist locally; the push runs in the background.
+      const web = isWebAppPlatform();
+      if (web) localRevision += 1;
+      set({
+        settings: {
+          ...get().settings,
+          dictModifiedAt: Date.now(),
+          ...(web ? { dictSyncDirty: true } : {}),
+        },
+      });
+      persistLocally(envConfig);
+      if (web) schedulePush(envConfig);
     } catch (error) {
       console.error('Failed to save custom dictionaries settings:', error);
       throw error;

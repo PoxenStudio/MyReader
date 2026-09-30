@@ -5,6 +5,8 @@ import { useAuth } from '@/context/AuthContext';
 import { useReaderStore } from '@/store/readerStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useCustomDictionaryStore } from '@/store/customDictionaryStore';
+import { eventDispatcher } from '@/utils/event';
 import { saveViewSettings } from '@/helpers/settings';
 import {
   getTranslatorDisplayLabel,
@@ -26,6 +28,9 @@ import {
   SettingsSwitchRow,
 } from './primitives';
 import CustomDictionaries from './CustomDictionaries';
+import Alert from '@/components/Alert';
+import ModalPortal from '@/components/ModalPortal';
+import { MdSync } from 'react-icons/md';
 import WordLensPanel from './WordLensPanel';
 import { PiTranslate } from 'react-icons/pi';
 
@@ -52,6 +57,9 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
     viewSettings.convertChineseVariant,
   );
   const [showCustomDictionaries, setShowCustomDictionaries] = useState(false);
+  const [syncingDictionaries, setSyncingDictionaries] = useState(false);
+  const [showSyncConfirm, setShowSyncConfirm] = useState(false);
+  const { syncSiteDictionaries } = useCustomDictionaryStore();
   const [showWordLens, setShowWordLens] = useState(false);
 
   // Android Back / Esc: when a sub-page is open, intercept and step back to the
@@ -292,6 +300,25 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
     return <WordLensPanel bookKey={bookKey} onBack={() => setShowWordLens(false)} />;
   }
 
+  // Re-apply the MyBooks admin's dictionary config
+  // (see services/dictionaries/siteDictionaries.ts).
+  const handleSyncDictionaries = async () => {
+    setShowSyncConfirm(false);
+    setSyncingDictionaries(true);
+    try {
+      const ok = await syncSiteDictionaries(envConfig);
+      eventDispatcher.dispatch('toast', {
+        type: ok ? 'info' : 'error',
+        message: ok
+          ? _('Dictionary settings synced from the server.')
+          : _('Failed to load dictionary settings from the server.'),
+        timeout: 4000,
+      });
+    } finally {
+      setSyncingDictionaries(false);
+    }
+  };
+
   return (
     <div className={clsx('my-4 w-full space-y-6')}>
       <BoxedList title={_('Language')} data-setting-id='settings.language.interfaceLanguage'>
@@ -315,6 +342,26 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
           onClick={() => setShowCustomDictionaries(true)}
           className='h-14'
         />
+        <NavigationRow
+          title={_('Sync Dictionary Settings')}
+          status={_('Use the dictionary settings from the server')}
+          onClick={() => setShowSyncConfirm(true)}
+          disabled={syncingDictionaries}
+          data-setting-id='settings.language.syncDictionaries'
+        />
+        {showSyncConfirm && (
+          <ModalPortal>
+            <Alert
+              title={_('Sync Dictionary Settings')}
+              message={_(
+                "Apply the server's dictionary settings? Server dictionaries follow the server's on/off state, and all other dictionaries will be turned off.",
+              )}
+              icon={<MdSync className='h-5 w-5' />}
+              onCancel={() => setShowSyncConfirm(false)}
+              onConfirm={handleSyncDictionaries}
+            />
+          </ModalPortal>
+        )}
       </BoxedList>
 
       <BoxedList

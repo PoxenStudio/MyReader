@@ -1,9 +1,12 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { useCustomDictionaryStore } from '@/store/customDictionaryStore';
+import { flushDictSettingsPush, useCustomDictionaryStore } from '@/store/customDictionaryStore';
 import { BUILTIN_WEB_SEARCH_IDS } from '@/services/dictionaries/types';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { EnvConfigType } from '@/services/environment';
+
+const tauriFetchMock = vi.hoisted(() => vi.fn());
+vi.mock('@tauri-apps/plugin-http', () => ({ fetch: tauriFetchMock }));
 
 const ZERO = (s: string) => s.startsWith('web:builtin:');
 
@@ -369,6 +372,9 @@ describe('customDictionaryStore — loadCustomDictionaries reconciliation', () =
       'imp-known',
       'builtin:system',
       'builtin:mybooks',
+      // The server-configured MyDict provider was added to the default
+      // order, so hydration backfills it right after builtin:mybooks.
+      'builtin:mydict-server',
       'builtin:baidu-baike',
       'web:builtin:google',
       'web:builtin:urban',
@@ -479,5 +485,299 @@ describe('customDictionaryStore — fontScale (dictionary popup font size, #4443
 
     await useCustomDictionaryStore.getState().loadCustomDictionaries(fakeEnv);
     expect(useCustomDictionaryStore.getState().settings.fontScale).toBe(1.15);
+  });
+});
+
+describe('customDictionaryStore — site dictionaries (embedded web build)', () => {
+  type SettingsState = ReturnType<typeof useSettingsStore.getState>;
+  const SITE_CONFIG = {
+    mybooks: false,
+    baike: true,
+    mydicts: [{ id: 'a', name: 'Han', enabled: true }],
+  };
+  const fakeEnv = {
+    getAppService: () => Promise.resolve({ exists: vi.fn().mockResolvedValue(true) }),
+  } as unknown as EnvConfigType;
+  const originalPlatform = process.env['NEXT_PUBLIC_APP_PLATFORM'];
+  let userSettingsStatus = 404;
+  let siteConfigOk = true;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith('/api/mybooks/mydict/user-settings')) {
+      if (init?.method === 'PUT') return new Response(JSON.stringify({ updatedAt: 1 }));
+      return new Response('{}', { status: userSettingsStatus });
+    }
+    if (url === '/api/mybooks/site-dict/https%3A%2F%2Fbooks.example.com/config') {
+      return siteConfigOk
+        ? new Response(JSON.stringify(SITE_CONFIG))
+        : new Response('{}', { status: 502 });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  });
+
+  const seed = (dictionarySettings?: Record<string, unknown>) => {
+    useSettingsStore.setState({
+      settings: {
+        customDictionaries: [],
+        dictionarySettings,
+      } as unknown as SettingsState['settings'],
+      setSettings: (s: SettingsState['settings']) => useSettingsStore.setState({ settings: s }),
+      saveSettings: vi.fn().mockResolvedValue(undefined),
+    } as unknown as SettingsState);
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env['NEXT_PUBLIC_APP_PLATFORM'] = 'web';
+    localStorage.setItem('mybooks_host', 'https://books.example.com/');
+    userSettingsStatus = 404;
+    siteConfigOk = true;
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.removeItem('mybooks_host');
+    if (originalPlatform === undefined) delete process.env['NEXT_PUBLIC_APP_PLATFORM'];
+    else process.env['NEXT_PUBLIC_APP_PLATFORM'] = originalPlatform;
+  });
+
+  it('seeds a brand-new reader from the site defaults and saves them', async () => {
+    seed(undefined);
+    await useCustomDictionaryStore.getState().loadCustomDictionaries(fakeEnv);
+    const after = useCustomDictionaryStore.getState().settings;
+    expect(after.providerEnabled['builtin:mybooks']).toBe(false);
+    expect(after.providerEnabled['builtin:baidu-baike']).toBe(true);
+    expect(after.providerEnabled['server:a']).toBe(true);
+    expect(after.dictModifiedAt).toBeTypeOf('number');
+    await flushDictSettingsPush();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true);
+    expect(useCustomDictionaryStore.getState().settings.dictSyncDirty).toBe(false);
+  });
+
+  it('does not treat an unreachable synced copy as a first run', async () => {
+    userSettingsStatus = 500;
+    seed(undefined);
+    await useCustomDictionaryStore.getState().loadCustomDictionaries(fakeEnv);
+    const after = useCustomDictionaryStore.getState().settings;
+    // The site dictionary is still picked up, but MyBooks keeps its built-in default.
+    expect(after.providerEnabled['server:a']).toBe(true);
+    expect(after.providerEnabled['builtin:mybooks']).toBe(true);
+  });
+
+  it("keeps an existing reader's toggles, including the env-configured server dictionary", async () => {
+    seed({
+      providerOrder: ['builtin:mybooks', 'builtin:mydict-server', 'builtin:baidu-baike'],
+      providerEnabled: {
+        'builtin:mybooks': true,
+        'builtin:mydict-server': true,
+        'builtin:baidu-baike': false,
+      },
+      webSearches: [],
+      dictModifiedAt: 5,
+    });
+    await useCustomDictionaryStore.getState().loadCustomDictionaries(fakeEnv);
+    const after = useCustomDictionaryStore.getState().settings;
+    expect(after.providerEnabled['builtin:mybooks']).toBe(true);
+    expect(after.providerEnabled['builtin:baidu-baike']).toBe(false);
+    expect(after.providerEnabled['builtin:mydict-server']).toBe(true);
+    expect(after.providerEnabled['server:a']).toBe(true);
+  });
+
+  it('syncSiteDictionaries applies the server state and turns the rest off', async () => {
+    seed({
+      providerOrder: ['builtin:wiktionary', 'builtin:mybooks'],
+      providerEnabled: { 'builtin:wiktionary': true, 'builtin:mybooks': true },
+      webSearches: [],
+      dictModifiedAt: 5,
+    });
+    await useCustomDictionaryStore.getState().loadCustomDictionaries(fakeEnv);
+    await expect(useCustomDictionaryStore.getState().syncSiteDictionaries(fakeEnv)).resolves.toBe(
+      true,
+    );
+    const after = useCustomDictionaryStore.getState().settings;
+    expect(after.providerEnabled['builtin:wiktionary']).toBe(false);
+    expect(after.providerEnabled['builtin:mybooks']).toBe(false);
+    expect(after.providerEnabled['server:a']).toBe(true);
+    expect(after.providerOrder[0]).toBe('server:a');
+  });
+
+  it('syncSiteDictionaries leaves settings untouched when the config is unavailable', async () => {
+    seed({
+      providerOrder: ['builtin:wiktionary'],
+      providerEnabled: { 'builtin:wiktionary': true },
+      webSearches: [],
+      dictModifiedAt: 5,
+    });
+    siteConfigOk = false;
+    await useCustomDictionaryStore.getState().loadCustomDictionaries(fakeEnv);
+    const before = useCustomDictionaryStore.getState().settings;
+    await expect(useCustomDictionaryStore.getState().syncSiteDictionaries(fakeEnv)).resolves.toBe(
+      false,
+    );
+    expect(useCustomDictionaryStore.getState().settings).toBe(before);
+  });
+
+  describe('cross-device sync', () => {
+    let remote: { updatedAt: number; settings: Record<string, unknown> } | null = null;
+    let putOk = true;
+    const puts: Record<string, unknown>[] = [];
+
+    beforeEach(() => {
+      remote = null;
+      putOk = true;
+      puts.length = 0;
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/mybooks/mydict/user-settings')) {
+          if (init?.method === 'PUT') {
+            if (!putOk) return new Response('{}', { status: 502 });
+            puts.push(JSON.parse(String(init.body)).settings);
+            return new Response(JSON.stringify({ updatedAt: 1000 + puts.length }));
+          }
+          return remote
+            ? new Response(JSON.stringify(remote))
+            : new Response('{}', { status: 404 });
+        }
+        return new Response('{}', { status: 502 }); // no site config
+      });
+    });
+
+    const existing = (extra: Record<string, unknown> = {}) => ({
+      providerOrder: ['builtin:mybooks', 'builtin:wiktionary'],
+      providerEnabled: { 'builtin:mybooks': true, 'builtin:wiktionary': false },
+      webSearches: [],
+      dictModifiedAt: 5,
+      ...extra,
+    });
+
+    it('applies a newer remote copy regardless of this device clock', async () => {
+      // Local clock far in the future must not block a genuinely newer remote.
+      seed(existing({ dictModifiedAt: 9e15, dictSyncedAt: 100 }));
+      remote = { updatedAt: 200, settings: { providerEnabled: { 'builtin:wiktionary': true } } };
+      await useCustomDictionaryStore.getState().loadCustomDictionaries(fakeEnv);
+      const after = useCustomDictionaryStore.getState().settings;
+      expect(after.providerEnabled['builtin:wiktionary']).toBe(true);
+      expect(after.dictSyncedAt).toBe(200);
+    });
+
+    it('keeps and pushes an unpushed local edit instead of reverting it', async () => {
+      seed(existing({ dictSyncedAt: 100, dictSyncDirty: true }));
+      remote = { updatedAt: 200, settings: { providerEnabled: { 'builtin:wiktionary': true } } };
+      await useCustomDictionaryStore.getState().loadCustomDictionaries(fakeEnv);
+      expect(
+        useCustomDictionaryStore.getState().settings.providerEnabled['builtin:wiktionary'],
+      ).toBe(false);
+      await flushDictSettingsPush();
+      expect(puts).toHaveLength(1);
+      expect(useCustomDictionaryStore.getState().settings.dictSyncDirty).toBe(false);
+    });
+
+    it('coalesces quick edits into one PUT carrying the latest state', async () => {
+      seed(existing({ dictSyncedAt: 100 }));
+      await useCustomDictionaryStore.getState().loadCustomDictionaries(fakeEnv);
+      const store = useCustomDictionaryStore.getState();
+      for (const on of [true, false, true]) {
+        useCustomDictionaryStore.setState({
+          settings: {
+            ...useCustomDictionaryStore.getState().settings,
+            providerEnabled: {
+              ...useCustomDictionaryStore.getState().settings.providerEnabled,
+              'builtin:wiktionary': on,
+            },
+          },
+        });
+        await store.saveCustomDictionaries(fakeEnv);
+      }
+      await flushDictSettingsPush();
+      expect(puts).toHaveLength(1);
+      expect((puts[0]!['providerEnabled'] as Record<string, boolean>)['builtin:wiktionary']).toBe(
+        true,
+      );
+      expect(puts[0]).not.toHaveProperty('defaultProviderId');
+      expect(puts[0]).not.toHaveProperty('dictSyncDirty');
+    });
+
+    it('stays dirty when the push fails', async () => {
+      seed(existing({ dictSyncedAt: 100 }));
+      await useCustomDictionaryStore.getState().loadCustomDictionaries(fakeEnv);
+      putOk = false;
+      await useCustomDictionaryStore.getState().saveCustomDictionaries(fakeEnv);
+      await flushDictSettingsPush();
+      const after = useCustomDictionaryStore.getState().settings;
+      expect(after.dictSyncDirty).toBe(true);
+      expect(after.dictSyncedAt).toBe(100);
+    });
+  });
+});
+
+describe('customDictionaryStore — site dictionaries (Tauri, direct to MyBooks)', () => {
+  type SettingsState = ReturnType<typeof useSettingsStore.getState>;
+  const SITE_CONFIG = {
+    mybooks: false,
+    baike: true,
+    mydicts: [{ id: 'a', name: 'Han', enabled: true }],
+  };
+  const fakeEnv = {
+    getAppService: () => Promise.resolve({ exists: vi.fn().mockResolvedValue(true) }),
+  } as unknown as EnvConfigType;
+  const originalPlatform = process.env['NEXT_PUBLIC_APP_PLATFORM'];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env['NEXT_PUBLIC_APP_PLATFORM'] = 'tauri';
+    localStorage.setItem('mybooks_host', 'https://books.example.com/');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        throw new Error(`unexpected webview fetch ${String(input)}`);
+      }),
+    );
+    tauriFetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === 'https://books.example.com/api/reader/dict-config') {
+        return new Response(JSON.stringify(SITE_CONFIG));
+      }
+      throw new Error(`unexpected tauri fetch ${url}`);
+    });
+    useSettingsStore.setState({
+      settings: {
+        customDictionaries: [],
+        dictionarySettings: {
+          providerOrder: ['builtin:wiktionary', 'builtin:mybooks'],
+          providerEnabled: { 'builtin:wiktionary': true, 'builtin:mybooks': true },
+          webSearches: [],
+          dictModifiedAt: 5,
+        },
+      } as unknown as SettingsState['settings'],
+      setSettings: (s: SettingsState['settings']) => useSettingsStore.setState({ settings: s }),
+      saveSettings: vi.fn().mockResolvedValue(undefined),
+    } as unknown as SettingsState);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.removeItem('mybooks_host');
+    if (originalPlatform === undefined) delete process.env['NEXT_PUBLIC_APP_PLATFORM'];
+    else process.env['NEXT_PUBLIC_APP_PLATFORM'] = originalPlatform;
+  });
+
+  it('picks up site dictionaries on load without touching existing toggles', async () => {
+    await useCustomDictionaryStore.getState().loadCustomDictionaries(fakeEnv);
+    const after = useCustomDictionaryStore.getState().settings;
+    expect(after.providerEnabled['server:a']).toBe(true);
+    expect(after.providerEnabled['builtin:wiktionary']).toBe(true);
+    expect(after.providerEnabled['builtin:mybooks']).toBe(true);
+  });
+
+  it('syncSiteDictionaries applies the server state', async () => {
+    await useCustomDictionaryStore.getState().loadCustomDictionaries(fakeEnv);
+    await expect(useCustomDictionaryStore.getState().syncSiteDictionaries(fakeEnv)).resolves.toBe(
+      true,
+    );
+    const after = useCustomDictionaryStore.getState().settings;
+    expect(after.providerEnabled['builtin:wiktionary']).toBe(false);
+    expect(after.providerEnabled['server:a']).toBe(true);
+    expect(after.dictSyncDirty).toBeUndefined();
   });
 });
