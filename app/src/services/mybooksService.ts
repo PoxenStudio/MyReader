@@ -3,8 +3,10 @@
  * 提供与 MyReader 后端 API 的交互能力
  */
 
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { isTauriAppPlatform } from '@/services/environment';
+import { logTime } from '@/utils/misc';
 import { useMyBooksStatusStore } from '@/store/mybooksStatusStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useNasDeviceStore } from '@/store/nasDeviceStore';
@@ -250,6 +252,11 @@ export class MyBooksApiError extends Error {
 const MYBOOKS_REQUEST_TIMEOUT_MS = 5000;
 const MYBOOKS_REQUEST_MAX_RETRIES = 3;
 const MYBOOKS_RETRY_DELAY_MS = 300;
+export const MYBOOKS_UPLOAD_TIMEOUT_MS = 30 * 60 * 1000;
+
+// Debug switch: flip to true by hand when building a test package; off by default.
+// Logs one `[status][cost][method][path]` line per request.
+const DEBUG_REQUEST_TIMING = true;
 
 export async function fetchMyBooks<T>(
   endpoint: string,
@@ -329,9 +336,12 @@ export async function fetchMyBooks<T>(
     const controller = new AbortController();
     fetchOptions.signal = controller.signal;
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const startedAt = performance.now();
+    let status: number | string = 'ERR';
 
     try {
       const response = await fetchFn(url.toString(), fetchOptions);
+      status = response.status;
       // Opportunistically keep `mybooks_tauri_cookie` (the store the native
       // downloader and WS sync channel read explicitly — see
       // tauriCookieStore.ts) in sync with whatever session is actually live,
@@ -373,6 +383,12 @@ export async function fetchMyBooks<T>(
       throw error;
     } finally {
       clearTimeout(timeoutId);
+      if (DEBUG_REQUEST_TIMING) {
+        const cost = (performance.now() - startedAt).toFixed(2);
+        console.log(
+          `[MyBooks][${logTime()}][${status}][${cost}ms][${method}][${url.pathname}${url.search}]`,
+        );
+      }
     }
   }
   if (host) useMyBooksStatusStore.getState().setOffline(false);
@@ -383,6 +399,53 @@ export async function fetchMyBooks<T>(
 
   return result;
 }
+
+export interface MyBooksUploadFile {
+  field: string;
+  filePath: string;
+  fileName: string;
+}
+
+/**
+ * Tauri only: multipart upload streamed from disk by Rust, so file bytes never
+ * enter the webview. reqwest there has no cookie jar, so the session (and NAS)
+ * cookies are passed explicitly, and any Set-Cookie in the reply is merged back.
+ */
+export async function uploadMyBooksFilesNative<T>(
+  endpoint: string,
+  files: MyBooksUploadFile[],
+  fields: [string, string][] = [],
+  onProgress?: (p: { progress: number; total: number }) => void,
+): Promise<MyBooksResponse<T>> {
+  const host = localStorage.getItem('mybooks_host');
+  if (!host) throw new Error('MyReader host not configured');
+  const url = `${host.replace(/\/$/, '')}/api${endpoint}`;
+  const channel = new Channel<{ progress: number; total: number }>();
+  if (onProgress) channel.onmessage = onProgress;
+  const rsp = await invoke<{ status: number; body: string; setCookies: string[] }>(
+    'upload_multipart',
+    {
+      url,
+      fields,
+      files,
+      headers: buildMyBooksCookieHeaders(url, { alwaysSession: true }),
+      onProgress: channel,
+    },
+  );
+  const pairs = rsp.setCookies.map((c) => c.split(';', 1)[0]!.trim()).filter(Boolean);
+  if (pairs.length) mergeTauriMyBooksCookie(pairs.join('; '));
+  if (rsp.status < 200 || rsp.status >= 300) {
+    throw new Error(`HTTP ${rsp.status}`);
+  }
+  const result = JSON.parse(rsp.body) as MyBooksResponse<T>;
+  if (result.err !== 'ok') {
+    throw new MyBooksApiError(result.err, result.msg || 'Failed to fetch from MyReader');
+  }
+  return result;
+}
+
+/** A filesystem path (POSIX or Windows drive) or Android content:// URI that Rust can open directly. */
+export const isNativeFsPath = (p: string): boolean => /^(\/|[A-Za-z]:[\\/]|content:\/\/)/.test(p);
 
 /**
  * 检测与 MyBooks 服务器的连接性
@@ -670,7 +733,6 @@ export async function getUserInfo(): Promise<MyBooksUserInfo | null> {
 }
 
 export async function signOut(): Promise<void> {
-  await fetchMyBooks('/user/sign_out', undefined, 'GET');
   if (typeof window !== 'undefined') {
     const remember = localStorage.getItem('mybooks_remember') === 'true';
     if (!remember) {
@@ -678,6 +740,8 @@ export async function signOut(): Promise<void> {
       localStorage.removeItem('mybooks_password');
     }
   }
+  // Best effort and not awaited: an unreachable server must not delay signing out locally.
+  fetchMyBooks('/user/sign_out', undefined, 'GET').catch(() => {});
 }
 
 /**
@@ -922,7 +986,14 @@ export async function getBookReadingStats(
 export async function uploadBookToMyBooks(file: Blob, filename: string): Promise<number> {
   const formData = new FormData();
   formData.append('ebook', file, filename);
-  const response = await fetchMyBooks('/book/upload', undefined, 'POST', formData);
+  const response = await fetchMyBooks(
+    '/book/upload',
+    undefined,
+    'POST',
+    formData,
+    undefined,
+    MYBOOKS_UPLOAD_TIMEOUT_MS,
+  );
   return response.book_id ?? 0;
 }
 
