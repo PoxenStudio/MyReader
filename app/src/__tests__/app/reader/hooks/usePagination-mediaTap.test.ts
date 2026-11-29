@@ -71,11 +71,18 @@ const tap = async (
   handlePageFlip: ReturnType<typeof usePagination>['handlePageFlip'],
   screenX: number,
   media?: typeof MEDIA,
+  windowX?: number,
 ) => {
   await act(async () => {
     await handlePageFlip(
       new MessageEvent('message', {
-        data: { type: 'iframe-single-click', bookKey: BOOK_KEY, screenX, ...(media && { media }) },
+        data: {
+          type: 'iframe-single-click',
+          bookKey: BOOK_KEY,
+          screenX,
+          ...(windowX !== undefined && { windowX }),
+          ...(media && { media }),
+        },
       }),
     );
   });
@@ -138,5 +145,50 @@ describe('usePagination media taps', () => {
 
     expect(openedMedia()).toEqual([]);
     expect(h.setHoveredBookKey).toHaveBeenCalledWith(BOOK_KEY);
+  });
+
+  test('a tap in a window away from the screen origin uses window coordinates', async () => {
+    const { result } = setup();
+    // Split-screen puts the window in a right-hand pane: the screen position
+    // is offset far to the right, but the tap is in the middle of the page in
+    // window coordinates, so it must still toggle the toolbar.
+    await tap(result.current.handlePageFlip, 1500, undefined, 500);
+
+    expect(h.setHoveredBookKey).toHaveBeenCalledWith(BOOK_KEY);
+    expect(view.next).not.toHaveBeenCalled();
+    expect(view.prev).not.toHaveBeenCalled();
+  });
+
+  test('window coordinates also decide the page-turn side', async () => {
+    const { result } = setup();
+    // The screen position (left) and the window position (right) disagree;
+    // the window one must win, otherwise this is a page turn the wrong way.
+    await tap(result.current.handlePageFlip, 100, undefined, 900);
+
+    expect(view.next).toHaveBeenCalled();
+    expect(view.prev).not.toHaveBeenCalled();
+    expect(h.setHoveredBookKey).not.toHaveBeenCalled();
+  });
+
+  test('a non-finite windowX falls back to screen coordinates', async () => {
+    const { result } = setup();
+    await tap(result.current.handlePageFlip, 500, undefined, NaN);
+
+    expect(h.setHoveredBookKey).toHaveBeenCalledWith(BOOK_KEY);
+  });
+
+  test('the screen fallback subtracts a non-zero window origin', async () => {
+    const { result } = setup();
+    const original = Object.getOwnPropertyDescriptor(window, 'screenX');
+    Object.defineProperty(window, 'screenX', { configurable: true, value: 640 });
+    try {
+      // 1140 on screen = 500 inside a window whose left edge sits at 640.
+      await tap(result.current.handlePageFlip, 1140);
+    } finally {
+      if (original) Object.defineProperty(window, 'screenX', original);
+    }
+
+    expect(h.setHoveredBookKey).toHaveBeenCalledWith(BOOK_KEY);
+    expect(view.next).not.toHaveBeenCalled();
   });
 });
