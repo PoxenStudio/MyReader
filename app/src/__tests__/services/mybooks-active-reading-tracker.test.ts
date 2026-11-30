@@ -3,6 +3,9 @@ import {
   ACTIVE_GAP_MS,
   ActiveReadingTracker,
   MAX_DAILY_SECONDS,
+  MAX_MEDIA_TICK_SECONDS,
+  TICK_INTERVAL_MS,
+  TTS_SIGNAL_GAP_MS,
   siteDateString,
 } from '@/services/mybooks/activeReadingTracker';
 
@@ -152,6 +155,103 @@ describe('ActiveReadingTracker.tick', () => {
       '2026-10-30': MAX_DAILY_SECONDS,
       '2026-10-31': 10,
     });
+  });
+});
+
+describe('ActiveReadingTracker media playback (background TTS)', () => {
+  it('counts while the window is inactive as long as playback signals keep arriving', () => {
+    const t0 = Date.UTC(2026, 0, 1, 0, 0, 0);
+    const tracker = new ActiveReadingTracker({}, t0, UTC);
+    tracker.setPlaybackState(true, t0);
+    tracker.tick(true, t0); // baseline
+    tracker.tick(false, t0 + 10_000); // locked, media active
+    tracker.notePlaybackSignal(t0 + 10_000);
+    tracker.tick(false, t0 + 20_000);
+    expect(tracker.getPending()).toEqual({ '2026-01-01': 20 });
+  });
+
+  it('stops counting once playback is paused', () => {
+    const t0 = Date.UTC(2026, 0, 1, 0, 0, 0);
+    const tracker = new ActiveReadingTracker({}, t0, UTC);
+    tracker.setPlaybackState(true, t0);
+    tracker.tick(true, t0);
+    tracker.tick(false, t0 + 10_000);
+    tracker.setPlaybackState(false, t0 + 10_000);
+    tracker.tick(false, t0 + 20_000);
+    tracker.tick(false, t0 + 30_000);
+    expect(tracker.getPending()).toEqual({ '2026-01-01': 10 });
+  });
+
+  it('stops counting when playback signals go stale', () => {
+    const t0 = Date.UTC(2026, 0, 1, 0, 0, 0);
+    const tracker = new ActiveReadingTracker({}, t0, UTC);
+    tracker.setPlaybackState(true, t0);
+    tracker.tick(true, t0);
+    tracker.tick(false, t0 + 10_000);
+    // No signal for longer than the liveness window: the next tick must reset
+    // instead of crediting the whole silent gap.
+    tracker.tick(false, t0 + TTS_SIGNAL_GAP_MS + 10_000);
+    tracker.tick(false, t0 + TTS_SIGNAL_GAP_MS + 20_000);
+    expect(tracker.getPending()).toEqual({ '2026-01-01': 10 });
+  });
+
+  it('caps a single media tick at MAX_MEDIA_TICK_SECONDS', () => {
+    const t0 = Date.UTC(2026, 0, 1, 0, 0, 0);
+    const tracker = new ActiveReadingTracker({}, t0, UTC);
+    tracker.setPlaybackState(true, t0);
+    tracker.tick(true, t0);
+    const longGap = (MAX_MEDIA_TICK_SECONDS + 300) * 1000;
+    // A fresh heartbeat at tick time keeps mediaActive true; the elapsed time
+    // since the previous tick is still capped.
+    tracker.notePlaybackSignal(t0 + longGap);
+    tracker.tick(false, t0 + longGap);
+    expect(tracker.getPending()).toEqual({ '2026-01-01': MAX_MEDIA_TICK_SECONDS });
+  });
+
+  it('credits each tick once while window-active and media-active alternate', () => {
+    const t0 = Date.UTC(2026, 0, 1, 0, 0, 0);
+    const tracker = new ActiveReadingTracker({}, t0, UTC);
+    tracker.setPlaybackState(true, t0);
+    tracker.tick(true, t0);
+    tracker.tick(true, t0 + 10_000); // both sources active
+    tracker.notePlaybackSignal(t0 + 10_000);
+    tracker.tick(false, t0 + 20_000); // media only
+    tracker.notePlaybackSignal(t0 + 20_000);
+    tracker.tick(true, t0 + 30_000); // window only again
+    expect(tracker.getPending()).toEqual({ '2026-01-01': 30 });
+  });
+
+  it('does not activate on position signals alone (playback state is required)', () => {
+    const t0 = Date.UTC(2026, 0, 1, 0, 0, 0);
+    const tracker = new ActiveReadingTracker({}, t0, UTC);
+    tracker.notePlaybackSignal(t0);
+    tracker.tick(false, t0 + 10_000);
+    expect(tracker.isEmpty()).toBe(true);
+  });
+
+  it('buckets background listening across the site day boundary', () => {
+    // 北京 2025-12-31 23:59:55 = UTC 2025-12-31 15:59:55；10s 后跨到 2026-01-01。
+    const beforeMidnight = Date.UTC(2025, 11, 31, 15, 59, 55);
+    const tracker = new ActiveReadingTracker({}, beforeMidnight, SHANGHAI);
+    tracker.setPlaybackState(true, beforeMidnight);
+    tracker.tick(true, beforeMidnight);
+    tracker.notePlaybackSignal(beforeMidnight + 10_000);
+    tracker.tick(false, beforeMidnight + 10_000);
+    // Tick granularity is 10s, so the whole interval lands in the new day by
+    // design; the old day must not get a bucket.
+    expect(tracker.getPending()).toEqual({ '2026-01-01': 10 });
+  });
+});
+
+describe('media timing constants', () => {
+  it('keeps the liveness window and per-tick cap consistent with the tick cadence', () => {
+    // A liveness window shorter than a couple of ticks would silently disable
+    // background counting whenever the OS throttles timers.
+    expect(TTS_SIGNAL_GAP_MS).toBeGreaterThanOrEqual(2 * TICK_INTERVAL_MS);
+    // A single media tick must be able to cover the whole liveness window;
+    // otherwise a throttled tick loses real playback time.
+    expect(MAX_MEDIA_TICK_SECONDS * 1000).toBeGreaterThanOrEqual(TTS_SIGNAL_GAP_MS);
+    expect(MAX_MEDIA_TICK_SECONDS).toBeLessThan(MAX_DAILY_SECONDS);
   });
 });
 

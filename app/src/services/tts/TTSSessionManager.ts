@@ -89,6 +89,18 @@ export class TTSSessionManager extends EventTarget {
     return this.#session;
   }
 
+  /**
+   * Last playback state actually relayed to consumers. Unlike
+   * `controller.state`, transient `stopped` values between paragraphs are
+   * filtered out (see #subscribe), so this is the right signal for
+   * "is audio playing right now?" checks made at mount or on session changes.
+   * Cleared by stopActive()/release(); callers should still check
+   * getActiveSession() first (a cleared slot must read as "not playing").
+   */
+  getPlaybackState(): 'playing' | 'paused' | null {
+    return this.#lastRelayedState;
+  }
+
   // The session survives; only the view goes away. The bridge stays bound so
   // the lock screen keeps working headless.
   detach(bookHash: string): void {
@@ -134,6 +146,7 @@ export class TTSSessionManager extends EventTarget {
     const wasDetached = !session.controller.isViewAttached;
     this.#session = null;
     this.#meta = null;
+    this.#lastRelayedState = null;
     this.#clearSleepTimer();
     this.#unsubscribe(session.controller);
     this.#flushLocation(session);
@@ -173,6 +186,7 @@ export class TTSSessionManager extends EventTarget {
     this.#clearSleepTimer();
     this.#session = null;
     this.#meta = null;
+    this.#lastRelayedState = null;
     this.#emitSessionChanged('released');
   }
 
