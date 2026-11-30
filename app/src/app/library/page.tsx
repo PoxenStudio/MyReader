@@ -125,6 +125,7 @@ import { convertMyBooksToLocalBooks, resolveCloudBooksPageAppend } from '@/utils
 import MetaList from './components/MetaList';
 import FolderBrowser from './components/FolderBrowser';
 import { useMetaList } from './hooks/useMetaList';
+import ReadingStatsView from '@/components/stats/ReadingStatsView';
 
 /** Skip tiny non-book artifacts during folder auto-scan (matches the manual import dialog default). */
 const AUTO_IMPORT_MIN_SIZE_BYTES = 20 * 1024;
@@ -178,6 +179,9 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   const { envConfig, appService } = useEnv();
   const { user, isAdmin } = useAuth();
   const source = searchParams?.get('source') || 'local';
+  // The reading-statistics page is a MyBooks-backed view that lives inside
+  // the library chrome but has no bookshelf of its own.
+  const isStatsView = source === 'cloud' && searchParams?.get('type') === 'stats';
   const {
     library: libraryBooks,
     libraryLoaded: libraryLoadedFromDisk,
@@ -778,12 +782,40 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       return;
     }
 
+    if (type === 'stats') {
+      // The statistics view has no book list; keep the bookshelf state empty
+      // instead of asking MyBooks for a "stats" book type.
+      setCloudBooks([]);
+      setCloudBooksTotal(0);
+      setCloudBooksPage(1);
+      setCloudBooksLoading(false);
+      setCloudBooksLoadingMore(false);
+      setCloudBooksLoadMoreFailed(false);
+      return;
+    }
+
     // Update meta type when type changes
-    const metaTypes: Array<
-      'author' | 'tag' | 'publisher' | 'series' | 'language' | 'rating' | 'categories'
-    > = ['author', 'tag', 'publisher', 'series', 'language', 'rating', 'categories'];
-    if (metaTypes.includes(type as any)) {
-      setSelectedMetaType(type as any);
+    type MetaType =
+      | 'author'
+      | 'tag'
+      | 'publisher'
+      | 'series'
+      | 'language'
+      | 'rating'
+      | 'categories';
+    const metaTypes: MetaType[] = [
+      'author',
+      'tag',
+      'publisher',
+      'series',
+      'language',
+      'rating',
+      'categories',
+    ];
+    const isMetaType = (value: string): value is MetaType =>
+      (metaTypes as string[]).includes(value);
+    if (isMetaType(type)) {
+      setSelectedMetaType(type);
       setShowAllMeta(false);
     }
 
@@ -825,7 +857,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     };
 
     // Load books only when viewing a specific item or when type is not a meta type
-    if (itemName || !metaTypes.includes(type as any)) {
+    if (itemName || !isMetaType(type)) {
       loadCloudBooks();
     } else {
       // Reset books when viewing meta list
@@ -847,7 +879,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       const source = searchParams?.get('source') || 'local';
       const type = searchParams?.get('type') || 'all';
       const itemName = searchParams?.get('item');
-      if (source !== 'cloud') return;
+      if (source !== 'cloud' || type === 'stats') return;
 
       setCloudBooksLoadingMore(true);
       setCloudBooksLoadMoreFailed(false);
@@ -908,7 +940,8 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   // Load more cloud books when page changes
   useEffect(() => {
     const source = searchParams?.get('source') || 'local';
-    if (source !== 'cloud' || cloudBooksPage <= 1) {
+    const type = searchParams?.get('type') || 'all';
+    if (source !== 'cloud' || type === 'stats' || cloudBooksPage <= 1) {
       return;
     }
 
@@ -1804,6 +1837,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   };
 
   const handleSetSelectMode = (selectMode: boolean) => {
+    if (isStatsView) return;
     if (selectMode && appService?.hasHaptics) {
       impactFeedback('medium');
     }
@@ -1833,11 +1867,20 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     handleLibraryNavigation(group);
   };
 
+  // A shelf entered in selection mode would otherwise keep the Select All /
+  // Deselect toolbar over a page that has no books.
+  useEffect(() => {
+    if (!isStatsView) return;
+    setIsSelectMode(false);
+    setIsSelectAll(false);
+    setIsSelectNone(false);
+  }, [isStatsView]);
+
   if (!appService || !insets || checkOpenWithBooks || checkLastOpenBooks) {
     return <div className='full-height bg-base-200' />;
   }
 
-  const showBookshelf = libraryLoaded || libraryBooks.length > 0;
+  const showBookshelf = !isStatsView && (libraryLoaded || libraryBooks.length > 0);
 
   return (
     <div
@@ -1893,12 +1936,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         />
 
         <div className='flex flex-col flex-1 min-w-0 h-full relative'>
-          {(loading || isSyncing) && (
+          {!isStatsView && (loading || isSyncing) && (
             <div className='fixed inset-0 z-50 flex items-center justify-center'>
               <Spinner loading />
             </div>
           )}
-          {currentGroupPath && (
+          {!isStatsView && currentGroupPath && (
             <div
               className={`transition-all duration-300 ease-in-out ${
                 currentGroupPath ? 'opacity-100' : 'max-h-0 opacity-0'
@@ -1932,11 +1975,16 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
               </div>
             </div>
           )}
-          {currentSeriesAuthorGroup && (
+          {!isStatsView && currentSeriesAuthorGroup && (
             <GroupHeader
               groupBy={currentSeriesAuthorGroup.groupBy}
               groupName={currentSeriesAuthorGroup.groupName}
             />
+          )}
+          {isStatsView && (
+            <div className='min-h-0 flex-1 overflow-y-auto p-4 sm:p-6'>
+              <ReadingStatsView />
+            </div>
           )}
           {showBookshelf && (
             <div aria-label={_('Your Bookshelf')} className='flex min-h-0 flex-grow flex-col'>
@@ -2114,7 +2162,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
               </div>
             </div>
           )}
-          {!!user && isAdmin && !isSelectMode && <UploadFab />}
+          {!!user && isAdmin && !isSelectMode && !isStatsView && <UploadFab />}
           <NowPlayingBar isSelectMode={isSelectMode} />
           <AudiobookMiniBar isSelectMode={isSelectMode} />
           <AudiobookPlayerSheet />

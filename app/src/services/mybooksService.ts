@@ -201,6 +201,47 @@ export interface MyBooksReadingStatsBookStatus {
   finished: number;
 }
 
+export interface MyBooksReadingStatsHeatmapDay {
+  date: string;
+  reading_seconds: number;
+}
+
+export interface MyBooksReadingStatsHeatmap {
+  weeks: number;
+  days: MyBooksReadingStatsHeatmapDay[];
+}
+
+export interface MyBooksReadingStatsStreak {
+  current: number;
+  best: number;
+}
+
+export interface MyBooksReadingStatsPeriod {
+  last7_seconds: number;
+  prev7_seconds: number;
+  last30_seconds: number;
+  week_to_date_seconds: number;
+  prev_week_same_span_seconds: number;
+}
+
+export interface MyBooksReadingStatsNearFinishBook {
+  book_id: number;
+  progress_percent: number;
+  total_seconds: number;
+  title?: string;
+  author?: string;
+  href?: string;
+  thumb?: string;
+}
+
+/** GET /api/user/reading_range — one entry per day in the requested range. */
+export interface MyBooksReadingRangeDay {
+  date: string;
+  reading_seconds: number;
+  download_count: number;
+  push_count: number;
+}
+
 // /book/<id>/reading_stats — document/MyBooks_WebAPI.md §3.49
 export interface MyBooksBookReadingStat {
   format: string;
@@ -245,6 +286,16 @@ export interface MyBooksResponse<T = unknown> {
   totals?: MyBooksReadingStatsTotals;
   weekly?: MyBooksReadingStatsWeek[];
   book_status?: MyBooksReadingStatsBookStatus;
+  heatmap?: MyBooksReadingStatsHeatmap;
+  first_reading_date?: string | null;
+  total_days?: number;
+  total_books?: number;
+  streak?: MyBooksReadingStatsStreak;
+  period?: MyBooksReadingStatsPeriod;
+  near_finish_books?: MyBooksReadingStatsNearFinishBook[];
+  near_finish_avg_percent?: number;
+  // /user/reading_range
+  days?: MyBooksReadingRangeDay[];
   // /book/<id>/reading_stats — document/MyBooks_WebAPI.md §3.49
   stats?: MyBooksBookReadingStat[];
   // /book/<id>/mynexus/* — document/MyBooks_WebAPI.md §3.66
@@ -1174,6 +1225,71 @@ export async function getReadingStats(uid?: number): Promise<MyBooksReadingStats
     return null;
   }
   return { totals: response.totals, weekly: response.weekly, book_status: response.book_status };
+}
+
+/**
+ * Full reading dashboard returned by `/user/reading_stats` — the same payload
+ * MyBooks' own `/history` page builds its overview cards from.
+ *
+ * The endpoint returns `enabled: false` (err still `ok`) when the server has
+ * the homepage stats feature turned off for `?home=1` requests; we never send
+ * that flag, so the reading-history page stays available like MyBooks' own.
+ */
+export interface MyBooksReadingDashboard extends MyBooksReadingStats {
+  heatmap?: MyBooksReadingStatsHeatmap;
+  first_reading_date?: string | null;
+  total_days?: number;
+  total_books?: number;
+  streak?: MyBooksReadingStatsStreak;
+  period?: MyBooksReadingStatsPeriod;
+  near_finish_books?: MyBooksReadingStatsNearFinishBook[];
+  near_finish_avg_percent?: number;
+}
+
+export async function getReadingDashboard(uid?: number): Promise<MyBooksReadingDashboard | null> {
+  const response = await fetchMyBooks('/user/reading_stats', uid ? { uid } : undefined);
+  if (response.enabled === false) return null;
+  if (!response.totals || !response.weekly || !response.book_status) {
+    throw new MyBooksApiError('invalid_response', 'Invalid reading statistics response');
+  }
+  return {
+    totals: response.totals,
+    weekly: response.weekly,
+    book_status: response.book_status,
+    heatmap: response.heatmap,
+    first_reading_date: response.first_reading_date,
+    total_days: response.total_days,
+    total_books: response.total_books,
+    streak: response.streak,
+    period: response.period,
+    near_finish_books: response.near_finish_books,
+    near_finish_avg_percent: response.near_finish_avg_percent,
+  };
+}
+
+/**
+ * Daily reading totals for an inclusive `YYYY-MM-DD` range. The server caps
+ * the span at ~10 years and silently moves the start forward when exceeded;
+ * callers should pass `first_reading_date` from the dashboard so the common
+ * case stays within the limit.
+ */
+export async function getReadingRange(
+  start: string,
+  end: string,
+  uid?: number,
+): Promise<MyBooksReadingRangeDay[]> {
+  const params: Record<string, string | number> = { start, end };
+  if (uid) params['uid'] = uid;
+  // A decade of daily rows is a heavier query than the usual metadata call;
+  // keep it from falling into the range fallback on a slow NAS link.
+  const response = await fetchMyBooks('/user/reading_range', params, 'GET', null, undefined, 15000);
+  if (response.enabled === false) return [];
+  if (!Array.isArray(response.days)) {
+    throw new MyBooksApiError('invalid_response', 'Invalid reading range response');
+  }
+  return response.days
+    .filter((day) => typeof day?.date === 'string' && typeof day?.reading_seconds === 'number')
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /**
