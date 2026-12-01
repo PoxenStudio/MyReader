@@ -271,6 +271,14 @@ const Harness = () => {
   return null;
 };
 
+// Keep the mini-player visibility tests from leaking mock implementations
+// into the shared module mocks when the file runs in shuffled order.
+beforeEach(() => {
+  initControl.failNext = false;
+  mockSessionManager.addEventListener.mockReset();
+  mockSessionManager.getSessionByHash.mockReset();
+});
+
 describe('useTTSControl concurrent tts-speak events', () => {
   beforeEach(() => {
     ttsControllerInstances.length = 0;

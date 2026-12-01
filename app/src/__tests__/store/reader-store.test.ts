@@ -279,6 +279,11 @@ describe('readerStore', () => {
       useReaderStore.getState().setTTSEnabled('book-1', false);
       expect(useReaderStore.getState().viewStates['book-1']!.ttsEnabled).toBe(false);
     });
+
+    test('ignores an unknown book key without creating a partial view state', () => {
+      useReaderStore.getState().setTTSEnabled('missing', true);
+      expect(useReaderStore.getState().viewStates['missing']).toBeUndefined();
+    });
   });
 
   describe('setTTSPlayerVisible', () => {
