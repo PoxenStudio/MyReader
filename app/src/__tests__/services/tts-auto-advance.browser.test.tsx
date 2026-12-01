@@ -209,6 +209,7 @@ const seedStores = (view: FoliateView, viewSettings: ViewSettings) => {
         error: null,
         ribbonVisible: false,
         ttsEnabled: false,
+        ttsPlayerVisible: false,
         drawingEnabled: false,
         autoScrollEnabled: false,
         syncing: false,

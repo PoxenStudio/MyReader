@@ -97,6 +97,7 @@ function seedViewState(key: string, overrides: Record<string, unknown> = {}) {
         error: null,
         ribbonVisible: false,
         ttsEnabled: false,
+        ttsPlayerVisible: false,
         drawingEnabled: false,
         autoScrollEnabled: false,
         syncing: false,
@@ -277,6 +278,17 @@ describe('readerStore', () => {
 
       useReaderStore.getState().setTTSEnabled('book-1', false);
       expect(useReaderStore.getState().viewStates['book-1']!.ttsEnabled).toBe(false);
+    });
+  });
+
+  describe('setTTSPlayerVisible', () => {
+    test('sets ttsPlayerVisible on view state', () => {
+      seedViewState('book-1');
+      useReaderStore.getState().setTTSPlayerVisible('book-1', true);
+      expect(useReaderStore.getState().viewStates['book-1']!.ttsPlayerVisible).toBe(true);
+
+      useReaderStore.getState().setTTSPlayerVisible('book-1', false);
+      expect(useReaderStore.getState().viewStates['book-1']!.ttsPlayerVisible).toBe(false);
     });
   });
 

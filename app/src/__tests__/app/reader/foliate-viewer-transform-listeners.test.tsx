@@ -169,10 +169,6 @@ vi.mock('@/utils/bridge', () => ({
 }));
 vi.mock('@/utils/highlightjs', () => ({ manageSyntaxHighlighting: vi.fn() }));
 vi.mock('@/services/environment', () => ({ isTauriAppPlatform: () => false }));
-vi.mock('@/app/reader/utils/ttsMiniPlayerPosition', () => ({
-  getTTSMiniPlayerBottomOffset: () => 0,
-  TTS_MINI_PLAYER_HEIGHT: 0,
-}));
 vi.mock('@/components/Spinner', () => ({ default: () => null }));
 vi.mock('@/app/reader/components/paragraph', () => ({ ParagraphControl: () => null }));
 vi.mock('@/app/reader/components/BrightnessOverlay', () => ({ default: () => null }));

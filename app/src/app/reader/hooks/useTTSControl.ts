@@ -52,6 +52,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
   const setViewSettings = useReaderStore((s) => s.setViewSettings);
   const setProgressLocation = useReaderStore((s) => s.setProgressLocation);
   const setTTSEnabled = useReaderStore((s) => s.setTTSEnabled);
+  const setTTSPlayerVisible = useReaderStore((s) => s.setTTSPlayerVisible);
   const { getMergedRules } = useProofreadStore();
 
   const [ttsLang, setTtsLang] = useState<string>('en');
@@ -72,59 +73,6 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
   // it finally unwinds.
   const pendingStartRef = useRef<object | null>(null);
   const ttsEpochRef = useRef(0);
-  const startAbortRef = useRef<AbortController | null>(null);
-  const restoreAbortRef = useRef<AbortController | null>(null);
-
-  const waitForLayoutApplied = useCallback(
-    (key: string, expected: boolean, signal?: AbortSignal) =>
-      new Promise<void>((resolve) => {
-        let timer: ReturnType<typeof setTimeout> | null = null;
-        function cleanup() {
-          eventDispatcher.off('reader-layout-applied', onApplied);
-          if (signal) signal.removeEventListener('abort', onAbort);
-          if (timer) {
-            clearTimeout(timer);
-            timer = null;
-          }
-        }
-        function onApplied(event: Event) {
-          const detail = (event as CustomEvent<{ bookKey?: string; ttsEnabled?: boolean }>).detail;
-          if (detail?.bookKey !== key || !!detail?.ttsEnabled !== expected) return;
-          cleanup();
-          resolve();
-        }
-        function onAbort() {
-          cleanup();
-          resolve();
-        }
-        if (signal?.aborted) {
-          resolve();
-          return;
-        }
-        // FoliateViewer dispatches this on the async bus.
-        eventDispatcher.on('reader-layout-applied', onApplied);
-        signal?.addEventListener('abort', onAbort, { once: true });
-        // Safety net: the layout effect dispatches this synchronously from the
-        // margin update, so a short timeout covers "no view / missing
-        // settings" without leaving the mini player showing "playing" silently
-        // for half a minute.
-        timer = setTimeout(() => {
-          console.warn('[TTS] reader-layout-applied timed out; continuing');
-          cleanup();
-          resolve();
-        }, 2_000);
-      }),
-    [],
-  );
-
-  // The stop-restore wait outlives the hook only long enough to settle the
-  // reflow; cutting it on unmount keeps the closed book from being written.
-  useEffect(() => {
-    return () => {
-      restoreAbortRef.current?.abort();
-      restoreAbortRef.current = null;
-    };
-  }, []);
 
   const createDocumentProvider = useCallback(
     (view: FoliateView) => {
@@ -330,6 +278,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
       setIsPlaying(false);
       setIsPaused(false);
       setShowIndicator(false);
+      setTTSPlayerVisible(bookKey, false);
       setShowBackToCurrentTTSLocation(false);
       setTTSEnabled(bookKey, false);
       setTimeoutOption(0);
@@ -380,6 +329,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
         // Indicator on at adoption START so it never flickers in after the
         // async attach resolves.
         setShowIndicator(true);
+        setTTSPlayerVisible(bookKey, true);
         setTtsClientsInitialized(true);
         setTTSEnabled(bookKey, true);
         const paused = controller.state.includes('paused');
@@ -807,8 +757,6 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
       // epoch/ref checks, so it cannot resurrect the session — and because the
       // lock is a token, its unwind no longer clears a newer start's lock.
       pendingStartRef.current = null;
-      startAbortRef.current?.abort();
-      startAbortRef.current = null;
       // Reset all UI/session state up front — including the TTS toggle
       // (ttsEnabled) and indicator that color the TTS icon — so disabling TTS
       // always takes effect immediately. The teardown below is best-effort and
@@ -820,34 +768,10 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
       emitPlaybackState('stopped');
       onRequestHidePanel?.();
       setShowIndicator(false);
+      setTTSPlayerVisible(bookKey, false);
       setShowBackToCurrentTTSLocation(false);
       previousSectionLabelRef.current = undefined;
-      const lastTtsLocation = getViewSettings(bookKey)?.ttsLocation;
-      // Removing the mini-player clearance reflows once; restore the last
-      // spoken CFI after that layout settles so the stop transition cannot
-      // leave a page-start position in progress.
-      const wantsRestore =
-        !!lastTtsLocation && followingTTSLocationRef.current && getViewState(bookKey)?.ttsEnabled;
-      restoreAbortRef.current?.abort();
-      restoreAbortRef.current = null;
-      const restoreAbort = wantsRestore ? new AbortController() : null;
-      const restoreAfterLayout =
-        restoreAbort && lastTtsLocation
-          ? waitForLayoutApplied(bookKey, false, restoreAbort.signal)
-          : null;
-      if (restoreAbort) restoreAbortRef.current = restoreAbort;
       setTTSEnabled(bookKey, false);
-      if (restoreAfterLayout && lastTtsLocation && restoreAbort) {
-        void restoreAfterLayout.then(() => {
-          if (restoreAbort.signal.aborted) return;
-          if (restoreAbortRef.current === restoreAbort) restoreAbortRef.current = null;
-          if (ttsEpochRef.current !== stopEpoch) return;
-          // A page turn during the wait means the user picked a new position;
-          // restoring would drag them back to the last spoken sentence.
-          if (getProgress(bookKey)?.location !== lastTtsLocation) return;
-          setProgressLocation(bookKey, lastTtsLocation, null);
-        });
-      }
       getView(bookKey)?.deselect();
       releaseUnblockAudio();
 
@@ -900,9 +824,6 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
     const startToken = {};
     pendingStartRef.current = startToken;
     const sessionEpoch = ++ttsEpochRef.current;
-    // A pending stop-restore would fight the new session for progress.
-    restoreAbortRef.current?.abort();
-    restoreAbortRef.current = null;
 
     try {
       const view = getView(bookKey);
@@ -971,21 +892,12 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
         // init below can take a while and the session is conceptually already
         // starting. The catch handler rolls both back if the start fails.
         setShowIndicator(true);
+        setTTSPlayerVisible(bookKey, true);
         setIsPlaying(true);
-        // Reserve the mini-player clearance and let pagination settle BEFORE
-        // the first mark, otherwise TTS starts scrolling against a layout that
-        // is still reflowing.
+        // No bottom clearance is reserved for the overlay, so there is no
+        // layout to wait for before the first mark.
         const ttsAlreadyEnabled = getViewState(bookKey)?.ttsEnabled ?? false;
         if (!ttsAlreadyEnabled) setTTSEnabled(bookKey, true);
-        // Tests / non-mounted readers can leave the store flag unchanged; only
-        // wait for the layout event when enabling actually took effect.
-        const layoutAbort = new AbortController();
-        startAbortRef.current?.abort();
-        startAbortRef.current = layoutAbort;
-        const layoutApplied =
-          !ttsAlreadyEnabled && getViewState(bookKey)?.ttsEnabled
-            ? waitForLayoutApplied(bookKey, true, layoutAbort.signal)
-            : Promise.resolve();
         ttsController = new TTSController(
           appService,
           view,
@@ -1026,7 +938,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
           }
         };
 
-        await Promise.all([startController.init(), layoutApplied]);
+        await startController.init();
         if (isStaleStart()) {
           cleanupStaleStart();
           return;
@@ -1078,6 +990,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
           return;
         }
         setShowIndicator(false);
+        setTTSPlayerVisible(bookKey, false);
         setIsPlaying(false);
         setTTSEnabled(bookKey, false);
         eventDispatcher.dispatch('toast', {

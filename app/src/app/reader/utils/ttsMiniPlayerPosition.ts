@@ -1,9 +1,8 @@
 import type { ViewSettings } from '@/types/book';
 import { footerInfoVisible } from './footerBand';
 
-// Card height of the TTS mini player (h-14). Reader text reserves this plus
-// the bottom offset below as clearance while a session is active;
-// FoliateViewer consumes it via applyMarginAndGap.
+// Card height of the TTS mini player (h-14). The card is an overlay now and
+// reserves no bottom space in the reader layout.
 export const TTS_MINI_PLAYER_HEIGHT = 56;
 
 // 64px mobile nav bar / 52px desktop footer bar, plus an 8px gap.

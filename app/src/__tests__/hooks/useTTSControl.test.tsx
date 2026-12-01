@@ -78,6 +78,7 @@ vi.mock('@/store/readerStore', () => {
     setViewSettings: vi.fn(),
     setProgressLocation: vi.fn(),
     setTTSEnabled: vi.fn(),
+    setTTSPlayerVisible: vi.fn(),
   };
   // Production code uses per-field selectors; mock must apply them.
   const useReaderStore = <R,>(selector?: (s: typeof store) => R) =>
@@ -253,6 +254,13 @@ const getSetTTSEnabledMock = () =>
       getState: () => { setTTSEnabled: ReturnType<typeof vi.fn> };
     }
   ).getState().setTTSEnabled;
+
+const getSetTTSPlayerVisibleMock = () =>
+  (
+    useReaderStore as unknown as {
+      getState: () => { setTTSPlayerVisible: ReturnType<typeof vi.fn> };
+    }
+  ).getState().setTTSPlayerVisible;
 
 const Harness = () => {
   useTTSControl({ bookKey: 'book-1' });
@@ -547,6 +555,21 @@ describe('useTTSControl handleStop resilience (#4676)', () => {
 
     expect(unbindSpy).toHaveBeenCalled();
     unbindSpy.mockRestore();
+  });
+
+  it('shows the mini player on start and hides it on stop', async () => {
+    const setTTSPlayerVisible = getSetTTSPlayerVisibleMock();
+    setTTSPlayerVisible.mockClear();
+
+    await startSession();
+    expect(setTTSPlayerVisible).toHaveBeenCalledWith('book-1', true);
+
+    await act(async () => {
+      await eventDispatcher.dispatch('tts-stop', { bookKey: 'book-1' });
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+
+    expect(setTTSPlayerVisible).toHaveBeenCalledWith('book-1', false);
   });
 });
 
