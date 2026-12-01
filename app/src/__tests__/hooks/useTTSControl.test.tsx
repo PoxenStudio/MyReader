@@ -622,6 +622,55 @@ describe('useTTSControl handleStop resilience (#4676)', () => {
     expect(setTTSPlayerVisible).not.toHaveBeenCalled();
   });
 
+  it('clears the view when the stopped controller is its own (split-view shared controller)', async () => {
+    const handlers = new Map<string, (e: Event) => void>();
+    mockSessionManager.addEventListener.mockImplementation(
+      (type: string, handler: (e: Event) => void) => {
+        handlers.set(type, handler);
+      },
+    );
+    const setTTSPlayerVisible = getSetTTSPlayerVisibleMock();
+    await startSession();
+    setTTSPlayerVisible.mockClear();
+    const controller = ttsControllerInstances[0];
+
+    await act(async () => {
+      handlers.get('session-changed')?.(
+        new CustomEvent('session-changed', {
+          // A split view can share the controller under another book key.
+          detail: { reason: 'stopped', bookKey: 'other-key', controller },
+        }),
+      );
+      for (let i = 0; i < 3; i++) await Promise.resolve();
+    });
+
+    expect(setTTSPlayerVisible).toHaveBeenCalledWith('book-1', false);
+  });
+
+  it('ignores a stop whose controller belongs to another view', async () => {
+    const handlers = new Map<string, (e: Event) => void>();
+    mockSessionManager.addEventListener.mockImplementation(
+      (type: string, handler: (e: Event) => void) => {
+        handlers.set(type, handler);
+      },
+    );
+    const setTTSPlayerVisible = getSetTTSPlayerVisibleMock();
+    await startSession();
+    setTTSPlayerVisible.mockClear();
+
+    await act(async () => {
+      handlers.get('session-changed')?.(
+        new CustomEvent('session-changed', {
+          // Same key, different controller: the key alone must not clear us.
+          detail: { reason: 'stopped', bookKey: 'book-1', controller: {} },
+        }),
+      );
+      for (let i = 0; i < 3; i++) await Promise.resolve();
+    });
+
+    expect(setTTSPlayerVisible).not.toHaveBeenCalled();
+  });
+
   it('hides the mini player when the start fails', async () => {
     const setTTSPlayerVisible = getSetTTSPlayerVisibleMock();
     setTTSPlayerVisible.mockClear();

@@ -757,15 +757,19 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
     })),
 
   setTTSEnabled: (key: string, enabled: boolean) =>
-    set((state) => ({
-      viewStates: {
-        ...state.viewStates,
-        [key]: {
-          ...state.viewStates[key]!,
-          ttsEnabled: enabled,
+    set((state) => {
+      // Manager stops can race a book close; never create a partial ViewState.
+      if (!state.viewStates[key]) return state;
+      return {
+        viewStates: {
+          ...state.viewStates,
+          [key]: {
+            ...state.viewStates[key]!,
+            ttsEnabled: enabled,
+          },
         },
-      },
-    })),
+      };
+    }),
 
   setTTSPlayerVisible: (key: string, visible: boolean) =>
     set((state) => {
