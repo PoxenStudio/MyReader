@@ -271,8 +271,13 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
   // by another book) must reconcile this reader's UI when it is mounted.
   useEffect(() => {
     const onSessionChanged = (e: Event) => {
-      const { reason } = (e as CustomEvent<{ reason: string }>).detail;
+      const { reason, bookKey: stoppedBookKey } = (
+        e as CustomEvent<{ reason: string; bookKey?: string }>
+      ).detail;
       if (reason !== 'stopped' || !ttsControllerRef.current) return;
+      // A stop emitted while another book claims the single session slot must
+      // not tear down this view's just-started session (split view).
+      if (stoppedBookKey && stoppedBookKey !== bookKey) return;
       ttsControllerRef.current = null;
       setTtsController(null);
       setIsPlaying(false);

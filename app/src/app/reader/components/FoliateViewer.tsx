@@ -72,7 +72,7 @@ import { getMaxInlineSize } from '@/utils/config';
 import { getDirFromUILanguage } from '@/utils/rtl';
 import { isTauriAppPlatform } from '@/services/environment';
 import { transformBookContent } from '@/libs/bookContentTransform';
-import { consumeTtsNavigation, relocateTargetOf } from '@/services/tts/ttsContent';
+import { consumeTtsNavigation, isPreviewSettle, relocateTargetOf } from '@/services/tts/ttsContent';
 import { lockScreenOrientation, setTextSelectionSuppressed } from '@/utils/bridge';
 import { useTextTranslation } from '../hooks/useTextTranslation';
 import { manageSyntaxHighlighting } from '@/utils/highlightjs';
@@ -324,6 +324,12 @@ const FoliateViewer: React.FC<{
         if (sawNavRelocate) consumeTtsNavigation(bookKey, relocateTargetOf(detail));
         return;
       }
+    }
+    const previewSettle = pendingPreviewSettleRef.current;
+    if (isPreviewSettle(previewSettle, reason)) {
+      // The debounced settle of a preview page flip — not a reading position.
+      pendingPreviewSettleRef.current = null;
+      return;
     }
     const viewState = useReaderStore.getState().getViewState(bookKey);
     const baseSource: ProgressSource = viewState?.progressSource ?? 'user';
@@ -1332,7 +1338,6 @@ const FoliateViewer: React.FC<{
     viewSettings?.showFooter,
     viewSettings?.scrolled,
     viewSettings?.noContinuousScroll,
-    viewState?.ttsEnabled,
     viewState?.drawingEnabled,
     // footerReservesBand inputs: the band must collapse/return live when the
     // user flips these settings.

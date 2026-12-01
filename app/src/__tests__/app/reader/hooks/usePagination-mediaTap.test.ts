@@ -125,6 +125,7 @@ describe('usePagination media taps', () => {
 
     expect(openedMedia()).toEqual([]);
     expect(view.next).toHaveBeenCalled();
+    expect(h.setTTSPlayerVisible).not.toHaveBeenCalled();
   });
 
   test('a tap on an image in the left page-turn zone turns the page back', async () => {
@@ -133,6 +134,7 @@ describe('usePagination media taps', () => {
 
     expect(openedMedia()).toEqual([]);
     expect(view.prev).toHaveBeenCalled();
+    expect(h.setTTSPlayerVisible).not.toHaveBeenCalled();
   });
 
   test('with tap-to-turn disabled, a tap anywhere on an image opens the viewer', async () => {
@@ -177,5 +179,15 @@ describe('usePagination media taps', () => {
 
     expect(h.setHoveredBookKey).toHaveBeenCalledWith(BOOK_KEY);
     expect(h.setTTSPlayerVisible).not.toHaveBeenCalled();
+  });
+
+  test('a centre tap hides the chrome when only the chrome is visible', async () => {
+    h.hoveredBookKey = BOOK_KEY;
+    h.viewState = { inited: true, ttsEnabled: true, ttsPlayerVisible: false };
+    const { result } = setup();
+    await tap(result.current.handlePageFlip, 500);
+
+    expect(h.setHoveredBookKey).toHaveBeenCalledWith(null);
+    expect(h.setTTSPlayerVisible).toHaveBeenCalledWith(BOOK_KEY, false);
   });
 });

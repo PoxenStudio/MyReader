@@ -7,7 +7,7 @@ const GAP = 8;
 /**
  * Band of book text (px from the cell's bottom) kept clear for the drawing
  * dock while drawing mode is on, so no line sits under it. FoliateViewer
- * consumes it via applyMarginAndGap, like the TTS mini player.
+ * consumes it via applyMarginAndGap.
  */
 export const getDrawingDockClearance = (gridInsets: Insets) => ({
   bottom: gridInsets.bottom + DOCK_HEIGHT + GAP,

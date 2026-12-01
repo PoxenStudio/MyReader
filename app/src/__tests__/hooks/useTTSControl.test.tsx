@@ -128,12 +128,15 @@ const pendingInitResolvers: Array<() => void> = [];
 vi.mock('@/services/tts', () => ({
   TTSController: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
     Object.assign(this, {
-      init: vi.fn().mockImplementation(
-        () =>
-          new Promise<void>((resolve) => {
-            pendingInitResolvers.push(() => resolve());
-          }),
-      ),
+      init: vi.fn().mockImplementation(() => {
+        if (initControl.failNext) {
+          initControl.failNext = false;
+          return Promise.reject(new Error('init failed'));
+        }
+        return new Promise<void>((resolve) => {
+          pendingInitResolvers.push(() => resolve());
+        });
+      }),
       initViewTTS: vi.fn().mockResolvedValue(undefined),
       updateHighlightOptions: vi.fn(),
       setHighlightGranularity: vi.fn(),
@@ -180,7 +183,7 @@ vi.mock('@/libs/mediaSession', () => ({
   getMediaSession: vi.fn(() => null),
 }));
 
-const { mockSessionManager } = vi.hoisted(() => ({
+const { mockSessionManager, initControl } = vi.hoisted(() => ({
   mockSessionManager: {
     claim: vi.fn(),
     detach: vi.fn(),
@@ -194,6 +197,7 @@ const { mockSessionManager } = vi.hoisted(() => ({
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   },
+  initControl: { failNext: false },
 }));
 
 vi.mock('@/services/tts/TTSSessionManager', () => ({
@@ -571,6 +575,66 @@ describe('useTTSControl handleStop resilience (#4676)', () => {
 
     expect(setTTSPlayerVisible).toHaveBeenCalledWith('book-1', false);
   });
+
+  it('hides the mini player when the manager stops the session', async () => {
+    const handlers = new Map<string, (e: Event) => void>();
+    mockSessionManager.addEventListener.mockImplementation(
+      (type: string, handler: (e: Event) => void) => {
+        handlers.set(type, handler);
+      },
+    );
+    const setTTSPlayerVisible = getSetTTSPlayerVisibleMock();
+    await startSession();
+    setTTSPlayerVisible.mockClear();
+
+    await act(async () => {
+      handlers.get('session-changed')?.(
+        new CustomEvent('session-changed', {
+          detail: { reason: 'stopped', bookKey: 'book-1' },
+        }),
+      );
+      for (let i = 0; i < 3; i++) await Promise.resolve();
+    });
+
+    expect(setTTSPlayerVisible).toHaveBeenCalledWith('book-1', false);
+  });
+
+  it('ignores a session stop emitted for another book', async () => {
+    const handlers = new Map<string, (e: Event) => void>();
+    mockSessionManager.addEventListener.mockImplementation(
+      (type: string, handler: (e: Event) => void) => {
+        handlers.set(type, handler);
+      },
+    );
+    const setTTSPlayerVisible = getSetTTSPlayerVisibleMock();
+    await startSession();
+    setTTSPlayerVisible.mockClear();
+
+    await act(async () => {
+      handlers.get('session-changed')?.(
+        new CustomEvent('session-changed', {
+          detail: { reason: 'stopped', bookKey: 'other-book' },
+        }),
+      );
+      for (let i = 0; i < 3; i++) await Promise.resolve();
+    });
+
+    expect(setTTSPlayerVisible).not.toHaveBeenCalled();
+  });
+
+  it('hides the mini player when the start fails', async () => {
+    const setTTSPlayerVisible = getSetTTSPlayerVisibleMock();
+    setTTSPlayerVisible.mockClear();
+    initControl.failNext = true;
+    render(<Harness />);
+    await act(async () => {
+      await eventDispatcher.dispatch('tts-speak', { bookKey: 'book-1' });
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+
+    expect(setTTSPlayerVisible).toHaveBeenCalledWith('book-1', true);
+    expect(setTTSPlayerVisible).toHaveBeenCalledWith('book-1', false);
+  });
 });
 
 describe('useTTSControl handleHighlightMark cross-section navigation', () => {
@@ -822,11 +886,14 @@ describe('useTTSControl background session lifecycle', () => {
       bookKey: 'book-old',
       controller: liveController,
     });
+    const setTTSPlayerVisible = getSetTTSPlayerVisibleMock();
+    setTTSPlayerVisible.mockClear();
     render(<Harness />);
     await act(async () => {
       for (let i = 0; i < 10; i++) await Promise.resolve();
     });
     expect(ttsControllerInstances).toHaveLength(0); // no new controller
+    expect(setTTSPlayerVisible).toHaveBeenCalledWith('book-1', true);
     expect(mockSessionManager.adopt).toHaveBeenCalledWith(
       'book-1',
       expect.objectContaining({ bookKey: 'book-1' }),

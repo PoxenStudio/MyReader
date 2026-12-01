@@ -290,6 +290,11 @@ describe('readerStore', () => {
       useReaderStore.getState().setTTSPlayerVisible('book-1', false);
       expect(useReaderStore.getState().viewStates['book-1']!.ttsPlayerVisible).toBe(false);
     });
+
+    test('ignores an unknown book key without creating a partial view state', () => {
+      useReaderStore.getState().setTTSPlayerVisible('missing', true);
+      expect(useReaderStore.getState().viewStates['missing']).toBeUndefined();
+    });
   });
 
   describe('setProgressLocation', () => {

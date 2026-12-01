@@ -141,7 +141,7 @@ export class TTSSessionManager extends EventTarget {
     // UI reconciliation first; teardown is best-effort and must not gate it
     // (native shutdown can stall — see #4676).
     eventDispatcher.dispatch('tts-playback-state', { bookKey: session.bookKey, state: 'stopped' });
-    this.#emitSessionChanged('stopped');
+    this.#emitSessionChanged('stopped', session.bookKey);
     if (reason === 'replaced' || reason === 'deleted') {
       eventDispatcher.dispatch('toast', {
         message: `${_('Stopped reading aloud')}: ${meta?.title ?? ''}`,
@@ -173,7 +173,7 @@ export class TTSSessionManager extends EventTarget {
     this.#clearSleepTimer();
     this.#session = null;
     this.#meta = null;
-    this.#emitSessionChanged('released');
+    this.#emitSessionChanged('released', session.bookKey);
   }
 
   // Sleep timer lives here so a timer armed in the reader survives unmount
@@ -297,9 +297,14 @@ export class TTSSessionManager extends EventTarget {
     }
   }
 
-  #emitSessionChanged(reason: 'claimed' | 'detached' | 'stopped' | 'released'): void {
+  #emitSessionChanged(
+    reason: 'claimed' | 'detached' | 'stopped' | 'released',
+    bookKey?: string,
+  ): void {
     this.dispatchEvent(
-      new CustomEvent('session-changed', { detail: { session: this.#session, reason } }),
+      new CustomEvent('session-changed', {
+        detail: { session: this.#session, reason, bookKey: bookKey ?? this.#session?.bookKey },
+      }),
     );
   }
 }
