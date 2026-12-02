@@ -72,7 +72,7 @@ import { getMaxInlineSize } from '@/utils/config';
 import { getDirFromUILanguage } from '@/utils/rtl';
 import { isTauriAppPlatform } from '@/services/environment';
 import { transformBookContent } from '@/libs/bookContentTransform';
-import { consumeTtsNavigation, relocateTargetOf } from '@/services/tts/ttsContent';
+import { consumeTtsNavigation, isPreviewSettle, relocateTargetOf } from '@/services/tts/ttsContent';
 import { lockScreenOrientation, setTextSelectionSuppressed } from '@/utils/bridge';
 import { useTextTranslation } from '../hooks/useTextTranslation';
 import { manageSyntaxHighlighting } from '@/utils/highlightjs';
@@ -335,6 +335,12 @@ const FoliateViewer: React.FC<{
         skipNextAnchorRelocateRef.current = false;
         return;
       }
+    }
+    const previewSettle = pendingPreviewSettleRef.current;
+    if (isPreviewSettle(previewSettle, reason)) {
+      // The debounced settle of a preview page flip — not a reading position.
+      pendingPreviewSettleRef.current = null;
+      return;
     }
     const viewState = useReaderStore.getState().getViewState(bookKey);
     const baseSource: ProgressSource = viewState?.progressSource ?? 'user';
