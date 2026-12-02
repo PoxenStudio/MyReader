@@ -139,14 +139,6 @@ describe('usePagination media taps', () => {
     expect(view.next).not.toHaveBeenCalled();
   });
 
-  test('a centre tap without media still toggles the toolbar', async () => {
-    const { result } = setup();
-    await tap(result.current.handlePageFlip, 500);
-
-    expect(openedMedia()).toEqual([]);
-    expect(h.setHoveredBookKey).toHaveBeenCalledWith(BOOK_KEY);
-  });
-
   test('a tap in a window away from the screen origin uses window coordinates', async () => {
     const { result } = setup();
     // Split-screen puts the window in a right-hand pane: the screen position
@@ -190,5 +182,13 @@ describe('usePagination media taps', () => {
 
     expect(h.setHoveredBookKey).toHaveBeenCalledWith(BOOK_KEY);
     expect(view.next).not.toHaveBeenCalled();
+  });
+
+  test('a centre tap without media still toggles the toolbar', async () => {
+    const { result } = setup();
+    await tap(result.current.handlePageFlip, 500);
+
+    expect(openedMedia()).toEqual([]);
+    expect(h.setHoveredBookKey).toHaveBeenCalledWith(BOOK_KEY);
   });
 });
