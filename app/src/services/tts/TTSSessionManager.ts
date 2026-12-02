@@ -182,11 +182,11 @@ export class TTSSessionManager extends EventTarget {
   release(bookHash: string): void {
     const session = this.getSessionByHash(bookHash);
     if (!session) return;
+    this.#lastRelayedState = null;
     this.#unsubscribe(session.controller);
     this.#clearSleepTimer();
     this.#session = null;
     this.#meta = null;
-    this.#lastRelayedState = null;
     this.#emitSessionChanged('released');
   }
 
