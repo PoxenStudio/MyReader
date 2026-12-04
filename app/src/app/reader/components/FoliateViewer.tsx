@@ -336,10 +336,12 @@ const FoliateViewer: React.FC<{
         return;
       }
     }
-    const atEnd = viewRef.current?.renderer.atEnd || false;
-    const { current, next, total } = detail.location as PageInfo;
-    const currentPage = atEnd && total > 0 ? total - 1 : current;
-    const pageInfo = { current: currentPage, next, total };
+    const previewSettle = pendingPreviewSettleRef.current;
+    if (isPreviewSettle(previewSettle, reason)) {
+      // The debounced settle of a preview page flip — not a reading position.
+      pendingPreviewSettleRef.current = null;
+      return;
+    }
     const viewState = useReaderStore.getState().getViewState(bookKey);
     const baseSource: ProgressSource = viewState?.progressSource ?? 'user';
     // TTS follow relocates otherwise stay `restore` until a pointer event that

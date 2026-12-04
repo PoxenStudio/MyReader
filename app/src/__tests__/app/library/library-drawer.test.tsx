@@ -30,6 +30,7 @@ vi.mock('@/context/AuthContext', () => ({
 vi.mock('@/store/mybooksStatusStore', () => ({
   useMyBooksConnectionStatus: () => mockConnectionStatus,
   useMyBooksFolderAllowed: () => mockFolderAllowed,
+  useMyBooksSidebarItems: () => [],
 }));
 
 vi.mock('@/components/user/UserSettingsDialog', () => ({
@@ -149,6 +150,19 @@ describe('LibraryDrawer', () => {
     fireEvent.click(screen.getByText('Reading Information'));
     expect(screen.getByText('My Favorites').closest('a')?.getAttribute('data-replace')).toBe(
       'true',
+    );
+  });
+
+  it('links the Reading Statistics entry to the cloud stats view', () => {
+    mockPathname = '/library';
+    mockAuthStatus = 'logged_in';
+    mockConnectionStatus = 'connected';
+    render(<LibraryDrawer isOpen onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByText('Reading Information'));
+
+    expect(screen.getByText('Reading Statistics').closest('a')?.getAttribute('href')).toBe(
+      '/library?source=cloud&type=stats',
     );
   });
 });

@@ -37,6 +37,7 @@ import {
   MdKeyboardArrowRight,
   MdHeadphones,
   MdFolderCopy,
+  MdBarChart,
 } from 'react-icons/md';
 
 interface NavSubItem {
@@ -47,6 +48,11 @@ interface NavSubItem {
   onClick?: () => void;
   source?: string;
   type?: string;
+}
+
+interface NavLinkItem extends NavSubItem {
+  href: string;
+  count?: number;
 }
 
 interface NavGroupItem {
@@ -182,7 +188,7 @@ const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
       icon: <MdBook className='w-5 h-5' />,
       text: _('Reading Information'),
       expand:
-        isCloudTypeActive(['favorites', 'wants', 'reading', 'read-done', 'soledbooks']) ||
+        isCloudTypeActive(['favorites', 'wants', 'reading', 'read-done', 'stats', 'soledbooks']) ||
         pathname?.startsWith('/user/'),
       color: 'text-primary',
       groups: [
@@ -218,6 +224,18 @@ const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
           source: 'cloud',
           type: 'read-done',
         },
+        ...(status === 'logged_in'
+          ? [
+              {
+                icon: <MdBarChart className='w-5 h-5' />,
+                href: '/library?source=cloud&type=stats',
+                text: _('Reading Statistics'),
+                color: 'text-cyan-500',
+                source: 'cloud',
+                type: 'stats',
+              },
+            ]
+          : []),
       ],
     },
   ];
@@ -410,7 +428,7 @@ const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
 
   // Helper to render 1-level links. `disabled` renders a non-interactive
   // span instead of a Link so cloud sections can't be navigated into.
-  const renderNavLink = (link: any, idx: number, disabled = false) => {
+  const renderNavLink = (link: NavLinkItem, idx: number, disabled = false) => {
     // Check if this is a cloud/local link with source/type
     const isActive = link.source ? isLinkActive(link.source, link.type) : pathname === link.href;
     const content = (
