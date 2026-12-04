@@ -79,7 +79,7 @@ describe('TTSSessionManager', () => {
   let manager: TTSSessionManager;
   let controller: FakeController;
   let playbackStates: Array<{ bookKey: string; state: string }>;
-  let sessionEvents: Array<{ reason: string }>;
+  let sessionEvents: Array<{ reason: string; bookKey?: string; controller?: unknown }>;
   const playbackListener = (e: CustomEvent) => {
     playbackStates.push(e.detail as { bookKey: string; state: string });
   };
@@ -95,7 +95,12 @@ describe('TTSSessionManager', () => {
     sessionEvents = [];
     eventDispatcher.on('tts-playback-state', playbackListener as never);
     manager.addEventListener('session-changed', (e) => {
-      sessionEvents.push({ reason: (e as CustomEvent).detail.reason });
+      const detail = (e as CustomEvent).detail;
+      sessionEvents.push({
+        reason: detail.reason,
+        bookKey: detail.bookKey,
+        controller: detail.controller,
+      });
     });
   });
 
@@ -110,6 +115,8 @@ describe('TTSSessionManager', () => {
     expect(manager.getActiveSession()?.bookHash).toBe('hashA');
     expect(bridgeBind).toHaveBeenCalled();
     expect(sessionEvents.at(-1)?.reason).toBe('claimed');
+    expect(sessionEvents.at(-1)?.bookKey).toBe('hashA-0000001');
+    expect(sessionEvents.at(-1)?.controller).toBe(controller);
   });
 
   test('claim for the same hash replaces the controller without stopping the slot', async () => {
@@ -136,6 +143,13 @@ describe('TTSSessionManager', () => {
     expect(bridgeUnbind).toHaveBeenCalled();
     expect(manager.getActiveSession()?.bookHash).toBe('hashB');
     expect(manager.getSessionByHash('hashA')).toBeNull();
+    // The stop carries the replaced session's key/controller even though the
+    // slot already points at the new session when it is emitted.
+    const stopped = sessionEvents.find((e) => e.reason === 'stopped');
+    expect(stopped?.bookKey).toBe('hashA-0000001');
+    expect(stopped?.controller).toBe(controller);
+    expect(sessionEvents.at(-1)?.reason).toBe('claimed');
+    expect(sessionEvents.at(-1)?.bookKey).toBe('hashB-0000003');
   });
 
   test('detach keeps the session retrievable and detaches the view', () => {
@@ -144,6 +158,7 @@ describe('TTSSessionManager', () => {
     expect(controller.detachView).toHaveBeenCalled();
     expect(manager.getSessionByHash('hashA')).not.toBeNull();
     expect(sessionEvents.at(-1)?.reason).toBe('detached');
+    expect(sessionEvents.at(-1)?.bookKey).toBe('hashA-0000001');
   });
 
   test('state relay: playing/paused re-emit, transit stopped is swallowed', async () => {
@@ -166,6 +181,8 @@ describe('TTSSessionManager', () => {
     expect(releaseKeepAlive).toHaveBeenCalled();
     expect(playbackStates.at(-1)?.state).toBe('stopped');
     expect(sessionEvents.at(-1)?.reason).toBe('stopped');
+    expect(sessionEvents.at(-1)?.bookKey).toBe('hashA-0000001');
+    expect(sessionEvents.at(-1)?.controller).toBe(controller);
   });
 
   test('sleep timer fires stopActive and is cleared by it', async () => {
@@ -208,5 +225,7 @@ describe('TTSSessionManager', () => {
     expect(controller.shutdown).not.toHaveBeenCalled();
     expect(manager.getActiveSession()).toBeNull();
     expect(sessionEvents.at(-1)?.reason).toBe('released');
+    expect(sessionEvents.at(-1)?.bookKey).toBe('hashA-0000001');
+    expect(sessionEvents.at(-1)?.controller).toBe(controller);
   });
 });

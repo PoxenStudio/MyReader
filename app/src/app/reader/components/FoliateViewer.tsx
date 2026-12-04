@@ -95,10 +95,6 @@ import AutoScrollSpeedOverlay from './AutoScrollSpeedOverlay';
 import Spinner from '@/components/Spinner';
 import ImageViewer from './ImageViewer';
 import TableViewer from './TableViewer';
-import {
-  getTTSMiniPlayerBottomOffset,
-  TTS_MINI_PLAYER_HEIGHT,
-} from '../utils/ttsMiniPlayerPosition';
 import { getDrawingDockClearance } from '../utils/drawingDock';
 
 declare global {
@@ -166,8 +162,6 @@ const FoliateViewer: React.FC<{
   const navSpinnerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [scrollMargins, setScrollMargins] = useState({ top: 0, bottom: 0 });
   const docLoaded = useRef(false);
-  const ttsClearanceRef = useRef(0);
-  const skipNextAnchorRelocateRef = useRef(false);
   const rendererRelocateReasonRef = useRef<string | undefined>(undefined);
   // Set when a navigation-ish renderer relocate arrives before the rAF commit;
   // an anchor commit that swallowed it may then drop a leftover TTS guard.
@@ -285,11 +279,10 @@ const FoliateViewer: React.FC<{
     rendererRelocateReasonRef.current = undefined;
     const sawNavRelocate = sawNavRelocateRef.current;
     sawNavRelocateRef.current = false;
-    if (reason && reason !== 'anchor') skipNextAnchorRelocateRef.current = false;
     // TTS-driven goTo/section-change relocates must not overwrite the sentence
     // CFI with the page-start position. Only the relocate that matches the
     // requested target is consumed; a user page turn still commits progress.
-    // Anchor relocates are reflows and belong to the anchor/skip handling.
+    // Anchor relocates are reflows and belong to the anchor handling.
     // Consume before the location check below: a leftover guard would
     // otherwise swallow a later user move.
     const target = relocateTargetOf(detail);
@@ -322,17 +315,13 @@ const FoliateViewer: React.FC<{
     if (reason === 'anchor') {
       // Resizing / re-pagination re-anchors to the same text position; its
       // page-start CFI must not become the synced progress. While listening,
-      // sentence marks own progress; stopping TTS still produces one reflow.
+      // sentence marks own progress.
       if (getViewState(bookKey)?.ttsEnabled) {
         // A TTS goTo's navigation relocate can coalesce with this follow-up
         // anchor reflow; drop the guard only when a navigation relocate was
         // seen first — an anchor that arrives before it must leave the guard
         // for the pending navigation commit.
         if (sawNavRelocate) consumeTtsNavigation(bookKey, relocateTargetOf(detail));
-        return;
-      }
-      if (skipNextAnchorRelocateRef.current) {
-        skipNextAnchorRelocateRef.current = false;
         return;
       }
     }
@@ -1170,7 +1159,6 @@ const FoliateViewer: React.FC<{
     // (READEST-2V). Bail: there is no view left to lay out.
     const viewSettings = getViewSettings(bookKey);
     if (!viewSettings) {
-      eventDispatcher.dispatch('reader-layout-applied', { bookKey, ttsEnabled: false });
       return;
     }
     const viewState = getViewState(bookKey);
@@ -1186,27 +1174,9 @@ const FoliateViewer: React.FC<{
     // full-width blank bar that steals space from the book text.
     const showBottomFooter = footerReservesBand(viewSettings) && !viewSettings.vertical;
     const moreTopInset = showTopHeader ? Math.max(0, 16 - insets.top) : 0;
-    // Resting position (bottom bar dismissed): the card stacks above the
-    // footer band, so the reserved clearance is its bottom offset plus the
-    // card height.
-    const miniPlayerClearance = viewState?.ttsEnabled
-      ? getTTSMiniPlayerBottomOffset(viewSettings) +
-        TTS_MINI_PLAYER_HEIGHT +
-        gridInsets.bottom * 0.33
-      : 0;
-    const previousClearance = ttsClearanceRef.current;
-    if (previousClearance !== miniPlayerClearance) {
-      ttsClearanceRef.current = miniPlayerClearance;
-      // Removing the clearance reflows once after ttsEnabled flips false;
-      // suppress that anchor relocate so the final spoken CFI stays in
-      // progress.
-      if (previousClearance > 0 && miniPlayerClearance === 0) {
-        skipNextAnchorRelocateRef.current = true;
-      }
-    }
-    const moreBottomInset = showBottomFooter
-      ? Math.max(0, Math.max(miniPlayerClearance, 16) - insets.bottom)
-      : Math.max(0, miniPlayerClearance);
+    // The TTS mini player is an overlay now: it reserves no bottom space, so
+    // starting/stopping a session never reflows the page.
+    const moreBottomInset = showBottomFooter ? Math.max(0, 16 - insets.bottom) : 0;
     const moreRightInset = showDoubleBorderHeader ? 32 : 0;
     const moreLeftInset = showDoubleBorderFooter ? 32 : 0;
     const topMargin = (showTopHeader ? insets.top : viewInsets.top) + moreTopInset;
@@ -1230,10 +1200,7 @@ const FoliateViewer: React.FC<{
       const safeBottomPadding = appService?.hasSafeAreaInset ? gridInsets.bottom * 0.33 : 0;
       const footerBarHeight = safeBottomPadding + viewSettings.marginBottomPx;
       const scrollTop = headerVisible ? gridInsets.top + viewSettings.marginTopPx : 0;
-      const scrollBottom = Math.max(
-        footerVisible ? Math.max(footerBarHeight, miniPlayerClearance) : miniPlayerClearance,
-        drawingDock?.bottom ?? 0,
-      );
+      const scrollBottom = Math.max(footerVisible ? footerBarHeight : 0, drawingDock?.bottom ?? 0);
       setScrollMargins({ top: bookData?.isFixedLayout ? 0 : scrollTop, bottom: scrollBottom });
     } else {
       setScrollMargins({ top: 0, bottom: 0 });
@@ -1247,10 +1214,6 @@ const FoliateViewer: React.FC<{
         viewRef.current?.renderer.removeAttribute('no-continuous-scroll');
       }
     }
-    eventDispatcher.dispatch('reader-layout-applied', {
-      bookKey,
-      ttsEnabled: !!viewState?.ttsEnabled,
-    });
   };
 
   // iOS: the system long-press selection would race the instant-highlight
@@ -1375,7 +1338,6 @@ const FoliateViewer: React.FC<{
     viewSettings?.showFooter,
     viewSettings?.scrolled,
     viewSettings?.noContinuousScroll,
-    viewState?.ttsEnabled,
     viewState?.drawingEnabled,
     // footerReservesBand inputs: the band must collapse/return live when the
     // user flips these settings.

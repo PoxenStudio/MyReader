@@ -281,8 +281,20 @@ export const usePagination = (
                 return;
               }
               if (viewSettings.disableClick! || inCenter) {
-                // toggle visibility of the header bar and the footer bar
-                setHoveredBookKey(hoveredBookKey ? null : bookKey);
+                // Toggle the reader chrome and the TTS mini player together:
+                // a tap dismisses both when either is visible, and brings both
+                // back when both are hidden. The mini player keeps its own
+                // visibility flag because the desktop card clears
+                // `hoveredBookKey` on mouse-enter (to tuck the footer bar
+                // away), which must not unmount the card itself.
+                const state = useReaderStore.getState();
+                const viewState = state.getViewState(bookKey);
+                const playerVisible = viewState?.ttsPlayerVisible ?? false;
+                const show = !state.hoveredBookKey && !playerVisible;
+                state.setHoveredBookKey(show ? bookKey : null);
+                if (viewState?.ttsEnabled) {
+                  state.setTTSPlayerVisible(bookKey, show);
+                }
                 return;
               }
 

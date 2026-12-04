@@ -6,7 +6,10 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 // through illustrated books doesn't keep opening the viewer by accident.
 const h = vi.hoisted(() => ({
   viewSettings: {} as Record<string, unknown>,
+  viewState: { inited: true } as Record<string, unknown>,
+  hoveredBookKey: null as string | null,
   setHoveredBookKey: vi.fn(),
+  setTTSPlayerVisible: vi.fn(),
 }));
 
 vi.mock('@/utils/bridge', () => ({
@@ -21,11 +24,18 @@ vi.mock('@/store/readerStore', () => ({
   useReaderStore: Object.assign(
     () => ({
       getViewSettings: () => h.viewSettings,
-      getViewState: () => ({ inited: true }),
-      hoveredBookKey: null,
+      getViewState: () => h.viewState,
+      hoveredBookKey: h.hoveredBookKey,
       setHoveredBookKey: h.setHoveredBookKey,
     }),
-    { getState: () => ({ hoveredBookKey: null }) },
+    {
+      getState: () => ({
+        hoveredBookKey: h.hoveredBookKey,
+        getViewState: () => h.viewState,
+        setHoveredBookKey: h.setHoveredBookKey,
+        setTTSPlayerVisible: h.setTTSPlayerVisible,
+      }),
+    },
   ),
 }));
 vi.mock('@/store/bookDataStore', () => ({
@@ -96,6 +106,8 @@ const openedMedia = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   h.viewSettings = {};
+  h.viewState = { inited: true };
+  h.hoveredBookKey = null;
   postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
 });
 
@@ -120,6 +132,7 @@ describe('usePagination media taps', () => {
 
     expect(openedMedia()).toEqual([]);
     expect(view.next).toHaveBeenCalled();
+    expect(h.setTTSPlayerVisible).not.toHaveBeenCalled();
   });
 
   test('a tap on an image in the left page-turn zone turns the page back', async () => {
@@ -128,6 +141,7 @@ describe('usePagination media taps', () => {
 
     expect(openedMedia()).toEqual([]);
     expect(view.prev).toHaveBeenCalled();
+    expect(h.setTTSPlayerVisible).not.toHaveBeenCalled();
   });
 
   test('with tap-to-turn disabled, a tap anywhere on an image opens the viewer', async () => {
@@ -190,5 +204,42 @@ describe('usePagination media taps', () => {
 
     expect(openedMedia()).toEqual([]);
     expect(h.setHoveredBookKey).toHaveBeenCalledWith(BOOK_KEY);
+  });
+
+  test('a centre tap hides the TTS mini player together with the toolbar', async () => {
+    h.viewState = { inited: true, ttsEnabled: true, ttsPlayerVisible: true };
+    const { result } = setup();
+    await tap(result.current.handlePageFlip, 500);
+
+    expect(h.setHoveredBookKey).toHaveBeenCalledWith(null);
+    expect(h.setTTSPlayerVisible).toHaveBeenCalledWith(BOOK_KEY, false);
+  });
+
+  test('a centre tap brings the toolbar and the mini player back when both are hidden', async () => {
+    h.viewState = { inited: true, ttsEnabled: true, ttsPlayerVisible: false };
+    const { result } = setup();
+    await tap(result.current.handlePageFlip, 500);
+
+    expect(h.setHoveredBookKey).toHaveBeenCalledWith(BOOK_KEY);
+    expect(h.setTTSPlayerVisible).toHaveBeenCalledWith(BOOK_KEY, true);
+  });
+
+  test('a centre tap does not touch the mini player when TTS is not active', async () => {
+    h.viewState = { inited: true, ttsPlayerVisible: false };
+    const { result } = setup();
+    await tap(result.current.handlePageFlip, 500);
+
+    expect(h.setHoveredBookKey).toHaveBeenCalledWith(BOOK_KEY);
+    expect(h.setTTSPlayerVisible).not.toHaveBeenCalled();
+  });
+
+  test('a centre tap hides the chrome when only the chrome is visible', async () => {
+    h.hoveredBookKey = BOOK_KEY;
+    h.viewState = { inited: true, ttsEnabled: true, ttsPlayerVisible: false };
+    const { result } = setup();
+    await tap(result.current.handlePageFlip, 500);
+
+    expect(h.setHoveredBookKey).toHaveBeenCalledWith(null);
+    expect(h.setTTSPlayerVisible).toHaveBeenCalledWith(BOOK_KEY, false);
   });
 });

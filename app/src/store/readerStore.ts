@@ -105,6 +105,10 @@ interface ViewState {
      `getBookProgress(key)` for one-shot reads. */
   ribbonVisible: boolean;
   ttsEnabled: boolean;
+  /* True while the TTS mini player overlay is shown for this view. Session-
+     only, never persisted. Toggled by the center tap together with the reader
+     chrome; reset when the TTS session stops. */
+  ttsPlayerVisible: boolean;
   /* True while the handwriting (drawing) dock is engaged for this view;
      session-only, never persisted. */
   drawingEnabled: boolean;
@@ -143,6 +147,7 @@ interface ReaderStore {
   setBottomBarTab: (tab: string) => void;
   setBookmarkRibbonVisibility: (key: string, visible: boolean) => void;
   setTTSEnabled: (key: string, enabled: boolean) => void;
+  setTTSPlayerVisible: (key: string, visible: boolean) => void;
   setDrawingEnabled: (key: string, enabled: boolean) => void;
   setAutoScrollEnabled: (key: string, enabled: boolean) => void;
   setIsLoading: (key: string, loading: boolean) => void;
@@ -254,6 +259,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
           error: null,
           ribbonVisible: false,
           ttsEnabled: false,
+          ttsPlayerVisible: false,
           drawingEnabled: false,
           autoScrollEnabled: false,
           syncing: false,
@@ -459,6 +465,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
             error: null,
             ribbonVisible: false,
             ttsEnabled: false,
+            ttsPlayerVisible: false,
             drawingEnabled: false,
             autoScrollEnabled: false,
             syncing: false,
@@ -485,6 +492,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
             error: 'Failed to load book.',
             ribbonVisible: false,
             ttsEnabled: false,
+            ttsPlayerVisible: false,
             drawingEnabled: false,
             autoScrollEnabled: false,
             syncing: false,
@@ -749,15 +757,34 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
     })),
 
   setTTSEnabled: (key: string, enabled: boolean) =>
-    set((state) => ({
-      viewStates: {
-        ...state.viewStates,
-        [key]: {
-          ...state.viewStates[key]!,
-          ttsEnabled: enabled,
+    set((state) => {
+      // Manager stops can race a book close; never create a partial ViewState.
+      if (!state.viewStates[key]) return state;
+      return {
+        viewStates: {
+          ...state.viewStates,
+          [key]: {
+            ...state.viewStates[key]!,
+            ttsEnabled: enabled,
+          },
         },
-      },
-    })),
+      };
+    }),
+
+  setTTSPlayerVisible: (key: string, visible: boolean) =>
+    set((state) => {
+      // Manager stops can race a book close; never create a partial ViewState.
+      if (!state.viewStates[key]) return state;
+      return {
+        viewStates: {
+          ...state.viewStates,
+          [key]: {
+            ...state.viewStates[key]!,
+            ttsPlayerVisible: visible,
+          },
+        },
+      };
+    }),
 
   setDrawingEnabled: (key: string, enabled: boolean) =>
     set((state) => ({
