@@ -15,6 +15,7 @@ import { BookConfig, BookConfigRecord, BookNote, RawLocationAnchor } from '@/typ
 import type { FoliateView } from '@/types/view';
 import * as CFI from 'foliate-js/epubcfi.js';
 import { pullSync, pushSync, SyncApiError } from '@/services/mybooks/syncClient';
+import { ttsSessionManager } from '@/services/tts';
 import {
   ensureCurrentUserId,
   isCurrentUserIdSettled,
@@ -333,6 +334,14 @@ export const useNativeSync = (bookKey: string) => {
       await saveConfig(envConfig, bookKey, latest, settings, { preserveUpdatedAt: true });
     }
   }, [bookKey, getConfig, setConfig, saveConfig, envConfig, settings]);
+
+  // Latest persist callback without making the TTS subscription effect depend
+  // on it: a settings change would otherwise tear the subscriptions down and
+  // re-arm playback (resetting the liveness stamp).
+  const persistPendingSecondsRef = useRef(persistPendingSeconds);
+  useEffect(() => {
+    persistPendingSecondsRef.current = persistPendingSeconds;
+  }, [persistPendingSeconds]);
 
   const pendingSinceRef = useRef(0);
   const debounceResetCountRef = useRef(0);
@@ -1221,6 +1230,88 @@ export const useNativeSync = (bookKey: string) => {
       clearInterval(keepAliveId);
     };
   }, [isReady, ensureTracker, persistPendingSeconds]);
+
+  // TTS 在锁屏/后台继续朗读时窗口是 inactive 的，但音频仍在推进；把播放状态和
+  // 位置信号喂给 tracker，让它在这段时间继续计时（见 ActiveReadingTracker 的
+  // mediaActive）。位置信号同时是存活证明：没有新信号就自动停表。
+  useEffect(() => {
+    if (!isReady) return;
+    const bookHash = getBookHash(bookKey);
+    const isCurrentBook = (eventBookKey?: string) =>
+      !!eventBookKey && getBookHash(eventBookKey) === bookHash;
+    // Split view can open the same book in two panes (same hash, two keys).
+    // Only the primary pane drives media accounting, mirroring the TTS
+    // session-adoption guard; otherwise both panes would push the same
+    // background listening seconds.
+    const isPrimaryPaneForBook = () =>
+      useReaderStore.getState().getViewState(bookKey)?.isPrimary !== false;
+
+    // paused/stopped/released：先把最后一个不足一个 tick 的间隔记上，再停表。
+    const stopPlayback = (tracker: ActiveReadingTracker) => {
+      tracker.tick(isWindowActiveRef.current);
+      tracker.setPlaybackState(false);
+      void persistPendingSecondsRef.current();
+    };
+
+    const syncFromSession = () => {
+      const session = ttsSessionManager.getActiveSession();
+      // Use the manager's relayed state, not controller.state: the latter
+      // passes through a transient 'stopped' between paragraphs, and treating
+      // that as a stop would leave the meter off for the rest of the session
+      // (the manager suppresses re-relaying 'playing').
+      const playing =
+        !!session &&
+        session.bookHash === bookHash &&
+        isPrimaryPaneForBook() &&
+        ttsSessionManager.getPlaybackState() === 'playing';
+      const tracker = ensureTracker();
+      if (playing) {
+        tracker.setPlaybackState(true);
+        return;
+      }
+      // Only flush a clock that was actually media-driven; a mount-time
+      // syncFromSession must not move the foreground tick baseline.
+      if (tracker.isPlaybackActive()) stopPlayback(tracker);
+    };
+
+    const handlePlaybackState = (event: CustomEvent) => {
+      const { bookKey: eventBookKey, state } = event.detail as {
+        bookKey: string;
+        state: string;
+      };
+      if (!isCurrentBook(eventBookKey)) return;
+      const tracker = ensureTracker();
+      if (state === 'playing') {
+        if (!isPrimaryPaneForBook()) return;
+        tracker.setPlaybackState(true);
+        return;
+      }
+      if (tracker.isPlaybackActive()) stopPlayback(tracker);
+    };
+
+    const handlePosition = (event: CustomEvent) => {
+      const { bookKey: eventBookKey } = event.detail as { bookKey?: string };
+      if (!isCurrentBook(eventBookKey) || !isPrimaryPaneForBook()) return;
+      ensureTracker().notePlaybackSignal();
+    };
+
+    syncFromSession();
+    ttsSessionManager.addEventListener('session-changed', syncFromSession);
+    eventDispatcher.on('tts-playback-state', handlePlaybackState);
+    eventDispatcher.on('tts-position', handlePosition);
+    return () => {
+      ttsSessionManager.removeEventListener('session-changed', syncFromSession);
+      eventDispatcher.off('tts-playback-state', handlePlaybackState);
+      eventDispatcher.off('tts-position', handlePosition);
+      const tracker = trackerRef.current;
+      if (tracker) {
+        // Credit the last partial interval before the reader goes away; the
+        // separate unmount effect persists/pushes it.
+        if (tracker.isPlaybackActive()) tracker.tick(isWindowActiveRef.current);
+        tracker.setPlaybackState(false);
+      }
+    };
+  }, [isReady, bookKey, ensureTracker]);
 
   useEffect(() => {
     if (!isReady) return;

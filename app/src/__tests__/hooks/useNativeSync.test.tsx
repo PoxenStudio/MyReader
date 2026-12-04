@@ -39,6 +39,7 @@ const h = vi.hoisted(() => {
     progress: { location: 'local-loc' } as { location: string; source?: string } | null,
     previewMode: false,
     inited: true,
+    isPrimary: true,
     error: null as string | null,
     closed: false,
     view: null as null | {
@@ -54,7 +55,12 @@ const h = vi.hoisted(() => {
     getViewState: () =>
       state.closed
         ? null
-        : { previewMode: state.previewMode, inited: state.inited, error: state.error },
+        : {
+            previewMode: state.previewMode,
+            inited: state.inited,
+            isPrimary: state.isPrimary,
+            error: state.error,
+          },
     getView: () => state.view,
     getViewSettings: () => null,
     setProgressSource: setProgressSourceMock,
@@ -85,6 +91,19 @@ const h = vi.hoisted(() => {
       showOtherAnnotations: true,
       sysInfo: null as { timezone?: string | null } | null,
     },
+    ttsSessionManager: {
+      getActiveSession: vi.fn(
+        (): {
+          bookHash: string;
+          bookKey: string;
+          controller: { state: string };
+        } | null => null,
+      ),
+      getPlaybackState: vi.fn((): 'playing' | 'paused' | null => null),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    },
+    windowActiveCallback: null as ((isActive: boolean) => void) | null,
   };
 });
 
@@ -142,8 +161,17 @@ vi.mock('@/services/mybooksService', () => ({
   isCurrentUserIdSettled: () => h.identitySettled,
 }));
 
-vi.mock('../hooks/useWindowActiveChanged', () => ({
-  useWindowActiveChanged: () => {},
+vi.mock('@/services/tts', () => ({
+  ttsSessionManager: h.ttsSessionManager,
+}));
+
+// Resolve through the same specifier the hook imports (`./useWindowActiveChanged`);
+// a test-relative '../hooks/...' path would not match and the real hook would
+// subscribe to document visibility instead.
+vi.mock('@/app/reader/hooks/useWindowActiveChanged', () => ({
+  useWindowActiveChanged: (callback: (isActive: boolean) => void) => {
+    h.windowActiveCallback = callback;
+  },
 }));
 
 vi.mock('../hooks/useNativeSyncEvents', () => ({
@@ -181,6 +209,7 @@ const rawLocationMocks = vi.hoisted(() => ({
 vi.mock('@/services/mybooks/rawLocation', () => rawLocationMocks);
 
 import { useNativeSync } from '@/app/reader/hooks/useNativeSync';
+import { eventDispatcher } from '@/utils/event';
 
 const makeRawAnchor = (rawOffset = 10) => ({
   v: 2 as const,
@@ -234,6 +263,7 @@ beforeEach(() => {
   h.state.progress = { location: 'local-loc', source: 'restore' };
   h.state.previewMode = false;
   h.state.inited = true;
+  h.state.isPrimary = true;
   h.state.error = null;
   h.state.closed = false;
   h.state.view = {
@@ -251,11 +281,21 @@ beforeEach(() => {
   h.ensureCurrentUserIdMock.mockResolvedValue(1);
   h.identityVerified = true;
   h.identitySettled = true;
+  h.ttsSessionManager.getActiveSession.mockReset();
+  h.ttsSessionManager.getActiveSession.mockReturnValue(null);
+  h.ttsSessionManager.getPlaybackState.mockReset();
+  h.ttsSessionManager.getPlaybackState.mockReturnValue(null);
+  h.ttsSessionManager.addEventListener.mockClear();
+  h.ttsSessionManager.removeEventListener.mockClear();
+  h.windowActiveCallback = null;
 });
 
 afterEach(() => {
-  vi.useRealTimers();
+  // Unmount first so the hook's cleanup (persist/push) still runs on the fake
+  // clock; switching to real timers first lets late async writes escape into
+  // the next test.
   cleanup();
+  vi.useRealTimers();
 });
 
 const flushPushDebounce = async () => {
@@ -270,6 +310,47 @@ const flushMicrotasks = async () => {
     for (let i = 0; i < 10; i++) await Promise.resolve();
   });
 };
+
+const emitTtsEvent = async (event: string, detail: unknown) => {
+  await act(async () => {
+    await eventDispatcher.dispatch(event, detail);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  });
+};
+
+// The tracker's peak persisted total: a successful keepalive push clears the
+// pending seconds and a later persist writes `{}`, so the LAST write is not
+// the right thing to assert on.
+const maxPendingReadingSeconds = (): number => {
+  let max = 0;
+  for (const [, patch] of h.setConfigMock.mock.calls) {
+    const pending = (patch as { pendingReadingSeconds?: Record<string, number> })
+      ?.pendingReadingSeconds;
+    if (!pending) continue;
+    const total = Object.values(pending).reduce((sum, seconds) => sum + seconds, 0);
+    max = Math.max(max, total);
+  }
+  return max;
+};
+
+// Seconds carried by the last push that actually reported reading_seconds.
+const lastPushedReadingSeconds = (): number => {
+  const payloads = h.pushSyncMock.mock.calls
+    .map((call) => call[0] as { reading_seconds?: { seconds: number }[] })
+    .filter((payload) => (payload.reading_seconds?.length ?? 0) > 0);
+  const readings = payloads.at(-1)?.reading_seconds ?? [];
+  return readings.reduce((sum, entry) => sum + entry.seconds, 0);
+};
+
+// Cumulative seconds across every push. Successful keepalive pushes clear the
+// local pending bucket, so a long session's total must be asserted here rather
+// than on the peak pending value.
+const totalPushedReadingSeconds = (): number =>
+  h.pushSyncMock.mock.calls.reduce((total, call) => {
+    const payload = call[0] as { reading_seconds?: { seconds: number }[] };
+    const seconds = (payload.reading_seconds ?? []).reduce((sum, entry) => sum + entry.seconds, 0);
+    return total + seconds;
+  }, 0);
 
 describe('useNativeSync', () => {
   test('holds sync until the reader identity is resolved', async () => {
@@ -1735,5 +1816,231 @@ describe('useNativeSync', () => {
       'book-key',
       expect.objectContaining({ location: 'remote-loc' }),
     );
+  });
+
+  test('counts TTS listening while the window is hidden (lock screen)', async () => {
+    renderHook(() => useNativeSync('book-key'));
+    await flushMicrotasks();
+    expect(h.windowActiveCallback).toBeTruthy();
+
+    await emitTtsEvent('tts-playback-state', { bookKey: 'book-key', state: 'playing' });
+    await act(async () => {
+      h.windowActiveCallback?.(false);
+      vi.advanceTimersByTime(60_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+
+    expect(maxPendingReadingSeconds()).toBe(60);
+    // The same seconds must reach the sync endpoint, not just local config.
+    expect(lastPushedReadingSeconds()).toBeGreaterThanOrEqual(50);
+  });
+
+  test('keeps counting while position heartbeats keep arriving in the background', async () => {
+    renderHook(() => useNativeSync('book-key'));
+    await flushMicrotasks();
+    await emitTtsEvent('tts-playback-state', { bookKey: 'book-key', state: 'playing' });
+    await act(async () => {
+      h.windowActiveCallback?.(false);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+
+    // 5 minutes of lock-screen playback with a sentence heartbeat every 10s.
+    for (let step = 0; step < 30; step++) {
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+        await eventDispatcher.dispatch('tts-position', {
+          bookKey: 'book-key',
+          cfi: `cfi-${step}`,
+          kind: 'sentence',
+        });
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+      });
+    }
+    expect(totalPushedReadingSeconds()).toBeGreaterThanOrEqual(280);
+  });
+
+  test('stops counting hidden listening when position heartbeats stop', async () => {
+    renderHook(() => useNativeSync('book-key'));
+    await flushMicrotasks();
+    await emitTtsEvent('tts-playback-state', { bookKey: 'book-key', state: 'playing' });
+    await act(async () => {
+      h.windowActiveCallback?.(false);
+      vi.advanceTimersByTime(300_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    // One liveness window is all a silent engine may credit.
+    expect(maxPendingReadingSeconds()).toBe(120);
+  });
+
+  test('does not count background listening in a non-primary split pane', async () => {
+    h.state.isPrimary = false;
+    renderHook(() => useNativeSync('book-key'));
+    await flushMicrotasks();
+    await emitTtsEvent('tts-playback-state', { bookKey: 'book-key', state: 'playing' });
+    await act(async () => {
+      h.windowActiveCallback?.(false);
+      vi.advanceTimersByTime(60_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(maxPendingReadingSeconds()).toBe(0);
+  });
+
+  test('stops counting hidden listening when playback pauses', async () => {
+    renderHook(() => useNativeSync('book-key'));
+    await flushMicrotasks();
+    await emitTtsEvent('tts-playback-state', { bookKey: 'book-key', state: 'playing' });
+    await act(async () => {
+      h.windowActiveCallback?.(false);
+      vi.advanceTimersByTime(30_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    const beforePause = maxPendingReadingSeconds();
+    expect(beforePause).toBe(30);
+
+    await emitTtsEvent('tts-playback-state', { bookKey: 'book-key', state: 'paused' });
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(maxPendingReadingSeconds()).toBe(beforePause);
+  });
+
+  test('credits the partial interval when playback pauses mid-tick', async () => {
+    renderHook(() => useNativeSync('book-key'));
+    await flushMicrotasks();
+    await emitTtsEvent('tts-playback-state', { bookKey: 'book-key', state: 'playing' });
+    await act(async () => {
+      h.windowActiveCallback?.(false);
+      vi.advanceTimersByTime(30_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(maxPendingReadingSeconds()).toBe(30);
+
+    // 5s after the last tick, with no tick of its own: the pause handler must
+    // still credit the remainder before stopping the clock.
+    await act(async () => {
+      vi.advanceTimersByTime(5_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    await emitTtsEvent('tts-playback-state', { bookKey: 'book-key', state: 'paused' });
+    expect(maxPendingReadingSeconds()).toBe(35);
+  });
+
+  test('ignores playback events for another book', async () => {
+    renderHook(() => useNativeSync('book-key'));
+    await flushMicrotasks();
+    await emitTtsEvent('tts-playback-state', { bookKey: 'other-book', state: 'playing' });
+    await act(async () => {
+      h.windowActiveCallback?.(false);
+      vi.advanceTimersByTime(60_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(maxPendingReadingSeconds()).toBe(0);
+  });
+
+  test('matches TTS events by book hash, not by the ephemeral bookKey suffix', async () => {
+    renderHook(() => useNativeSync('bookhash-abc1234'));
+    await flushMicrotasks();
+    // Same hash, different unique suffix (e.g. a stale controller's key).
+    await emitTtsEvent('tts-playback-state', {
+      bookKey: 'bookhash-zxy9876',
+      state: 'playing',
+    });
+    await act(async () => {
+      h.windowActiveCallback?.(false);
+      vi.advanceTimersByTime(30_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(maxPendingReadingSeconds()).toBe(30);
+
+    await emitTtsEvent('tts-playback-state', {
+      bookKey: 'bookhash-zxy9876',
+      state: 'paused',
+    });
+    h.setConfigMock.mockClear();
+    // Different hash with the same suffix must not restart this book's clock.
+    await emitTtsEvent('tts-playback-state', {
+      bookKey: 'otherhash-abc1234',
+      state: 'playing',
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(maxPendingReadingSeconds()).toBe(0);
+  });
+
+  test('follows the manager relay on session changes while hidden', async () => {
+    renderHook(() => useNativeSync('book-key'));
+    await flushMicrotasks();
+    const handler = h.ttsSessionManager.addEventListener.mock.calls.find(
+      ([type]) => type === 'session-changed',
+    )?.[1] as (() => void) | undefined;
+    expect(handler).toBeTruthy();
+
+    // A lock-screen resume can arrive as a session change with no fresh
+    // tts-playback-state event (the manager already relayed 'playing').
+    h.ttsSessionManager.getActiveSession.mockReturnValue({
+      bookHash: 'book-key',
+      bookKey: 'book-key',
+      controller: { state: 'playing' },
+    });
+    h.ttsSessionManager.getPlaybackState.mockReturnValue('playing');
+    await act(async () => {
+      handler?.();
+      h.windowActiveCallback?.(false);
+      vi.advanceTimersByTime(60_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(maxPendingReadingSeconds()).toBe(60);
+
+    h.ttsSessionManager.getPlaybackState.mockReturnValue('paused');
+    await act(async () => {
+      handler?.();
+      vi.advanceTimersByTime(60_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(maxPendingReadingSeconds()).toBe(60);
+  });
+
+  test('adopts an already-playing TTS session at mount', async () => {
+    h.ttsSessionManager.getActiveSession.mockReturnValue({
+      bookHash: 'book-key',
+      bookKey: 'book-key',
+      controller: { state: 'playing' },
+    });
+    h.ttsSessionManager.getPlaybackState.mockReturnValue('playing');
+    renderHook(() => useNativeSync('book-key'));
+    await flushMicrotasks();
+
+    await act(async () => {
+      h.windowActiveCallback?.(false);
+      vi.advanceTimersByTime(60_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(maxPendingReadingSeconds()).toBe(60);
+  });
+
+  test('stops counting and removes listeners when the reader unmounts', async () => {
+    const { unmount } = renderHook(() => useNativeSync('book-key'));
+    await flushMicrotasks();
+    expect(h.ttsSessionManager.addEventListener).toHaveBeenCalledWith(
+      'session-changed',
+      expect.any(Function),
+    );
+
+    unmount();
+    expect(h.ttsSessionManager.removeEventListener).toHaveBeenCalledWith(
+      'session-changed',
+      expect.any(Function),
+    );
+    h.setConfigMock.mockClear();
+
+    await emitTtsEvent('tts-playback-state', { bookKey: 'book-key', state: 'playing' });
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(maxPendingReadingSeconds()).toBe(0);
   });
 });
