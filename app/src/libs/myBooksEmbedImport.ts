@@ -8,6 +8,8 @@ import {
   convertMyBooksToLocalBook,
 } from '@/utils/bookConverter';
 import { ProgressHandler } from '@/utils/transfer';
+import { ClosableFile } from '@/utils/file';
+import { sniffBinaryBookFormat } from '@/libs/document';
 
 const EMBED_FORMATS: Record<string, BookFormat> = {
   epub: 'EPUB',
@@ -17,6 +19,22 @@ const EMBED_FORMATS: Record<string, BookFormat> = {
 
 export const resolveEmbedFormat = (format?: string | null): BookFormat | undefined =>
   format ? EMBED_FORMATS[format.toLowerCase()] : undefined;
+
+const isLocalCopyFormatValid = async (
+  appService: AppService,
+  book: Book,
+  format: BookFormat,
+): Promise<boolean> => {
+  try {
+    const { file } = await appService.loadBookContent(book);
+    const sniffed = await sniffBinaryBookFormat(file);
+    const closable = file as ClosableFile;
+    if (closable && closable.close) await closable.close();
+    return !sniffed || sniffed === format;
+  } catch {
+    return true;
+  }
+};
 
 interface EnsureMyBooksBookLocalArgs {
   bookId: number;
@@ -138,14 +156,20 @@ export const ensureMyBooksBookLocal = async ({
     // A fully-downloaded local copy (from a prior bookId-flow open) is
     // strictly better than streaming over Range — prefer it when present.
     if (existing?.downloadedAt && (await appService.isBookAvailable(existing))) {
-      // Still refresh the title: it may have been renamed in MyBooks since
-      // the bytes were downloaded.
-      if (title && existing.title !== title) {
-        applyTitleOverride(existing, title);
-        existing.updatedAt = Date.now();
-        await persistLibrary();
+      if (await isLocalCopyFormatValid(appService, existing, resolvedFormat)) {
+        // Still refresh the title: it may have been renamed in MyBooks since
+        // the bytes were downloaded.
+        if (title && existing.title !== title) {
+          applyTitleOverride(existing, title);
+          existing.updatedAt = Date.now();
+          await persistLibrary();
+        }
+        return existing;
       }
-      return existing;
+      await appService.deleteBook(existing, 'local');
+      existing.url = undefined;
+      existing.updatedAt = Date.now();
+      await persistLibrary();
     }
 
     const streamUrl = buildLocalFileStreamUrl(bookId, resolvedFormat);

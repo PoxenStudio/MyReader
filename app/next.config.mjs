@@ -43,7 +43,27 @@ const nextConfig = {
   // symbolicate crashes. `scripts/upload-sourcemaps.mjs` uploads them after the
   // build and strips the .map files, so they never ship inside the app bundle.
   productionBrowserSourceMaps: exportOutput,
-  ...(standaloneOutput ? { outputFileTracingRoot: path.join(__dirname, '..') } : {}),
+  ...(standaloneOutput
+    ? {
+        outputFileTracingRoot: path.join(__dirname, '..'),
+        // The user-settings route reads a runtime-computed path, so tracing
+        // pulls in every JSON under the project root; these are build/test-only.
+        outputFileTracingExcludes: {
+          '/*': [
+            'data/**',
+            'src-tauri/**',
+            'out/**',
+            'e2e/**',
+            'workers/**',
+            'src/data/demo/**',
+            'skills-lock.json',
+            'release-notes.json',
+            'components.json',
+            'tsconfig.json',
+          ],
+        },
+      }
+    : {}),
   pageExtensions: exportOutput ? ['jsx', 'tsx'] : ['js', 'jsx', 'ts', 'tsx'],
   // Note: This feature is required to use the Next.js Image component in SSG mode.
   // See https://nextjs.org/docs/messages/export-image-api for different workarounds.
