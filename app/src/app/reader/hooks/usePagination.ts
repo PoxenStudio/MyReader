@@ -231,28 +231,48 @@ export const usePagination = (
           if (viewElement) {
             const { screenX } = msg.data;
             const viewRect = viewElement.getBoundingClientRect();
-            let windowStartX;
-            // Currently for tauri APP the window.screenX is always 0
-            if (isTauriAppPlatform()) {
-              if (appService?.isMobile) {
-                windowStartX = 0;
-              } else {
-                const windowPosition = (await tauriGetWindowLogicalPosition()) as {
-                  x: number;
-                  y: number;
-                };
-                windowStartX = windowPosition.x;
-              }
+            // Prefer the tap position in the main window's viewport
+            // coordinates, which the iframe click handler posts alongside the
+            // raw event. Unlike event.screenX it makes no assumption about
+            // where the window sits on the display: the screen fallback below
+            // assumes the window's left edge is at x=0, so Android split-screen
+            // (window in a pane) shifts event.screenX by the pane offset while
+            // the bounds measured here are window-relative — the centre zone
+            // then slides off the visible page and central taps read as page
+            // turns instead of toggling the header/footer bars.
+            const windowX = msg.data.windowX;
+            let tapX: number;
+            if (typeof windowX === 'number' && Number.isFinite(windowX)) {
+              tapX = windowX;
             } else {
-              windowStartX = window.screenX;
+              let windowStartX;
+              // Currently for tauri APP the window.screenX is always 0
+              if (isTauriAppPlatform()) {
+                if (appService?.isMobile) {
+                  windowStartX = 0;
+                } else {
+                  const windowPosition = (await tauriGetWindowLogicalPosition()) as {
+                    x: number;
+                    y: number;
+                  };
+                  windowStartX = windowPosition.x;
+                }
+              } else {
+                windowStartX = window.screenX;
+              }
+              tapX = screenX - windowStartX;
             }
-            const viewStartX = windowStartX + viewRect.left;
+            const viewStartX = viewRect.left;
             const viewCenterX = viewStartX + viewRect.width / 2;
-            const consumed = eventDispatcher.dispatchSync('iframe-single-click');
+            const consumed = eventDispatcher.dispatchSync('iframe-single-click', {
+              bookKey,
+              windowX: msg.data.windowX,
+              windowY: msg.data.windowY,
+            });
             if (!consumed) {
               const centerStartX = viewStartX + viewRect.width * 0.375;
               const centerEndX = viewStartX + viewRect.width * 0.625;
-              const inCenter = screenX >= centerStartX && screenX <= centerEndX;
+              const inCenter = tapX >= centerStartX && tapX <= centerEndX;
               // A tap on an image/table opens the media viewer only where a tap
               // wouldn't turn the page, so paging through illustrations doesn't
               // keep opening it by accident.
@@ -261,8 +281,20 @@ export const usePagination = (
                 return;
               }
               if (viewSettings.disableClick! || inCenter) {
-                // toggle visibility of the header bar and the footer bar
-                setHoveredBookKey(hoveredBookKey ? null : bookKey);
+                // Toggle the reader chrome and the TTS mini player together:
+                // a tap dismisses both when either is visible, and brings both
+                // back when both are hidden. The mini player keeps its own
+                // visibility flag because the desktop card clears
+                // `hoveredBookKey` on mouse-enter (to tuck the footer bar
+                // away), which must not unmount the card itself.
+                const state = useReaderStore.getState();
+                const viewState = state.getViewState(bookKey);
+                const playerVisible = viewState?.ttsPlayerVisible ?? false;
+                const show = !state.hoveredBookKey && !playerVisible;
+                state.setHoveredBookKey(show ? bookKey : null);
+                if (viewState?.ttsEnabled) {
+                  state.setTTSPlayerVisible(bookKey, show);
+                }
                 return;
               }
 
@@ -272,7 +304,7 @@ export const usePagination = (
               }
 
               const side: PaginationSide =
-                screenX >= viewCenterX
+                tapX >= viewCenterX
                   ? viewSettings.fullscreenClickArea
                     ? 'down'
                     : viewSettings.swapClickArea

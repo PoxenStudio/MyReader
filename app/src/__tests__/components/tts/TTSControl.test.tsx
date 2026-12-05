@@ -9,12 +9,17 @@ vi.mock('@/store/themeStore', () => ({
   useThemeStore: () => ({ safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 } }),
 }));
 
-vi.mock('@/store/readerStore', () => ({
-  useReaderStore: () => ({
+vi.mock('@/store/readerStore', () => {
+  const state = {
     hoveredBookKey: '',
+    viewStates: {} as Record<string, { ttsPlayerVisible?: boolean }>,
     getViewSettings: () => ({ isEink: false, rtl: false }),
-  }),
-}));
+  };
+  // Production code uses per-field selectors; mock must apply them.
+  const useReaderStore = <R,>(selector?: (s: typeof state) => R) =>
+    selector ? selector(state) : state;
+  return { useReaderStore };
+});
 
 const ttsState: Record<string, unknown> = {};
 vi.mock('@/app/reader/hooks/useTTSControl', () => ({
@@ -54,11 +59,21 @@ vi.mock('@/app/reader/components/tts/TTSPlayerSheet', () => ({
 }));
 
 import TTSControl from '@/app/reader/components/tts/TTSControl';
+import { useReaderStore } from '@/store/readerStore';
 
 const gridInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
+const setPlayerVisible = (visible: boolean) => {
+  (
+    useReaderStore() as unknown as {
+      viewStates: Record<string, { ttsPlayerVisible?: boolean }>;
+    }
+  ).viewStates = { b1: { ttsPlayerVisible: visible } };
+};
+
 describe('TTSControl', () => {
   beforeEach(() => {
+    setPlayerVisible(true);
     Object.assign(ttsState, {
       isPlaying: true,
       ttsLang: 'en',
@@ -103,6 +118,12 @@ describe('TTSControl', () => {
     render(<TTSControl bookKey='b1' gridInsets={gridInsets} />);
     expect(screen.queryByTestId('mini-player')).toBeNull();
     expect(screen.queryByTestId('player-sheet')).toBeNull();
+  });
+
+  test('hides the mini player when the center-tap visibility flag is off', () => {
+    setPlayerVisible(false);
+    render(<TTSControl bookKey='b1' gridInsets={gridInsets} />);
+    expect(screen.queryByTestId('mini-player')).toBeNull();
   });
 
   test('mounts the mini player immediately, before the clients are initialized', () => {

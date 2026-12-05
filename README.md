@@ -264,6 +264,13 @@ hdc shell "aa start -a EntryAbility -b com.poxen.myreaderohos"
 - 目前未实现的功能：文件选择/导入对话框、后台朗读、原生桥接（`native-bridge`）、应用内更新；这些调用会返回 “Unsupported platform”。
 - 调试 WebView：`hdc fport tcp:9333 localabstract:webview_devtools_remote_<pid>` 后即可用 Chrome DevTools 协议连接。
 
+在桌面系统上， `pnpm tauri dev` 会把应用数据放到仓库 `workspace` 目录下。
+可以使用以下命令在开发模式下指定应用数据目录：
+```bash
+MYREADER_DEV_DATA_DIR=/tmp/myreader-dev pnpm tauri dev
+MYREADER_DEV_DATA_DIR=tmp-dev pnpm tauri dev
+```
+
 ### 5. 生产环境构建
 
 ```bash

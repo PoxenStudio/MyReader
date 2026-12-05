@@ -89,6 +89,18 @@ export class TTSSessionManager extends EventTarget {
     return this.#session;
   }
 
+  /**
+   * Last playback state actually relayed to consumers. Unlike
+   * `controller.state`, transient `stopped` values between paragraphs are
+   * filtered out (see #subscribe), so this is the right signal for
+   * "is audio playing right now?" checks made at mount or on session changes.
+   * Cleared by stopActive()/release(); callers should still check
+   * getActiveSession() first (a cleared slot must read as "not playing").
+   */
+  getPlaybackState(): 'playing' | 'paused' | null {
+    return this.#lastRelayedState;
+  }
+
   // The session survives; only the view goes away. The bridge stays bound so
   // the lock screen keeps working headless.
   detach(bookHash: string): void {
@@ -134,6 +146,7 @@ export class TTSSessionManager extends EventTarget {
     const wasDetached = !session.controller.isViewAttached;
     this.#session = null;
     this.#meta = null;
+    this.#lastRelayedState = null;
     this.#clearSleepTimer();
     this.#unsubscribe(session.controller);
     this.#flushLocation(session);
@@ -141,7 +154,7 @@ export class TTSSessionManager extends EventTarget {
     // UI reconciliation first; teardown is best-effort and must not gate it
     // (native shutdown can stall — see #4676).
     eventDispatcher.dispatch('tts-playback-state', { bookKey: session.bookKey, state: 'stopped' });
-    this.#emitSessionChanged('stopped');
+    this.#emitSessionChanged('stopped', session.bookKey, session.controller);
     if (reason === 'replaced' || reason === 'deleted') {
       eventDispatcher.dispatch('toast', {
         message: `${_('Stopped reading aloud')}: ${meta?.title ?? ''}`,
@@ -169,11 +182,12 @@ export class TTSSessionManager extends EventTarget {
   release(bookHash: string): void {
     const session = this.getSessionByHash(bookHash);
     if (!session) return;
+    this.#lastRelayedState = null;
     this.#unsubscribe(session.controller);
     this.#clearSleepTimer();
     this.#session = null;
     this.#meta = null;
-    this.#emitSessionChanged('released');
+    this.#emitSessionChanged('released', session.bookKey, session.controller);
   }
 
   // Sleep timer lives here so a timer armed in the reader survives unmount
@@ -297,9 +311,20 @@ export class TTSSessionManager extends EventTarget {
     }
   }
 
-  #emitSessionChanged(reason: 'claimed' | 'detached' | 'stopped' | 'released'): void {
+  #emitSessionChanged(
+    reason: 'claimed' | 'detached' | 'stopped' | 'released',
+    bookKey?: string,
+    controller?: TTSController,
+  ): void {
     this.dispatchEvent(
-      new CustomEvent('session-changed', { detail: { session: this.#session, reason } }),
+      new CustomEvent('session-changed', {
+        detail: {
+          session: this.#session,
+          reason,
+          bookKey: bookKey ?? this.#session?.bookKey,
+          controller: controller ?? this.#session?.controller,
+        },
+      }),
     );
   }
 }

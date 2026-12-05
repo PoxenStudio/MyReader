@@ -746,6 +746,8 @@ export const getBookshelfTitleKey = (source: string, type: string): string => {
       return 'Reading';
     case 'read-done':
       return 'Read';
+    case 'stats':
+      return 'Reading Statistics';
     case 'soledbooks':
       return 'Private Books';
     case 'categories':

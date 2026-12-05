@@ -20,6 +20,7 @@ const TTSControl: React.FC<TTSControlProps> = ({ bookKey, gridInsets }) => {
   const _ = useTranslation();
   const { safeAreaInsets } = useThemeStore();
   const { getViewSettings } = useReaderStore();
+  const ttsPlayerVisible = useReaderStore((s) => s.viewStates[bookKey]?.ttsPlayerVisible ?? false);
 
   const [showPlayerSheet, setShowPlayerSheet] = useState(false);
   const backButtonTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -95,9 +96,10 @@ const TTSControl: React.FC<TTSControlProps> = ({ bookKey, gridInsets }) => {
         </div>
       )}
       {/* One surface at a time: the sheet replaces the mini player while open.
-          Mounts on showIndicator alone so the card appears the moment the
-          session starts, before the TTS clients finish initializing. */}
-      {tts.showIndicator && !showPlayerSheet && (
+          The card is an overlay (no reserved bottom space) and follows the
+          session plus its own visibility flag, which the center tap toggles
+          together with the reader chrome. */}
+      {tts.showIndicator && ttsPlayerVisible && !showPlayerSheet && (
         <TTSMiniPlayer
           bookKey={bookKey}
           isPlaying={tts.isPlaying}
