@@ -234,10 +234,11 @@ export async function downloadMyBooksBook(
   }
   const normalizedHost = host.endsWith('/') ? host.slice(0, -1) : host;
 
-  // 优先用 files 中与 book.format 匹配的那一项的 href 组合 mybooks host 作为 downloadUrl，
-  // 找不到匹配项时回退到 files[0]，没有 files 时才使用 format 拼接默认下载路径
+  // 只能下载与 book.format 匹配的那一项：没有匹配项时按 format 拼接默认下载路径。
+  // 回退到 files[0] 会把 DOCX 当成 PDF 存成 cloud-<id>-pdf.pdf（MyBooks 的 PDF
+  // 转换尚未完成时即如此），之后阅读器反复打开这份坏文件必然失败。
   let downloadUrl = '';
-  const matchedFile = book.files?.find((f) => f.format === book.format) ?? book.files?.[0];
+  const matchedFile = book.files?.find((f) => f.format === book.format);
   if (matchedFile?.href) {
     const fileHref = matchedFile.href;
     const path = fileHref.startsWith('/') ? fileHref : `/${fileHref}`;

@@ -8,6 +8,8 @@ import {
   convertMyBooksToLocalBook,
 } from '@/utils/bookConverter';
 import { ProgressHandler } from '@/utils/transfer';
+import { ClosableFile } from '@/utils/file';
+import { sniffBinaryBookFormat } from '@/libs/document';
 
 const EMBED_FORMATS: Record<string, BookFormat> = {
   epub: 'EPUB',
@@ -17,6 +19,27 @@ const EMBED_FORMATS: Record<string, BookFormat> = {
 
 export const resolveEmbedFormat = (format?: string | null): BookFormat | undefined =>
   format ? EMBED_FORMATS[format.toLowerCase()] : undefined;
+
+/**
+ * 校验本地副本的真实格式：旧版本在 MyBooks 的 PDF 尚未生成时，会把 DOCX 回退
+ * 下载并存成 `cloud-<id>-pdf.pdf`，之后每次打开都命中这份坏文件。这里按魔数
+ * 识破格式不符（识别不出时放行，避免误删 FB2 等无魔数的文件）。
+ */
+const isLocalCopyFormatValid = async (
+  appService: AppService,
+  book: Book,
+  format: BookFormat,
+): Promise<boolean> => {
+  try {
+    const { file } = await appService.loadBookContent(book);
+    const sniffed = await sniffBinaryBookFormat(file);
+    const closable = file as ClosableFile;
+    if (closable && closable.close) await closable.close();
+    return !sniffed || sniffed === format;
+  } catch {
+    return true;
+  }
+};
 
 interface EnsureMyBooksBookLocalArgs {
   bookId: number;
@@ -138,14 +161,21 @@ export const ensureMyBooksBookLocal = async ({
     // A fully-downloaded local copy (from a prior bookId-flow open) is
     // strictly better than streaming over Range — prefer it when present.
     if (existing?.downloadedAt && (await appService.isBookAvailable(existing))) {
-      // Still refresh the title: it may have been renamed in MyBooks since
-      // the bytes were downloaded.
-      if (title && existing.title !== title) {
-        applyTitleOverride(existing, title);
-        existing.updatedAt = Date.now();
-        await persistLibrary();
+      if (await isLocalCopyFormatValid(appService, existing, resolvedFormat)) {
+        // Still refresh the title: it may have been renamed in MyBooks since
+        // the bytes were downloaded.
+        if (title && existing.title !== title) {
+          applyTitleOverride(existing, title);
+          existing.updatedAt = Date.now();
+          await persistLibrary();
+        }
+        return existing;
       }
-      return existing;
+      // 本地是错误格式的旧缓存（见 isLocalCopyFormatValid），删掉后重新流式打开或下载。
+      await appService.deleteBook(existing, 'local');
+      existing.url = undefined;
+      existing.updatedAt = Date.now();
+      await persistLibrary();
     }
 
     const streamUrl = buildLocalFileStreamUrl(bookId, resolvedFormat);
