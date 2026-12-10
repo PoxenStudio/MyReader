@@ -1557,22 +1557,40 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
    */
   const pickImportDirectory = async (): Promise<string | undefined> => {
     if (!appService) return undefined;
-    // Both mobile platforms now go through the native-bridge picker:
-    // Android dispatches ACTION_OPEN_DOCUMENT_TREE, iOS presents
-    // UIDocumentPickerViewController(forOpeningContentTypes: [.folder]).
-    // Tauri's bundled dialog plugin still rejects mobile folder picks
-    // with "FolderPickerNotImplemented", so the native-bridge route is
-    // the only working path on either OS.
+    // Every mobile platform goes through the native-bridge picker: Android
+    // dispatches ACTION_OPEN_DOCUMENT_TREE, iOS presents
+    // UIDocumentPickerViewController(forOpeningContentTypes: [.folder]),
+    // HarmonyOS has to use the ArkTS DocumentViewPicker. Tauri's bundled
+    // dialog plugin isn't available on mobile (and isn't even compiled for
+    // OHOS), so the native-bridge route is the only working path.
     let picked: string | undefined;
-    if (appService.isAndroidApp || appService.isIOSApp) {
-      // Android needs MANAGE_EXTERNAL_STORAGE for absolute-path reads;
-      // iOS doesn't have an equivalent gate (the OS picker is itself
-      // the permission grant), so the prompt is Android-only.
-      if (appService.isAndroidApp && !(await requestStoragePermission())) return undefined;
-      const response = await selectDirectory();
-      picked = response.path || undefined;
-    } else {
-      picked = (await appService.selectDirectory?.('read')) || undefined;
+    try {
+      if (appService.isAndroidApp || appService.isIOSApp || appService.isOhosApp) {
+        // Android needs MANAGE_EXTERNAL_STORAGE for absolute-path reads;
+        // iOS and HarmonyOS have no equivalent gate (the OS picker is
+        // itself the permission grant), so the prompt is Android-only.
+        if (appService.isAndroidApp && !(await requestStoragePermission())) return undefined;
+        const response = await selectDirectory();
+        // The bridge reports platform failures (e.g. no native picker
+        // implementation) as `{ error }` instead of rejecting, so treat
+        // that as a failure rather than a silent cancel.
+        if (!response.path && response.error) throw new Error(response.error);
+        picked = response.path || undefined;
+      } else {
+        picked = (await appService.selectDirectory?.('read')) || undefined;
+      }
+    } catch (error) {
+      // Without this the rejection is swallowed by the dialog's
+      // try/finally and a tap on "choose folder" looks like it did
+      // nothing at all.
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error('Folder import: opening the folder picker failed', detail);
+      eventDispatcher.dispatch('toast', {
+        type: 'error',
+        timeout: 6000,
+        message: _("Couldn't open the folder picker. Please try again."),
+      });
+      return undefined;
     }
     if (picked && !validatePickedDirectory(picked)) {
       // Already toasted from inside the validator. Treat as "no

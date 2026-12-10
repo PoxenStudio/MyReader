@@ -274,7 +274,7 @@ const ImportFromFolderDialog: React.FC<ImportFromFolderDialogProps> = ({
       isOpen
       title={_('Import Books')}
       onClose={onCancel}
-      boxClassName='sm:min-w-[480px] sm:max-w-[480px] sm:h-auto sm:max-h-[90%]'
+      boxClassName='!rounded-none sm:min-w-[480px] sm:max-w-[480px] sm:h-auto sm:max-h-[90%]'
       contentClassName='!px-6 !py-2'
     >
       <div className='flex flex-col gap-4 pt-2'>

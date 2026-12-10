@@ -2,6 +2,23 @@ pub mod db;
 pub mod os_shim;
 pub mod process;
 
+// Register the ArkTS folder picker with the native-bridge plugin.
+//
+// Called from `EntryAbility.onCreate` on the ArkTS main thread. Registering it
+// here (rather than pulling anything out of the ArkTS runtime natively) is what
+// gives the native side the `Env` needed to wrap the callback into a threadsafe
+// function; see the plugin's `ohos_picker` module.
+#[napi_derive_ohos::napi]
+pub fn init_ohos_picker<'a>(
+    callback: napi_ohos::bindgen_prelude::Function<
+        'a,
+        (),
+        napi_ohos::bindgen_prelude::Unknown<'static>,
+    >,
+) -> napi_ohos::Result<()> {
+    tauri_plugin_native_bridge::ohos_picker::init(callback)
+}
+
 // OHOS doesn't route Rust's stderr to hilog, so a panic is otherwise silent.
 pub fn install_panic_log() {
     std::panic::set_hook(Box::new(|info| {

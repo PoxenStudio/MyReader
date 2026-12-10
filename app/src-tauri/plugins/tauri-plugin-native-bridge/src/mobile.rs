@@ -273,10 +273,35 @@ impl<R: Runtime> NativeBridge<R> {
 }
 
 impl<R: Runtime> NativeBridge<R> {
-    pub fn select_directory(&self) -> crate::Result<SelectDirectoryResponse> {
-        self.0
-            .run_mobile_plugin("select_directory", ())
-            .map_err(Into::into)
+    /// Prompt the user to pick a folder through the platform's native picker.
+    ///
+    /// Async on every platform: HarmonyOS has to await the ArkTS
+    /// `DocumentViewPicker` promise, while iOS/Android keep blocking on the
+    /// native plugin response inside the async command handler.
+    pub async fn select_directory(&self) -> crate::Result<SelectDirectoryResponse> {
+        #[cfg(not(target_env = "ohos"))]
+        {
+            self.0
+                .run_mobile_plugin("select_directory", ())
+                .map_err(Into::into)
+        }
+        // HarmonyOS has no ArkTS plugin counterpart to dispatch this to
+        // (`OhosHandle::run_mobile_plugin` has nothing to talk to), so the
+        // folder picker goes straight to the callback that `EntryAbility`
+        // registered through the `initOhosPicker` napi export — see
+        // `ohos_picker`.
+        #[cfg(target_env = "ohos")]
+        {
+            let path = crate::ohos_picker::pick_directory()
+                .await
+                .map_err(|err| crate::Error::NativeBridgeError(err.reason.clone()))?;
+            Ok(SelectDirectoryResponse {
+                cancelled: Some(path.is_none()),
+                uri: None,
+                path,
+                error: None,
+            })
+        }
     }
 }
 

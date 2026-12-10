@@ -227,7 +227,7 @@ const UserSettingsDialog: React.FC<UserSettingsDialogProps> = ({ isOpen, onClose
         isOpen={isOpen}
         onClose={onClose}
         title={_('User Settings')}
-        boxClassName='sm:min-w-[480px]'
+        boxClassName='!rounded-none sm:min-w-[480px]'
         useOverlayScroll
       >
         {refreshStatus === 'loading' && !userInfo ? (

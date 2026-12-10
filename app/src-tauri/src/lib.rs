@@ -54,7 +54,7 @@ use tauri_plugin_oauth::start;
 use tauri_plugin_opener::OpenerExt;
 use transfer_file::{cancel_upload, download_file, upload_file, upload_multipart};
 
-#[cfg(any(desktop, target_os = "ios"))]
+#[cfg(any(desktop, target_os = "ios", target_env = "ohos"))]
 fn allow_file_in_scopes(app: &AppHandle, files: Vec<PathBuf>) {
     let fs_scope = app.fs_scope();
     let asset_protocol_scope = app.asset_protocol_scope();
@@ -114,23 +114,21 @@ fn allow_dir_in_scopes(app: &AppHandle, dir: &PathBuf) {
 ///     access to the entire user home directory via the asset
 ///     protocol.
 ///
-///   - On iOS, the `fs_scope` gate is intentionally skipped: the iOS
-///     directory/file picker (`UIDocumentPickerViewController`) does
-///     not flow through Tauri's dialog plugin, and we keep the only
-///     persistent record of user-authorised paths inside the
-///     native-bridge plugin's security-scoped bookmark store
-///     (`FolderBookmarkStore` in NativeBridgePlugin.swift). The
-///     OS sandbox itself is the access-control boundary: the process
-///     can only read paths for which it holds a security-scoped
-///     resource (granted by the system picker, persisted via
-///     bookmark). Widening Tauri's `fs_scope`/`asset_protocol_scope`
-///     to those same paths cannot escalate access beyond what the OS
-///     already grants — it just lets the fs / dir-scanner layers
-///     route reads through the path the WebView gave them. The
-///     frontend layer also keeps the list of folder roots in
-///     `settings.externalLibraryFolders` and re-issues this call on
-///     every launch, so the in-memory scope set stays in sync with
-///     the user's persisted intent.
+///   - On iOS and HarmonyOS, the `fs_scope` gate is intentionally skipped:
+///     their directory/file pickers (`UIDocumentPickerViewController` /
+///     ArkTS `DocumentViewPicker`) do not flow through Tauri's dialog
+///     plugin, and the only persistent record of user-authorised paths
+///     lives outside `fs_scope` (iOS: the security-scoped bookmark store
+///     in `FolderBookmarkStore`; HarmonyOS: the system's own URI grant).
+///     The OS sandbox itself is the access-control boundary: the process
+///     can only read paths the picker granted. Widening Tauri's
+///     `fs_scope`/`asset_protocol_scope` to those same paths cannot
+///     escalate access beyond what the OS already grants — it just lets
+///     the fs / dir-scanner layers route reads through the path the
+///     WebView gave them. The frontend layer also keeps the list of
+///     folder roots in `settings.externalLibraryFolders` and re-issues
+///     this call on every launch, so the in-memory scope set stays in
+///     sync with the user's persisted intent.
 #[command]
 fn allow_paths_in_scopes(_app: AppHandle, _paths: Vec<String>, _is_directory: bool) {
     #[cfg(desktop)]
@@ -152,16 +150,16 @@ fn allow_paths_in_scopes(_app: AppHandle, _paths: Vec<String>, _is_directory: bo
             }
         }
     }
-    #[cfg(target_os = "ios")]
+    // Both iOS and HarmonyOS pick folders through their own native picker
+    // (`UIDocumentPickerViewController` / ArkTS `DocumentViewPicker`), which
+    // hands us a path that lives outside any of our static fs_scope globs
+    // (File Provider Storage, iCloud Drive, third-party providers on iOS;
+    // `/storage/Users/currentUser/...` on HarmonyOS). Without widening the
+    // in-process scopes here, both `dir_scanner::read_dir` and the fs plugin's
+    // `readDir` reject the path even though the OS already granted us access
+    // via the picked folder. See the security comment above.
+    #[cfg(any(target_os = "ios", target_env = "ohos"))]
     {
-        // The iOS picker hands us a security-scoped URL whose POSIX
-        // path lives outside any of our static fs_scope globs (e.g.
-        // File Provider Storage, iCloud Drive, third-party providers).
-        // Without explicitly widening fs_scope/asset_protocol_scope
-        // here, both `dir_scanner::read_dir` and the fs plugin's
-        // `readDir` would reject the path even though the OS sandbox
-        // already grants us access via the held security-scoped
-        // resource. See the security comment above.
         for raw in _paths {
             if raw.is_empty() {
                 continue;

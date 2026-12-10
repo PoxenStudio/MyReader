@@ -54,6 +54,13 @@ block = "0.1.6"
 # (base64 itself is now a plain dependency above; kept as a comment marker
 # for why mobile needs it too.)
 
+[target.'cfg(target_env = "ohos")'.dependencies]
+# The ArkTS folder picker bridge (src/ohos_picker.rs) needs napi to wrap the
+# `initOhosPicker` callback into a threadsafe function; `futures-channel`
+# carries its promise result back to the awaiting command.
+napi-ohos = { version = "1.2", features = ["napi8"] }
+futures-channel = "0.3"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = "1"
 

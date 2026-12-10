@@ -10,6 +10,8 @@ pub use models::*;
 mod desktop;
 #[cfg(mobile)]
 mod mobile;
+#[cfg(target_env = "ohos")]
+pub mod ohos_picker;
 
 mod commands;
 mod error;

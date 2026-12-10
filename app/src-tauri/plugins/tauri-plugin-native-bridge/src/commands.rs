@@ -202,7 +202,7 @@ pub(crate) async fn select_directory<R: Runtime>(
     app: AppHandle<R>,
     callback_state: State<'_, DirectoryCallbackState<R>>,
 ) -> Result<SelectDirectoryResponse> {
-    let result = app.native_bridge().select_directory()?;
+    let result = app.native_bridge().select_directory().await?;
 
     if let Some(dir_path) = &result.path {
         let path = PathBuf::from(dir_path);
