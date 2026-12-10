@@ -1445,12 +1445,23 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
 
   const handleImportBooksFromFiles = async () => {
     setIsSelectMode(false);
-    console.log('Importing books from files...');
-    selectFiles({ type: 'books', multiple: true }).then((result) => {
-      if (result.files.length === 0 || result.error) return;
-      const groupId = searchParams?.get('group') || '';
-      importBooks(result.files, groupId);
-    });
+    const result = await selectFiles({ type: 'books', multiple: true });
+    if (result.error) {
+      // `useFileSelector` turns every picker failure into `{ error }`; without
+      // this the library empty state's "Import Books" button (and the menu
+      // entry) looks like it did nothing at all.
+      const detail = result.error;
+      console.error('Import books from files: opening the file picker failed', detail);
+      eventDispatcher.dispatch('toast', {
+        type: 'error',
+        timeout: 6000,
+        message: _("Couldn't open the file picker. Please try again."),
+      });
+      return;
+    }
+    if (result.files.length === 0) return;
+    const groupId = searchParams?.get('group') || '';
+    importBooks(result.files, groupId);
   };
 
   const handleImportBookFromUrl = async (url: string) => {

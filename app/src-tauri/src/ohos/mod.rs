@@ -19,6 +19,20 @@ pub fn init_ohos_picker<'a>(
     tauri_plugin_native_bridge::ohos_picker::init(callback)
 }
 
+// Register the ArkTS multi-file picker with the native-bridge plugin. Same
+// contract as `init_ohos_picker`; the callback receives the extension suffixes
+// to filter on and resolves the picked files' absolute paths.
+#[napi_derive_ohos::napi]
+pub fn init_ohos_file_picker<'a>(
+    callback: napi_ohos::bindgen_prelude::Function<
+        'a,
+        Vec<String>,
+        napi_ohos::bindgen_prelude::Unknown<'static>,
+    >,
+) -> napi_ohos::Result<()> {
+    tauri_plugin_native_bridge::ohos_picker::init_files(callback)
+}
+
 // OHOS doesn't route Rust's stderr to hilog, so a panic is otherwise silent.
 pub fn install_panic_log() {
     std::panic::set_hook(Box::new(|info| {

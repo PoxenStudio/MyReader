@@ -218,6 +218,16 @@ pub(crate) async fn select_directory<R: Runtime>(
 }
 
 #[command]
+pub(crate) async fn select_files<R: Runtime>(
+    app: AppHandle<R>,
+    extensions: Option<Vec<String>>,
+) -> Result<SelectFilesResponse> {
+    app.native_bridge()
+        .select_files(extensions.unwrap_or_default())
+        .await
+}
+
+#[command]
 pub(crate) async fn get_storefront_region_code<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<GetStorefrontRegionCodeResponse> {

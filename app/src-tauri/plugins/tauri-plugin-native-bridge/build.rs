@@ -25,6 +25,7 @@ const COMMANDS: &[&str] = &[
     "get_lookup_dictionary",
     "clear_lookup_dictionary",
     "select_directory",
+    "select_files",
     "get_storefront_region_code",
     "register_listener",
     "remove_listener",

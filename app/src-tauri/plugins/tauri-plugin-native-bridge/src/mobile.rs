@@ -303,6 +303,40 @@ impl<R: Runtime> NativeBridge<R> {
             })
         }
     }
+
+    /// Prompt the user to pick one or more files.
+    ///
+    /// HarmonyOS only: iOS/Android keep using Tauri's dialog plugin for this
+    /// (it isn't compiled for OHOS, which has no ArkTS counterpart either).
+    /// `extensions` are lower-case extensions without the leading dot and are
+    /// forwarded to the picker as suffix filters.
+    pub async fn select_files(
+        &self,
+        extensions: Vec<String>,
+    ) -> crate::Result<SelectFilesResponse> {
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let _ = extensions;
+            Err(crate::Error::UnsupportedPlatformError)
+        }
+        // See the note above: the picker comes from `EntryAbility`, not from an
+        // ArkTS plugin — see `ohos_picker`.
+        #[cfg(target_env = "ohos")]
+        {
+            let suffixes: Vec<String> = extensions
+                .iter()
+                .map(|ext| format!(".{}", ext.trim_start_matches('.').to_lowercase()))
+                .collect();
+            let paths = crate::ohos_picker::pick_files(suffixes)
+                .await
+                .map_err(|err| crate::Error::NativeBridgeError(err.reason.clone()))?;
+            Ok(SelectFilesResponse {
+                cancelled: Some(paths.is_empty()),
+                paths,
+                error: None,
+            })
+        }
+    }
 }
 
 impl<R: Runtime> NativeBridge<R> {

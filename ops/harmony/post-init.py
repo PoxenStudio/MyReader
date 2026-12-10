@@ -74,23 +74,27 @@ patch(main_page, "onBackPress",
       "struct Index {\n",
       "struct Index {\n  onBackPress(): boolean {\n    return goBackInWebview();\n  }\n\n")
 
-# Folder picker for `select_directory`: HarmonyOS has no tauri-plugin-dialog, so
-# ArkTS hands a `DocumentViewPicker` callback to Rust through the
-# `initOhosPicker` napi export (see tauri-plugin-native-bridge's ohos_picker).
+# Pickers for `select_directory` / `select_files`: HarmonyOS has no
+# tauri-plugin-dialog, so ArkTS hands `DocumentViewPicker` callbacks to Rust
+# through the `initOhosPicker` / `initOhosFilePicker` napi exports (see
+# tauri-plugin-native-bridge's ohos_picker).
 entry_ability = gen / "entry" / "src" / "main" / "ets" / "entryability" / "EntryAbility.ets"
 patch(entry_ability, "@kit.CoreFileKit",
       "import { AbilityConstant } from '@kit.AbilityKit';",
       "import { AbilityConstant } from '@kit.AbilityKit';\nimport { fileUri, picker } from '@kit.CoreFileKit';")
-patch(entry_ability, "this.registerFolderPicker();",
+patch(entry_ability, "this.registerOhosPickers();",
       "    super.onCreate(want, launchParam);\n",
-      "    super.onCreate(want, launchParam);\n    this.registerFolderPicker();\n")
-patch(entry_ability, "private registerFolderPicker",
+      "    super.onCreate(want, launchParam);\n    this.registerOhosPickers();\n")
+patch(entry_ability, "private registerOhosPickers",
       "export default class EntryAbility extends RustAbility {\n",
       "export default class EntryAbility extends RustAbility {\n"
-      "  private registerFolderPicker(): void {\n"
+      "  private registerOhosPickers(): void {\n"
       "    const nativeModule: ESObject = loadNativeModule(`lib${this.moduleName}.so`);\n"
       "    if (typeof nativeModule.initOhosPicker === \"function\") {\n"
       "      nativeModule.initOhosPicker(() => this.pickDirectory());\n"
+      "    }\n"
+      "    if (typeof nativeModule.initOhosFilePicker === \"function\") {\n"
+      "      nativeModule.initOhosFilePicker((suffixes: string[]) => this.pickFiles(suffixes));\n"
       "    }\n"
       "  }\n\n"
       "  private async pickDirectory(): Promise<string | undefined> {\n"
@@ -102,6 +106,18 @@ patch(entry_ability, "private registerFolderPicker",
       "      return undefined;\n"
       "    }\n"
       "    return new fileUri.FileUri(uris[0]).path;\n"
+      "  }\n\n"
+      "  private async pickFiles(suffixes: string[]): Promise<string[]> {\n"
+      "    const options = new picker.DocumentSelectOptions();\n"
+      "    options.selectMode = picker.DocumentSelectMode.FILE;\n"
+      "    if (suffixes && suffixes.length > 0) {\n"
+      "      options.fileSuffixFilters = suffixes;\n"
+      "    }\n\n"
+      "    const uris = await new picker.DocumentViewPicker(this.context).select(options);\n"
+      "    if (!uris || uris.length === 0) {\n"
+      "      return [];\n"
+      "    }\n"
+      "    return uris.map((uri: string) => new fileUri.FileUri(uri).path);\n"
       "  }\n\n")
 
 subprocess.run([sys.executable, str(Path(__file__).with_name("apply-icons.py"))], check=True)

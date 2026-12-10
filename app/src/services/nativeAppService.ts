@@ -777,6 +777,24 @@ export class NativeAppService extends BaseAppService {
   }
 
   async selectFiles(name: string, extensions: string[]): Promise<string[]> {
+    // HarmonyOS: Tauri's dialog plugin isn't compiled for OHOS, so the
+    // multi-file picker goes through the native bridge, which fans out to the
+    // ArkTS `DocumentViewPicker` registered by `EntryAbility`.
+    if (this.isOhosApp) {
+      const { selectFiles } = await import('@/utils/bridge');
+      const result = await selectFiles(extensions);
+      if (result.error) {
+        // Surface the native failure instead of reporting "cancelled".
+        throw new Error(result.error);
+      }
+      const paths = result.paths ?? [];
+      if (paths.length > 0) {
+        // See the note in selectDirectory above.
+        await this.allowPathsInScopes(paths, false);
+      }
+      return paths;
+    }
+
     const selected = await openDialog({
       multiple: true,
       filters: [{ name, extensions }],

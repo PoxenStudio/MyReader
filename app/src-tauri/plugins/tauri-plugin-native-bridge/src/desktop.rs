@@ -197,6 +197,16 @@ impl<R: Runtime> NativeBridge<R> {
         Err(crate::Error::UnsupportedPlatformError)
     }
 
+    /// Desktop file picking goes through Tauri's dialog plugin, so the bridge
+    /// doesn't implement it (HarmonyOS is the only caller).
+    pub async fn select_files(
+        &self,
+        extensions: Vec<String>,
+    ) -> crate::Result<SelectFilesResponse> {
+        let _ = extensions;
+        Err(crate::Error::UnsupportedPlatformError)
+    }
+
     pub fn get_storefront_region_code(&self) -> crate::Result<GetStorefrontRegionCodeResponse> {
         Err(crate::Error::UnsupportedPlatformError)
     }

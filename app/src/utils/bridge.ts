@@ -268,6 +268,24 @@ export async function selectDirectory(): Promise<SelectDirectoryResponse> {
   return result;
 }
 
+interface SelectFilesResponse {
+  cancelled?: boolean;
+  paths: string[];
+  error?: string;
+}
+
+/**
+ * Multi-file picker. Only HarmonyOS implements this (its dialog plugin isn't
+ * compiled for OHOS); every other platform keeps using Tauri's dialog plugin
+ * directly — see `nativeAppService.selectFiles`.
+ */
+export async function selectFiles(extensions: string[]): Promise<SelectFilesResponse> {
+  const result = await invoke<SelectFilesResponse>('plugin:native-bridge|select_files', {
+    extensions,
+  });
+  return result;
+}
+
 export async function getStorefrontRegionCode(): Promise<GetStorefrontRegionCodeResponse> {
   const result = await invoke<GetStorefrontRegionCodeResponse>(
     'plugin:native-bridge|get_storefront_region_code',
