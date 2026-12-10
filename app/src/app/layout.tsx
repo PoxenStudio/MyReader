@@ -123,11 +123,10 @@ const devHmrPatchScript = `(${patchTauriHmrWebSocket.toString()})(${JSON.stringi
   process.env['TAURI_DEV_HOST'],
 )});`;
 
-// `/runtime-config.js` is a dynamic route handler that only exists in the
-// web/Docker build. The Tauri build is statically exported (`output:
-// 'export'`), so the file isn't emitted — the request would return the SPA
-// fallback HTML and crash with `Unexpected token '<'`. All runtime-config
-// consumers fall back to `NEXT_PUBLIC_*` envs baked at build time on Tauri.
+// `/runtime-config.js` is a dynamic route handler in the web/Docker build and
+// a generated static file in MyBooks-desktop's export. Both must load it
+// before app modules: without it `getBaseUrl()`/`getNodeBaseUrl()` fall back
+// to the hosted SaaS origins instead of the local MyBooks server.
 const shouldInjectRuntimeConfig = process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'web';
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
