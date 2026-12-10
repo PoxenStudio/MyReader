@@ -13,8 +13,11 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { checkForAppUpdates, checkAppReleaseNotes } from '@/helpers/updater';
 import { tauriHandleSetAlwaysOnTop } from '@/utils/window';
 import Reader from './components/Reader';
+import { ReaderAccessGuard } from './components/ReaderAccessGuard';
 
-// This is only used for the Tauri app in the app router
+// This is used by the Tauri app and by the MyBooks static embed. The guard is
+// a no-op outside the embedded web deployment, and enforces whoami for the
+// exported `/reader?ids=` route (which has no pages-router counterpart).
 export default function Page() {
   const _ = useTranslation();
   const { appService } = useEnv();
@@ -42,5 +45,9 @@ export default function Page() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appService?.hasUpdater, settings.autoCheckUpdates]);
 
-  return <Reader />;
+  return (
+    <ReaderAccessGuard>
+      <Reader />
+    </ReaderAccessGuard>
+  );
 }

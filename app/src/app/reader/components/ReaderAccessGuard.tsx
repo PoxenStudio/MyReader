@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/router';
 import { IoAlertCircleOutline } from 'react-icons/io5';
 import { useTranslation } from '@/hooks/useTranslation';
 import { Card } from '@/components/landing/Card';
@@ -56,9 +55,15 @@ export const isWhoamiPermitted = (identity: WhoamiResponse): boolean =>
  */
 export const ReaderAccessGuard = ({ children }: { children: React.ReactNode }) => {
   const _ = useTranslation();
-  const router = useRouter();
   const [state, setState] = useState<GateState>(isEmbedGateEnabled() ? 'checking' : 'allowed');
   const [message, setMessage] = useState('');
+  const [nextPath, setNextPath] = useState('/');
+
+  useEffect(() => {
+    // App-router pages have no next/router instance; use the browser location
+    // so the same guard works from both router trees.
+    setNextPath(window.location.pathname + window.location.search);
+  }, []);
 
   useEffect(() => {
     if (!isEmbedGateEnabled()) return;
@@ -98,7 +103,7 @@ export const ReaderAccessGuard = ({ children }: { children: React.ReactNode }) =
     );
   }
 
-  const loginUrl = `/login/?next=${encodeURIComponent(router.asPath || '/')}`;
+  const loginUrl = `/login/?next=${encodeURIComponent(nextPath || '/')}`;
   return (
     <main className='bg-base-200 flex min-h-dvh flex-col items-center justify-center p-4 sm:p-8'>
       <Card>
