@@ -15,6 +15,7 @@ const EMBED_FORMATS: Record<string, BookFormat> = {
   epub: 'EPUB',
   pdf: 'PDF',
   fb2: 'FB2',
+  cbz: 'CBZ',
 };
 
 export const resolveEmbedFormat = (format?: string | null): BookFormat | undefined =>
