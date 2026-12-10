@@ -7,6 +7,7 @@ import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { isTauriAppPlatform } from '@/services/environment';
 import { BookRecord, BookNoteRecord, BookConfigRecord } from '@/types/book';
 import { buildMyBooksCookieHeaders } from '@/services/mybooks/cookieHeaders';
+import { refreshMyBooksSession } from '@/services/mybooks/sessionRefresh';
 import { syncLog, syncWarn } from '@/services/mybooks/syncLogger';
 
 export interface SyncEnvelope {
@@ -71,6 +72,8 @@ function buildSyncRequest(params?: Record<string, string | number>): {
   return { url: url.toString(), fetchFn, headers };
 }
 
+const SESSION_EXPIRED = 'user.need_login';
+
 async function parseSyncResponse(response: Response): Promise<SyncEnvelope> {
   const text = await response.text();
   let json: SyncEnvelope & { err?: string };
@@ -84,7 +87,9 @@ async function parseSyncResponse(response: Response): Promise<SyncEnvelope> {
       `Sync response is not JSON (status ${response.status}, content-type ${contentType}, url ${response.url})`,
     );
   }
+  if (json.err === SESSION_EXPIRED) throw new SyncApiError(SESSION_EXPIRED);
   if (!response.ok) {
+    if (response.status === 401) throw new SyncApiError(SESSION_EXPIRED);
     throw new SyncApiError(json.err || response.statusText || 'Sync request failed');
   }
   return {
@@ -92,6 +97,21 @@ async function parseSyncResponse(response: Response): Promise<SyncEnvelope> {
     notes: json.notes ?? null,
     configs: json.configs ?? null,
   };
+}
+
+const isSessionExpiredError = (e: unknown): boolean =>
+  e instanceof SyncApiError && e.message === SESSION_EXPIRED;
+
+/** 会话过期时续期一次并重放，避免长时间阅读期间同步静默失效。 */
+async function withSessionRefresh<T>(request: () => Promise<T>): Promise<T> {
+  try {
+    return await request();
+  } catch (e) {
+    if (!isSessionExpiredError(e)) throw e;
+    console.log('[mybooks] sync request hit an expired session, refreshing');
+    if (!(await refreshMyBooksSession())) throw e;
+    return request();
+  }
 }
 
 /**
@@ -105,9 +125,11 @@ export async function pullSync(
   if (options.type) params['type'] = options.type;
   if (options.book) params['book'] = options.book;
 
-  const { url, fetchFn, headers } = buildSyncRequest(params);
-  const response = await fetchFn(url, { method: 'GET', credentials: 'include', headers });
-  return parseSyncResponse(response);
+  return withSessionRefresh(async () => {
+    const { url, fetchFn, headers } = buildSyncRequest(params);
+    const response = await fetchFn(url, { method: 'GET', credentials: 'include', headers });
+    return parseSyncResponse(response);
+  });
 }
 
 // Diagnostic only (see syncLogger.ts): tracks the gap between consecutive
@@ -131,14 +153,16 @@ export async function pushSync(payload: SyncPushPayload): Promise<SyncEnvelope> 
     notesCount: payload.notes?.length ?? 0,
   });
   try {
-    const { url, fetchFn, headers } = buildSyncRequest();
-    const response = await fetchFn(url, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+    const result = await withSessionRefresh(async () => {
+      const { url, fetchFn, headers } = buildSyncRequest();
+      const response = await fetchFn(url, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return parseSyncResponse(response);
     });
-    const result = await parseSyncResponse(response);
     syncLog(bookHash, 'net:push:response', { elapsedMs: Date.now() - now });
     return result;
   } catch (e) {
