@@ -400,7 +400,7 @@ const LoginDialog: React.FC = () => {
         onClose={handleClose}
         title={_('Login')}
         header={<></>}
-        boxClassName='sm:h-auto sm:max-h-[85vh] sm:w-[70%] sm:max-w-[840px]'
+        boxClassName='!rounded-none sm:h-auto sm:max-h-[85vh] sm:w-[70%] sm:max-w-[840px]'
         contentClassName='!mx-0 !my-0 flex !overflow-hidden !px-0'
       >
         <button
