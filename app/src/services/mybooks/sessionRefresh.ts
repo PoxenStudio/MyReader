@@ -24,6 +24,9 @@ const parseVersion = (version?: string | null): Version | null => {
 export const supportsSessionRefresh = (version?: string | null): boolean => {
   const parsed = parseVersion(version);
   if (!parsed) return false;
+  if (parsed.length < MIN_REFRESH_VERSION.length) return false;
+  // 0.x 为开发测试版本，视为支持
+  if (parsed[0] === 0) return true;
   for (let i = 0; i < MIN_REFRESH_VERSION.length; i++) {
     if (parsed[i] !== MIN_REFRESH_VERSION[i]) return parsed[i]! > MIN_REFRESH_VERSION[i]!;
   }
@@ -64,16 +67,21 @@ async function performRefresh(): Promise<boolean> {
 
   try {
     const fetchFn = isTauri ? (tauriFetch as unknown as typeof fetch) : fetch;
+    console.log('[mybooks] session refresh request:', url);
     const response = await fetchFn(url, {
       method: 'POST',
       headers,
       ...(!isTauri && { credentials: 'include' as RequestCredentials }),
     });
     const result = (await response.json()) as { err?: string };
+    console.log('[mybooks] session refresh response:', response.status, result.err);
     if (result.err !== 'ok') return false;
     if (isTauri) {
       const cookie = extractCookieHeaderFromResponse(response as unknown as Response);
-      if (cookie) mergeTauriMyBooksCookie(cookie);
+      if (cookie) {
+        console.log('[mybooks] session refresh merged cookie');
+        mergeTauriMyBooksCookie(cookie);
+      }
     }
     return true;
   } catch (e) {
@@ -86,11 +94,23 @@ let inFlight: Promise<boolean> | null = null;
 
 /** 续期会话；并发调用合并为一次请求，返回是否成功以便重放原请求。 */
 export function refreshMyBooksSession(): Promise<boolean> {
-  if (!canRefreshMyBooksSession()) return Promise.resolve(false);
+  if (!canRefreshMyBooksSession()) {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+    console.log('[mybooks] session refresh skipped', {
+      host: typeof window !== 'undefined' ? localStorage.getItem('mybooks_host') : null,
+      isGuest: typeof window !== 'undefined' ? localStorage.getItem('mybooks_is_guest') : null,
+      hasToken: !!token && token !== 'guest',
+      version: useMyBooksStatusStore.getState().sysInfo?.version ?? null,
+    });
+    return Promise.resolve(false);
+  }
   if (!inFlight) {
+    console.log('[mybooks] session refresh start');
     inFlight = performRefresh().finally(() => {
       inFlight = null;
     });
+  } else {
+    console.log('[mybooks] session refresh joined in-flight request');
   }
   return inFlight;
 }
