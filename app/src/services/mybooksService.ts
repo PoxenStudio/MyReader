@@ -501,8 +501,11 @@ export async function fetchMyBooks<T>(
       result = await response.json();
       // 会话过期时静默续期一次并重放；旧版本服务端无此接口，续期返回 false。
       if (!hasRefreshedSession && isSessionExpiredResponse(endpoint, result)) {
+        console.log('[mybooks] session expired detected:', endpoint, result.err);
         hasRefreshedSession = true;
-        if (await refreshMyBooksSession()) continue;
+        const refreshed = await refreshMyBooksSession();
+        console.log('[mybooks] session expired refresh result:', refreshed);
+        if (refreshed) continue;
       }
       break;
     } catch (error) {

@@ -106,6 +106,26 @@ describe('MyBooks session auto refresh', () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/user/refresh'))).toBe(false);
   });
 
+  it('refreshes against 0.x development servers', async () => {
+    setLoggedIn('v0.0.1');
+    let infoCalls = 0;
+    vi.spyOn(global, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/user/refresh')) return jsonResponse({ err: 'ok' });
+      infoCalls++;
+      return jsonResponse(
+        infoCalls === 1
+          ? { err: 'ok', user: { is_login: false } }
+          : { err: 'ok', user: { is_login: true } },
+      );
+    });
+
+    const rsp = await fetchMyBooks('/user/info');
+
+    expect(rsp.user?.is_login).toBe(true);
+    expect(infoCalls).toBe(2);
+  });
+
   it('does not refresh in guest mode', async () => {
     localStorage.setItem('mybooks_host', 'http://mybooks.local');
     localStorage.setItem('token', 'guest');

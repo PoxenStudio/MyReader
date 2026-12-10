@@ -32,6 +32,7 @@ import {
 } from '@/services/mybooksService';
 import { AccessCodeDialog } from '@/components/user/AccessCodeDialog';
 import { refreshTauriAccessCodeCookie } from '@/services/mybooks/accessCodeRefresh';
+import { refreshMyBooksSession } from '@/services/mybooks/sessionRefresh';
 import { hasTauriMyBooksCookieNamed } from '@/services/mybooks/tauriCookieStore';
 import { isTauriAppPlatform } from '@/services/environment';
 import { eventDispatcher } from '@/utils/event';
@@ -53,6 +54,8 @@ import {
   SearchCategory,
   getBookshelfTitleKey,
 } from '@/app/library/utils/libraryUtils';
+
+let hasAttemptedStartupSessionRefresh = false;
 
 interface LibraryHeaderProps {
   isSelectMode: boolean;
@@ -149,12 +152,21 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
 
   useEffect(() => {
     if (status === 'logged_in') {
+      const refreshSessionOnce = () => {
+        if (hasAttemptedStartupSessionRefresh) return;
+        hasAttemptedStartupSessionRefresh = true;
+        void refreshMyBooksSession();
+      };
       // Give a remembered access code a chance to silently refresh
       // `mybooks_tauri_cookie` first, so the invited_enabled check above
       // doesn't ask the user something we can already answer ourselves.
       if (host) {
-        refreshTauriAccessCodeCookie(host).then(fetchUserInfo);
+        refreshTauriAccessCodeCookie(host).then(() => {
+          refreshSessionOnce();
+          fetchUserInfo();
+        });
       } else {
+        refreshSessionOnce();
         fetchUserInfo();
       }
     } else {
