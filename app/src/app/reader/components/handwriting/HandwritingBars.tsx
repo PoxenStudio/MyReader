@@ -93,7 +93,7 @@ export const HandwritingDock: React.FC<HandwritingDockProps> = ({
       )}
       {/* The scroll container is inside the popover's containing block: an
           `overflow-x-auto` dock would clip the options panel above it. */}
-      <div className='flex min-w-0 flex-1 items-center justify-between gap-2 overflow-x-auto'>
+      <div className='flex min-w-0 flex-1 items-center justify-between gap-2 overflow-x-auto overflow-y-hidden'>
         <div className='flex shrink-0 items-center gap-2'>
           {TOOLS.map(({ tool: value, label, Icon }) => {
             const active = !erasing && tool === value;
