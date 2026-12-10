@@ -133,3 +133,125 @@ describe('planGlosses against a zh-en fixture', () => {
     expect(occ.map((o) => o.word)).not.toContain(word);
   });
 });
+
+describe('planGlosses multi-word phrases', () => {
+  const phrases: GlossSource = {
+    lookup(word) {
+      const table: Record<string, GlossEntry> = {
+        look: { rank: 100, gloss: '看' },
+        after: { rank: 9000, gloss: '在…之后' },
+        give: { rank: 120, gloss: '给' },
+        up: { rank: 500, gloss: '向上' },
+      };
+      return table[word.toLowerCase()] ?? null;
+    },
+    lookupPhrase(phrase) {
+      const table: Record<string, GlossEntry> = {
+        'look after': { rank: 1800, gloss: '照顾' },
+        'give up': { rank: 2000, gloss: '放弃' },
+        'in spite of': { rank: 3000, gloss: '尽管' },
+        'a lot': { rank: 4000, gloss: '一个非常长的释义超过比例限制' },
+      };
+      return table[phrase.toLowerCase()] ?? null;
+    },
+  };
+
+  it('emits one occurrence for a phrase and skips its component words', () => {
+    const occ = planGlosses('look after it', phrases, { sourceLang: 'en', rankCutoff: 1000 });
+    expect(occ).toHaveLength(1);
+    expect(occ[0]).toEqual({ start: 0, end: 10, word: 'look after', gloss: '照顾' });
+  });
+
+  it('matches a 3-word phrase', () => {
+    const occ = planGlosses('in spite of it', phrases, { sourceLang: 'en', rankCutoff: 1000 });
+    expect(occ.map((o) => o.word)).toEqual(['in spite of']);
+  });
+
+  it('does not bridge punctuation between words', () => {
+    const occ = planGlosses('look, after', phrases, { sourceLang: 'en', rankCutoff: 1000 });
+    expect(occ.map((o) => o.word)).toEqual(['after']);
+  });
+
+  it('still matches the shorter phrase when a third word is not adjacent', () => {
+    const occ = planGlosses('look after, then', phrases, { sourceLang: 'en', rankCutoff: 1000 });
+    expect(occ.map((o) => o.word)).toEqual(['look after']);
+  });
+
+  it('skips a phrase whose gloss is too long for its length (> 2.5)', () => {
+    const occ = planGlosses('a lot', phrases, { sourceLang: 'en', rankCutoff: 1000 });
+    expect(occ).toEqual([]);
+  });
+
+  it('skips a phrase containing a known word', () => {
+    const occ = planGlosses('look after it', phrases, {
+      sourceLang: 'en',
+      rankCutoff: 1000,
+      knownWords: new Set(['look']),
+    });
+    expect(occ).toEqual([]);
+  });
+});
+
+describe('planGlosses known words', () => {
+  const source: GlossSource = {
+    lookup(word) {
+      const table: Record<string, GlossEntry> = {
+        cryptic: { rank: 18000, gloss: '晦涩的' },
+        ran: { rank: 20000, gloss: '跑' },
+      };
+      return table[word.toLowerCase()] ?? null;
+    },
+    lemmaOf(word) {
+      return word.toLowerCase() === 'ran' ? 'run' : word.toLowerCase();
+    },
+  };
+
+  it('skips a word present in the known-words set', () => {
+    const occ = planGlosses('cryptic', source, {
+      sourceLang: 'en',
+      rankCutoff: 7000,
+      knownWords: new Set(['cryptic']),
+    });
+    expect(occ).toEqual([]);
+  });
+
+  it('skips an inflected form whose lemma is known', () => {
+    const occ = planGlosses('ran', source, {
+      sourceLang: 'en',
+      rankCutoff: 7000,
+      knownWords: new Set(['run']),
+    });
+    expect(occ).toEqual([]);
+  });
+});
+
+describe('planGlosses part-of-speech hints', () => {
+  it('uses the POS gloss implied by an inflected form', () => {
+    const source: GlossSource = {
+      lookup(word) {
+        return word.toLowerCase() === 'running' ? { rank: 18000, gloss: '跑；经营' } : null;
+      },
+      inflectionPos() {
+        return 'v';
+      },
+      posGloss(_word, pos) {
+        return pos === 'v' ? '跑（动词）' : null;
+      },
+    };
+    const occ = planGlosses('running', source, { sourceLang: 'en', rankCutoff: 7000 });
+    expect(occ[0]?.gloss).toBe('跑（动词）');
+  });
+
+  it('falls back to a suffix-implied POS for a bare word', () => {
+    const source: GlossSource = {
+      lookup(word) {
+        return word.toLowerCase() === 'quickly' ? { rank: 18000, gloss: '快' } : null;
+      },
+      posGloss(_word, pos) {
+        return pos === 'r' ? '快速地' : null;
+      },
+    };
+    const occ = planGlosses('quickly', source, { sourceLang: 'en', rankCutoff: 7000 });
+    expect(occ[0]?.gloss).toBe('快速地');
+  });
+});

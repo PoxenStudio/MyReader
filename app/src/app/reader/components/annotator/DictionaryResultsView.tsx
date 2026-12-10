@@ -1,7 +1,15 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MdArrowBack, MdChevronRight, MdNoteAdd, MdSettings, MdVolumeUp } from 'react-icons/md';
+import {
+  MdArrowBack,
+  MdChevronRight,
+  MdNoteAdd,
+  MdSettings,
+  MdVisibility,
+  MdVisibilityOff,
+  MdVolumeUp,
+} from 'react-icons/md';
 import clsx from 'clsx';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
@@ -443,6 +451,10 @@ interface DictionaryResultsHeaderProps {
   onSpeak?: () => void;
   /** Whether pronunciation is in progress, for the active button state. */
   speaking?: boolean;
+  /** Whether the current word is in the Word Lens known-words list. */
+  isKnownWord?: boolean;
+  /** Toggle the known-word state; omit to hide the button. */
+  onToggleKnownWord?: () => void;
 }
 
 export const DictionaryResultsHeader: React.FC<DictionaryResultsHeaderProps> = ({
@@ -453,6 +465,8 @@ export const DictionaryResultsHeader: React.FC<DictionaryResultsHeaderProps> = (
   onManage,
   onSpeak,
   speaking,
+  isKnownWord,
+  onToggleKnownWord,
 }) => {
   const _ = useTranslation();
   return (
@@ -485,6 +499,23 @@ export const DictionaryResultsHeader: React.FC<DictionaryResultsHeaderProps> = (
             )}
           >
             <MdVolumeUp size={18} />
+          </button>
+        ) : null}
+        {onToggleKnownWord ? (
+          <button
+            type='button'
+            aria-label={isKnownWord ? _('Show hint') : _('I already know this word')}
+            title={isKnownWord ? _('Show hint') : _('I already know this word')}
+            aria-pressed={!!isKnownWord}
+            onClick={onToggleKnownWord}
+            className={clsx(
+              'btn btn-ghost btn-square btn-xs shrink-0',
+              isKnownWord
+                ? 'text-base-content'
+                : 'text-base-content/60 hover:text-base-content not-eink:hover:bg-base-200/60',
+            )}
+          >
+            {isKnownWord ? <MdVisibilityOff size={18} /> : <MdVisibility size={18} />}
           </button>
         ) : null}
         <span data-testid='dict-title' className='line-clamp-1 min-w-0 font-bold'>

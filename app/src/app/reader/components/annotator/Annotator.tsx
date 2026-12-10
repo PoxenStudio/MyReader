@@ -80,6 +80,7 @@ import SelectionRangeEditor from './SelectionRangeEditor';
 import AnnotationPopup from './AnnotationPopup';
 import DictionaryPopup from './DictionaryPopup';
 import DictionarySheet from './DictionarySheet';
+import { addKnownWord, isKnownWord, removeKnownWord } from '@/services/wordlens/knownWords';
 import TranslatorPopup from './TranslatorPopup';
 import useShortcuts from '@/hooks/useShortcuts';
 import ProofreadPopup from './ProofreadPopup';
@@ -163,6 +164,35 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
   const [selection, setSelection] = useState<TextSelection | null>(null);
   const [showAnnotPopup, setShowAnnotPopup] = useState(false);
   const [showDictionaryPopup, setShowDictionaryPopup] = useState(false);
+  // Bumped after toggling the known-word state so the header button re-renders.
+  const [knownWordTick, setKnownWordTick] = useState(0);
+  const [dictWordInPack, setDictWordInPack] = useState(false);
+  const dictWord = (selection?.text ?? '').trim();
+  const isDictWordKnown = !!dictWord && isKnownWord(dictWord);
+
+  // Show the known-word toggle only for words Word Lens can actually gloss:
+  // already known (so it can be undone), or present as a gloss in the section.
+  useEffect(() => {
+    if (!dictWord) {
+      setDictWordInPack(false);
+      return;
+    }
+    if (isKnownWord(dictWord)) {
+      setDictWordInPack(true);
+      return;
+    }
+    const target = dictWord.toLowerCase();
+    const contents = view?.renderer?.getContents?.() || [];
+    const found = contents.some(({ doc }) =>
+      doc
+        ? Array.from(doc.querySelectorAll('ruby.wl-gloss, ruby.wordwise')).some(
+            (el) => (el.textContent || '').trim().toLowerCase() === target,
+          )
+        : false,
+    );
+    setDictWordInPack(found);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dictWord, knownWordTick]);
   const [showDeepLPopup, setShowDeepLPopup] = useState(false);
   const [showProofreadPopup, setShowProofreadPopup] = useState(false);
   const [trianglePosition, setTrianglePosition] = useState<Position>();
@@ -1398,6 +1428,13 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
     eventDispatcher.dispatch('search-term', { term, bookKey });
   };
 
+  const handleToggleKnownWord = () => {
+    if (!dictWord) return;
+    if (isKnownWord(dictWord)) removeKnownWord(dictWord);
+    else addKnownWord(dictWord);
+    setKnownWordTick((tick) => tick + 1);
+  };
+
   const handleDictionary = () => {
     if (!selection || !selection.text) return;
     // System-dictionary path: when the user has opted in via Settings →
@@ -1850,6 +1887,8 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
                 onDismiss={handleDismissPopupAndSelection}
                 onManage={onManage}
                 onAddNote={handleAddDictNote}
+                isKnownWord={isDictWordKnown}
+                onToggleKnownWord={dictWordInPack ? handleToggleKnownWord : undefined}
               />
             );
           }
@@ -1865,6 +1904,8 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
               onDismiss={handleDismissPopupAndSelection}
               onManage={onManage}
               onAddNote={handleAddDictNote}
+              isKnownWord={isDictWordKnown}
+              onToggleKnownWord={dictWordInPack ? handleToggleKnownWord : undefined}
             />
           );
         })()}

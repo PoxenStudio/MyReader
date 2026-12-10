@@ -25,6 +25,8 @@ interface DictionaryPopupProps {
    */
   onManage?: () => void;
   onAddNote?: (text: string) => void;
+  isKnownWord?: boolean;
+  onToggleKnownWord?: () => void;
 }
 
 const DictionaryPopup: React.FC<DictionaryPopupProps> = ({
@@ -37,6 +39,8 @@ const DictionaryPopup: React.FC<DictionaryPopupProps> = ({
   onDismiss,
   onManage,
   onAddNote,
+  isKnownWord,
+  onToggleKnownWord,
 }) => {
   const state = useDictionaryResults({ word, lang, onAddNote });
   return (
@@ -59,6 +63,8 @@ const DictionaryPopup: React.FC<DictionaryPopupProps> = ({
           onManage={onManage}
           onSpeak={state.speakWord}
           speaking={state.isSpeaking}
+          isKnownWord={isKnownWord}
+          onToggleKnownWord={onToggleKnownWord}
         />
         <div className='min-h-0 flex-1'>
           <DictionaryResultsBody {...state} onAddNote={onAddNote} />

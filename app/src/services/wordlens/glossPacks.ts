@@ -6,9 +6,13 @@ import { webDownload } from '@/utils/transfer';
 import { GlossIndex } from './glossIndex';
 import type { GlossIndexData } from './types';
 
-export const WORDLENS_CDN_BASE = 'https://cdn.readest.com/wordlens';
+export const WORDLENS_CDN_BASE = 'https://mybooks.top/wordlens';
 const STORE_DIR = 'wordlens'; // relative dir under BaseDir 'Data'
 const MANIFEST_FILE = 'manifest.json';
+// Bundled static packs served from app/public/wordlens; only en-zh ships in-app
+// (≈1.8 MB) so first use works offline. Other pairs download from the CDN.
+const BUILTIN_DIR = '/wordlens';
+const BUILTIN_PAIRS = new Set(['en-zh']);
 
 export interface WordLensPack {
   pair: string;
@@ -27,6 +31,20 @@ export interface WordLensManifest {
 
 /** Injectable byte-getter so the loader stays cross-platform AND unit-testable. */
 export type BytesDownloader = (url: string, onProgress?: ProgressHandler) => Promise<ArrayBuffer>;
+
+/** Injectable reader for the app-bundled pack (public/wordlens/<file>). */
+export type BuiltinReader = (file: string) => Promise<ArrayBuffer | null>;
+
+/** Fetch a pack bundled in the app. Returns null when it isn't shipped. */
+export const readBuiltinPack: BuiltinReader = async (file) => {
+  try {
+    const res = await fetch(`${BUILTIN_DIR}/${file}`);
+    if (!res.ok) return null;
+    return await res.arrayBuffer();
+  } catch {
+    return null;
+  }
+};
 
 const storePath = (file: string) => `${STORE_DIR}/${file}`;
 const sidecarPath = (file: string) => `${STORE_DIR}/${file}.sha`;
@@ -66,7 +84,7 @@ type DownloadFileFn = (params: {
  * the OPDS auto-download idiom in `services/opds/autoDownload.ts`. Routing
  * through Rust (rather than a webview fetch) avoids cross-origin/CORS concerns
  * on the webview — CSP itself is fine, since tauri.conf's connect-src
- * whitelists https://*.readest.com.
+ * whitelists https://mybooks.top.
  */
 export const downloadViaTempFile = async (
   appService: AppService,
@@ -94,7 +112,7 @@ export const downloadViaTempFile = async (
 // Default cross-platform downloader. On web a plain fetch to the CDN works and
 // gives streaming progress; on Tauri we route through the Rust download path to
 // avoid cross-origin/CORS concerns on the webview (CSP is fine — tauri.conf's
-// connect-src whitelists https://*.readest.com), writing to a temp file and
+// connect-src whitelists https://mybooks.top), writing to a temp file and
 // reading the bytes back for hashing.
 export const defaultDownloader = async (
   appService: AppService,
@@ -168,7 +186,12 @@ const ensureFlights = new Map<string, Promise<string | null>>();
 const ensurePackUncached = async (
   appService: AppService,
   pack: WordLensPack,
-  opts?: { onProgress?: ProgressHandler; download?: BytesDownloader; allowDownload?: boolean },
+  opts?: {
+    onProgress?: ProgressHandler;
+    download?: BytesDownloader;
+    allowDownload?: boolean;
+    builtin?: BuiltinReader;
+  },
 ): Promise<string | null> => {
   const dst = storePath(pack.file);
   const sidecar = sidecarPath(pack.file);
@@ -177,6 +200,27 @@ const ensurePackUncached = async (
   if ((await appService.exists(dst, 'Data')) && (await appService.exists(sidecar, 'Data'))) {
     const recorded = (await appService.readFile(sidecar, 'Data', 'text')) as string;
     if (recorded === pack.sha256) return dst;
+  }
+
+  // Bundled en-zh pack: use it when its bytes match the manifest sha, so first
+  // use needs no network (and works offline). A stale bundle falls through to
+  // the CDN so a dictionary update doesn't require an app release.
+  if (BUILTIN_PAIRS.has(pack.pair)) {
+    const builtin = opts?.builtin ?? readBuiltinPack;
+    const bytes = await builtin(pack.file);
+    if (bytes) {
+      const actual = await sha256OfBytes(bytes);
+      if (actual === pack.sha256) {
+        await ensureStoreDir(appService);
+        await appService.writeFile(dst, 'Data', new TextDecoder().decode(bytes));
+        await appService.writeFile(sidecar, 'Data', pack.sha256);
+        return dst;
+      }
+      console.warn('[wordlens] bundled pack sha differs from manifest; downloading', pack.pair, {
+        actual,
+        expected: pack.sha256,
+      });
+    }
   }
 
   // Reader path with auto-download off: never hit the network for an uncached
@@ -215,7 +259,12 @@ const ensurePackUncached = async (
 export const ensurePack = async (
   appService: AppService,
   pack: WordLensPack,
-  opts?: { onProgress?: ProgressHandler; download?: BytesDownloader; allowDownload?: boolean },
+  opts?: {
+    onProgress?: ProgressHandler;
+    download?: BytesDownloader;
+    allowDownload?: boolean;
+    builtin?: BuiltinReader;
+  },
 ): Promise<string | null> => {
   const existing = ensureFlights.get(pack.pair);
   if (existing) return existing;
@@ -235,11 +284,31 @@ export const getPackStatus = async (
   appService: AppService,
   source: string,
   hint: string,
-  opts?: { download?: BytesDownloader },
+  opts?: { download?: BytesDownloader; builtin?: BuiltinReader },
 ): Promise<{ pack: WordLensPack; downloaded: boolean } | null> => {
   const manifest = await fetchManifest(appService, { download: opts?.download });
   const pack = resolvePack(manifest, source, hint);
-  if (!pack) return null;
+  if (!pack) {
+    // Offline with no manifest/cache: the bundled en-zh pack is still usable.
+    if (source === 'en' && hint === 'zh') {
+      const bytes = await (opts?.builtin ?? readBuiltinPack)('en-zh.json');
+      if (bytes) {
+        return {
+          pack: {
+            pair: 'en-zh',
+            source: 'en',
+            target: 'zh',
+            file: 'en-zh.json',
+            bytes: bytes.byteLength,
+            sha256: await sha256OfBytes(bytes),
+            entries: 0,
+          },
+          downloaded: true,
+        };
+      }
+    }
+    return null;
+  }
   const dst = storePath(pack.file);
   const sidecar = sidecarPath(pack.file);
   let downloaded = false;
@@ -250,6 +319,10 @@ export const getPackStatus = async (
     }
   } catch {
     downloaded = false;
+  }
+  if (!downloaded && BUILTIN_PAIRS.has(pack.pair)) {
+    const bytes = await (opts?.builtin ?? readBuiltinPack)(pack.file);
+    if (bytes) downloaded = (await sha256OfBytes(bytes)) === pack.sha256;
   }
   return { pack, downloaded };
 };
@@ -274,7 +347,12 @@ export const loadGlossIndex = async (
   appService: AppService,
   source: string,
   hint: string,
-  opts?: { onProgress?: ProgressHandler; download?: BytesDownloader; allowDownload?: boolean },
+  opts?: {
+    onProgress?: ProgressHandler;
+    download?: BytesDownloader;
+    allowDownload?: boolean;
+    builtin?: BuiltinReader;
+  },
 ): Promise<GlossIndex | null> => {
   const key = `${source}-${hint}`;
   const existing = indexCache.get(key);
@@ -283,13 +361,19 @@ export const loadGlossIndex = async (
     try {
       const manifest = await fetchManifest(appService, { download: opts?.download });
       const pack = resolvePack(manifest, source, hint);
-      if (!pack) return null;
+      if (!pack) return loadBuiltinIndex(source, hint, opts?.builtin);
       const path = await ensurePack(appService, pack, {
         onProgress: opts?.onProgress,
         download: opts?.download,
         allowDownload: opts?.allowDownload,
+        builtin: opts?.builtin,
       });
-      if (!path) return null;
+      if (!path) {
+        // A stale/failed download can still be served by the bundled pack only
+        // when the manifest is unavailable; otherwise the manifest's new sha is
+        // authoritative and using an old bundle would be wrong.
+        return manifest ? null : loadBuiltinIndex(source, hint, opts?.builtin);
+      }
       // Tolerate a non-decoding 'text' read (web stores ArrayBuffer verbatim) so an
       // already-cached pack from before the write-as-text fix still loads.
       const raw = await appService.readFile(path, 'Data', 'text');
@@ -308,4 +392,22 @@ export const loadGlossIndex = async (
     if (!index && indexCache.get(key) === promise) indexCache.delete(key);
   });
   return promise;
+};
+
+// Offline fallback: only the bundled en-zh pack is loadable without a manifest.
+const loadBuiltinIndex = async (
+  source: string,
+  hint: string,
+  builtin?: BuiltinReader,
+): Promise<GlossIndex | null> => {
+  if (source !== 'en' || hint !== 'zh') return null;
+  const bytes = await (builtin ?? readBuiltinPack)('en-zh.json');
+  if (!bytes) return null;
+  try {
+    const data = JSON.parse(new TextDecoder().decode(bytes)) as GlossIndexData;
+    return GlossIndex.fromData(data);
+  } catch (err) {
+    console.warn('[wordlens] bundled en-zh pack failed to parse', err);
+    return null;
+  }
 };

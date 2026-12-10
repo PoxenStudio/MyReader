@@ -15,6 +15,8 @@ interface DictionarySheetProps {
   onDismiss: () => void;
   onManage?: () => void;
   onAddNote?: (text: string) => void;
+  isKnownWord?: boolean;
+  onToggleKnownWord?: () => void;
 }
 
 const DictionarySheet: React.FC<DictionarySheetProps> = ({
@@ -23,6 +25,8 @@ const DictionarySheet: React.FC<DictionarySheetProps> = ({
   onDismiss,
   onManage,
   onAddNote,
+  isKnownWord,
+  onToggleKnownWord,
 }) => {
   const state = useDictionaryResults({ word, lang, onAddNote });
   return (
@@ -42,6 +46,8 @@ const DictionarySheet: React.FC<DictionarySheetProps> = ({
           onManage={onManage}
           onSpeak={state.speakWord}
           speaking={state.isSpeaking}
+          isKnownWord={isKnownWord}
+          onToggleKnownWord={onToggleKnownWord}
         />
       }
       contentClassName='!px-0 !mt-0'

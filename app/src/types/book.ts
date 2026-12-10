@@ -396,7 +396,7 @@ export interface AnnotatorConfig {
 
 export interface WordLensConfig {
   wordLensEnabled: boolean;
-  /** Difficulty slider, 1 (fewest hints) .. 5 (most hints). */
+  /** Difficulty slider, 1 (A1, most hints) .. 6 (C2, fewest hints). */
   wordLensLevel: number;
   /** Hint (target) language; '' = auto (app UI language). */
   wordLensHintLang: string;
@@ -404,6 +404,13 @@ export interface WordLensConfig {
   wordLensGlossFontSize: number;
   /** Gloss (<rt>) color as a hex string; '' = default (muted, theme-adaptive). */
   wordLensGlossColor: string;
+  /**
+   * Show a Word-Wise EPUB's built-in hints (ruby.wordwise / a.wordwise).
+   * Default true; only affects books that carry them.
+   */
+  wordWiseEnabled: boolean;
+  /** Raise the line-height floor while Word Lens is on, so hints fit. Default true. */
+  wordLensAdjustLineHeight: boolean;
 }
 
 export interface ScreenConfig {

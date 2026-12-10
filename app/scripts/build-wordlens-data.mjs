@@ -232,14 +232,58 @@ export function parseCsvLine(line) {
 // ECDICT exchange tags: 0 lemma, 1 lemma-type, p past, d done, i ing, 3 3rd,
 // r comparative, t superlative, s plural. Collect inflected forms (not the lemma).
 export function parseExchange(exchange, word) {
-  const forms = new Set();
+  return [...parseExchangeTypes(exchange, word).keys()];
+}
+
+// Same as parseExchange but keeps the tag: Map(form -> tag). The v2 pack uses
+// this to pick a part-of-speech-specific gloss for an inflected surface form
+// (p/d/i/3 -> verb, r/t -> adjective, s -> noun).
+export function parseExchangeTypes(exchange, word) {
+  const forms = new Map();
   for (const part of exchange.split('/')) {
     const [tag, val] = part.split(':');
     if (!val) continue;
-    if (['p', 'd', 'i', '3', 'r', 't', 's'].includes(tag)) forms.add(val);
+    if (['p', 'd', 'i', '3', 'r', 't', 's'].includes(tag) && val !== word) {
+      if (!forms.has(val)) forms.set(val, tag);
+    }
   }
-  forms.delete(word);
-  return [...forms];
+  return forms;
+}
+
+// ECDICT POS prefix -> simplified code used by the pack's `p` map.
+const POS_PREFIX = [
+  [/^(?:vt|vi|v)\.?\s+/i, 'v'],
+  [/^n\.?\s+/i, 'n'],
+  [/^(?:adj|a)\.?\s+/i, 'a'],
+  [/^(?:adv|ad|r)\.?\s+/i, 'r'],
+];
+
+// Split an ECDICT gloss/definition into per-POS hints. ECDICT separates senses
+// with a literal "\n" (backslash-n) in CSV; each line may lead with a POS tag
+// ("n. 苹果", "vt. 拿", "adv. …"). Lines without a tag are ignored for `p` — the
+// default `g` already covers them.
+export function perPosGlosses(raw, { monolingual = false } = {}) {
+  const groups = {};
+  for (const line of String(raw || '').split(/\\n|\n/)) {
+    const text = line.trim();
+    if (!text) continue;
+    for (const [re, pos] of POS_PREFIX) {
+      const m = text.match(re);
+      if (!m) continue;
+      const content = text.slice(m[0].length).trim();
+      if (!content) break;
+      (groups[pos] ||= []).push(content);
+      break;
+    }
+  }
+  const out = {};
+  for (const [pos, senses] of Object.entries(groups)) {
+    const g = monolingual
+      ? shortDefGloss(senses.map((s) => s.replace(/;\s*/g, '\\n')).join('\\n'))
+      : shortGloss(senses.join('；'));
+    if (g) out[pos] = g;
+  }
+  return out;
 }
 
 // Over-generate base forms for a transparent English derivation (lazily→lazy,
@@ -352,7 +396,7 @@ export function finalizeInflections(entries, inflections) {
 // derivational lemmatization below — is shared. Lemmatizing both inflected AND
 // transparently-derived forms to their base, so the difficulty check runs against
 // the LEMMA's frequency rank, is a workflow rule for every English-source pair.
-function buildEnPack(csvText, topN, { target, glossColumn, makeGloss }) {
+function buildEnPack(csvText, topN, { target, glossColumn, makeGloss, monolingual = false }) {
   const rows = csvText.split('\n');
   const header = parseCsvLine(rows[0]) ?? [];
   const col = (name) => header.indexOf(name);
@@ -383,30 +427,50 @@ function buildEnPack(csvText, topN, { target, glossColumn, makeGloss }) {
       exchange: c[iEx] || '',
     });
   }
-  // Pass 2: build the final gloss for each row.
+  // Pass 2: build the final gloss for each row. Multi-word headwords are phrases,
+  // not entries (the planner matches them separately); single words become entries.
   const entries = {};
   const inflections = {};
+  const inflectionTypes = {};
   const defByWord = new Map(); // lowercased word -> raw English definition (for lemmatization)
   const transByWord = new Map(); // lowercased word -> Chinese translation (for lemmatization)
   const parsed = [];
+  const phraseRows = [];
   for (const r of raw) {
     const g = makeGloss(r.gloss, { word: r.word, frqMap });
     if (!g) continue;
-    parsed.push({ word: r.word, frq: r.frq, g, exchange: r.exchange, def: r.def, trans: r.trans });
+    const key = r.word.toLowerCase();
+    if (isPhraseKey(key)) {
+      phraseRows.push({ key, frq: r.frq, g, raw: r.gloss });
+      continue;
+    }
+    parsed.push({
+      word: r.word,
+      frq: r.frq,
+      g,
+      rawGloss: r.gloss,
+      exchange: r.exchange,
+      def: r.def,
+      trans: r.trans,
+    });
   }
   parsed.sort((a, b) => a.frq - b.frq);
   for (const e of parsed.slice(0, topN)) {
     const key = e.word.toLowerCase();
-    entries[key] = { r: e.frq, g: e.g };
+    const p = perPosGlosses(e.rawGloss ?? e.g, { monolingual });
+    entries[key] = { r: e.frq, g: e.g, ...(Object.keys(p).length ? { p } : {}) };
     defByWord.set(key, e.def);
     transByWord.set(key, e.trans);
     // exchange: "p:past/i:ing/3:thirdperson/..." — map every form back to the lemma.
     // `parsed` is sorted most-common-first, so the FIRST lemma to claim a surface
     // form wins: ambiguous forms resolve to the most frequent lemma (e.g. "does"
     // -> "do", not "doe"; "putting" -> "put", not "putt").
-    for (const form of parseExchange(e.exchange, e.word)) {
+    for (const [form, tag] of parseExchangeTypes(e.exchange, e.word)) {
       const f = form.toLowerCase();
-      if (!inflections[f]) inflections[f] = key;
+      if (!inflections[f]) {
+        inflections[f] = key;
+        inflectionTypes[f] = tag;
+      }
     }
   }
   // Candidate transparent DERIVATIONS (thickly⇐thick, kindness⇐kind, insufferable⇐
@@ -429,11 +493,43 @@ function buildEnPack(csvText, topN, { target, glossColumn, makeGloss }) {
     }
   }
   finalizeInflections(entries, inflections);
+  for (const form of Object.keys(inflectionTypes)) {
+    if (!inflections[form]) delete inflectionTypes[form];
+  }
+  const phrases = buildPhrases(phraseRows, entries);
   return {
-    meta: { source: 'en', target, metric: 'frq', version: 1, count: Object.keys(entries).length },
+    meta: { source: 'en', target, metric: 'frq', version: 2, count: Object.keys(entries).length },
     entries,
+    phrases,
     inflections,
+    inflectionTypes,
   };
+}
+
+// A phrase key is 2-3 lowercase words separated by single spaces, letters only.
+function isPhraseKey(key) {
+  if (!/^[a-z][a-z'’-]*(?: [a-z][a-z'’-]*){1,2}$/.test(key)) return false;
+  return key.split(' ').length <= 3;
+}
+
+// Phrases get their own rank: the ECDICT `frq` when present, else the rarest
+// component entry (so a phrase is at least as hard as its hardest word). A
+// phrase whose words are all absent from the pack is dropped.
+function buildPhrases(phraseRows, entries) {
+  const phrases = {};
+  for (const row of phraseRows) {
+    const parts = row.key.split(' ');
+    const ranks = parts.map((p) => entries[p]?.r).filter((r) => Number.isFinite(r));
+    const rank = Number.isFinite(row.frq) && row.frq !== Number.MAX_SAFE_INTEGER
+      ? row.frq
+      : ranks.length
+        ? Math.max(...ranks)
+        : null;
+    if (rank == null) continue;
+    if (Object.keys(phrases).length >= 5000) break;
+    phrases[row.key] = { r: rank, g: row.g };
+  }
+  return phrases;
 }
 
 // EN→中文: gloss from ECDICT's `translation` column (senses split by literal "\n").
@@ -452,6 +548,7 @@ export const buildEnEn = (csvText, wordnet, topN) =>
   buildEnPack(csvText, topN, {
     target: 'en',
     glossColumn: 'definition',
+    monolingual: true,
     makeGloss: (rawDef, { word, frqMap }) =>
       resolveEnEnGloss(word, rawDef, { byKey: wordnet.byKey, primary: wordnet.primary, frqMap }),
   });

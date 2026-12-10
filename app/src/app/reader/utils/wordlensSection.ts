@@ -4,6 +4,7 @@ import type { ProgressHandler } from '@/utils/transfer';
 import { canTokenizeSource, getRankCutoff } from '@/services/wordlens/difficulty';
 import { loadGlossIndex } from '@/services/wordlens/glossPacks';
 import { planGlosses } from '@/services/wordlens/planner';
+import { getKnownWordSet } from '@/services/wordlens/knownWords';
 import { buildSectionTextModel, applyGlosses, clearGlosses } from '@/app/reader/utils/wordlensRuby';
 import { cutZh, isJiebaReady, initJieba } from '@/utils/jieba';
 
@@ -26,6 +27,8 @@ interface RefreshContext {
    */
   allowDownload?: boolean;
   onProgress?: ProgressHandler;
+  /** Override the locally stored known-words set (tests / callers). */
+  knownWords?: ReadonlySet<string>;
 }
 
 // Per-document generation counter. Dragging the difficulty slider fires the
@@ -72,6 +75,8 @@ export const refreshSectionGlosses = async (
       rankCutoff: getRankCutoff(source, viewSettings.wordLensLevel),
       cutZh: source === 'zh' ? cutZh : undefined,
       monolingual: hint === source, // en-en: gloss is a build-formatted definition
+      knownWords: ctx.knownWords ?? getKnownWordSet(),
+      sameNode: (start, end) => model.locate(start).node === model.locate(end).node,
     });
     if (occ.length) applyGlosses(doc, model, occ);
   } catch (err) {

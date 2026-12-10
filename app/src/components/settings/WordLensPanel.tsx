@@ -15,6 +15,11 @@ import {
   WORD_LENS_MAX_LEVEL,
   cefrLabel,
 } from '@/services/wordlens/difficulty';
+import {
+  getKnownWords,
+  removeKnownWord,
+  KNOWN_WORDS_CHANGED,
+} from '@/services/wordlens/knownWords';
 import { toWordLensSource } from '@/app/reader/utils/wordlensSection';
 import {
   deletePack,
@@ -57,6 +62,11 @@ const WordLensPanel: React.FC<WordLensPanelProps> = ({ bookKey, onBack }) => {
   const [hintLang, setHintLang] = useState(viewSettings.wordLensHintLang || appLang);
   const [glossFontSize, setGlossFontSize] = useState(viewSettings.wordLensGlossFontSize ?? 0.5);
   const [glossColor, setGlossColor] = useState(viewSettings.wordLensGlossColor ?? '');
+  const [wordWiseEnabled, setWordWiseEnabled] = useState(viewSettings.wordWiseEnabled ?? true);
+  const [adjustLineHeight, setAdjustLineHeight] = useState(
+    viewSettings.wordLensAdjustLineHeight ?? true,
+  );
+  const [knownWords, setKnownWords] = useState<string[]>(() => getKnownWords());
   // Track the latest gloss color so ColorInput's onCommit (no args) persists the
   // value the user landed on after dragging, without re-injecting CSS per tick.
   const glossColorRef = useRef(glossColor);
@@ -98,6 +108,30 @@ const WordLensPanel: React.FC<WordLensPanelProps> = ({ bookKey, onBack }) => {
     saveViewSettings(envConfig, bookKey, 'wordLensLevel', wordLensLevel, false, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wordLensLevel]);
+
+  useEffect(() => {
+    if (wordWiseEnabled === (viewSettings.wordWiseEnabled ?? true)) return;
+    saveViewSettings(envConfig, bookKey, 'wordWiseEnabled', wordWiseEnabled, true, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wordWiseEnabled]);
+
+  useEffect(() => {
+    if (adjustLineHeight === (viewSettings.wordLensAdjustLineHeight ?? true)) return;
+    saveViewSettings(envConfig, bookKey, 'wordLensAdjustLineHeight', adjustLineHeight, true, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adjustLineHeight]);
+
+  // Known words live in localStorage and are shared by every book; refresh the
+  // list when the dictionary popup adds or removes one.
+  useEffect(() => {
+    const refresh = () => setKnownWords(getKnownWords());
+    window.addEventListener(KNOWN_WORDS_CHANGED, refresh);
+    return () => window.removeEventListener(KNOWN_WORDS_CHANGED, refresh);
+  }, []);
+
+  const handleRemoveKnownWord = (word: string) => {
+    setKnownWords(removeKnownWord(word));
+  };
 
   // Re-resolve the data-pack row whenever the (source → hint) pair changes.
   useEffect(() => {
@@ -396,6 +430,61 @@ const WordLensPanel: React.FC<WordLensPanelProps> = ({ bookKey, onBack }) => {
             />
           </div>
         </SettingsRow>
+      </BoxedList>
+
+      <BoxedList title={_('Display')}>
+        <SettingsSwitchRow
+          label={_('Show book Word Wise')}
+          description={_('Show the hints already embedded in Word-Wise books.')}
+          checked={wordWiseEnabled}
+          onChange={() => setWordWiseEnabled(!wordWiseEnabled)}
+          data-setting-id='settings.wordlens.wordwise'
+        />
+        <SettingsSwitchRow
+          label={_('Adjust line spacing')}
+          description={_('Add room above words so hints do not make lines uneven.')}
+          checked={adjustLineHeight}
+          disabled={!wordLensEnabled}
+          onChange={() => setAdjustLineHeight(!adjustLineHeight)}
+          data-setting-id='settings.wordlens.lineheight'
+        />
+      </BoxedList>
+
+      <BoxedList title={_('Known words')}>
+        {knownWords.length === 0 ? (
+          <SettingsRow
+            label={_('No known words yet')}
+            description={_(
+              'Mark a word as known from the dictionary popup to stop showing its hint.',
+            )}
+          />
+        ) : (
+          knownWords.map((word) => (
+            <SettingsRow key={word} label={word}>
+              <button
+                type='button'
+                onClick={() => handleRemoveKnownWord(word)}
+                className='btn btn-ghost btn-sm eink-bordered shrink-0'
+                aria-label={`${_('Remove')} ${word}`}
+              >
+                {_('Remove')}
+              </button>
+            </SettingsRow>
+          ))
+        )}
+      </BoxedList>
+
+      <BoxedList title={_('Dictionary data')}>
+        <div className='text-base-content/60 px-4 py-2 text-sm leading-relaxed'>
+          <p>
+            {_(
+              'en-zh: ECDICT (MIT). en-en: ECDICT + Princeton WordNet. Other language pairs: WikDict/Wiktionary (CC BY-SA 3.0/4.0) and FrequencyWords (CC BY-SA 4.0).',
+            )}
+          </p>
+          <p className='mt-2'>
+            {_('Bundled en-zh dictionary; other packs are downloaded from mybooks.top.')}
+          </p>
+        </div>
       </BoxedList>
 
       <BoxedList title={_('Data')}>

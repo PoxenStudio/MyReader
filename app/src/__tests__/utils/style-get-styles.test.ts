@@ -62,6 +62,48 @@ function makeThemeCode(overrides: Partial<ThemeCode> = {}): ThemeCode {
 }
 
 // ---------------------------------------------------------------------------
+// Word Lens / Word Wise styles
+// ---------------------------------------------------------------------------
+describe('Word Lens line-height and Word Wise styles', () => {
+  const theme = makeThemeCode();
+
+  it('raises the paragraph line-height floor while Word Lens is on', () => {
+    const vs = makeViewSettings({
+      lineHeight: 1.5,
+      wordLensEnabled: true,
+      wordLensAdjustLineHeight: true,
+      wordLensGlossFontSize: 0.5,
+    });
+    expect(getStyles(vs, theme)).toContain('line-height: 1.7');
+  });
+
+  it('keeps the user line-height when the adjust toggle is off', () => {
+    const vs = makeViewSettings({
+      lineHeight: 1.5,
+      wordLensEnabled: true,
+      wordLensAdjustLineHeight: false,
+      wordLensGlossFontSize: 0.5,
+    });
+    const css = getStyles(vs, theme);
+    expect(css).toContain('line-height: 1.5');
+    expect(css).not.toContain('line-height: 1.7');
+  });
+
+  it('keeps the user line-height when Word Lens is off', () => {
+    const vs = makeViewSettings({ lineHeight: 1.5, wordLensEnabled: false });
+    expect(getStyles(vs, theme)).toContain('line-height: 1.5');
+  });
+
+  it('styles book Word Wise hints and hides them when the toggle is off', () => {
+    const vs = makeViewSettings({ wordLensGlossFontSize: 0.6, wordWiseEnabled: true });
+    const css = getStyles(vs, theme);
+    expect(css).toContain('ruby.wordwise > rt');
+    expect(css).toContain('font-size: 0.6em');
+    expect(css).toContain('body.wr-wordwise-off ruby.wordwise > rt');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // getFontStyles branches
 // ---------------------------------------------------------------------------
 describe('getFontStyles branches (via getStyles)', () => {

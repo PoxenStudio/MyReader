@@ -459,15 +459,68 @@ describe('glossPacks', () => {
       const second = await fetchManifest(appService, { download: offlineDownload, force: true });
       expect(second?.packs[0]?.pair).toBe('en-zh');
     });
+  });
 
-    it('returns null when network fails and no persisted copy exists', async () => {
-      const { fetchManifest } = await importGlossPacks();
+  describe('bundled en-zh pack', () => {
+    it('uses the bundled bytes without downloading when their sha matches the manifest', async () => {
+      const { ensurePack } = await importGlossPacks();
+      const { appService } = createFakeAppService();
+      const sha = await sha256Hex(packBytes());
+      const pack = makePack({}, sha);
+      const download: BytesDownloader = vi.fn(async () => {
+        throw new Error('must not download');
+      });
+      const builtin = vi.fn(async () => packBytes());
+
+      const path = await ensurePack(appService, pack, { download, builtin });
+
+      expect(path).toBe('wordlens/en-zh.json');
+      expect(builtin).toHaveBeenCalledWith('en-zh.json');
+      expect(download).not.toHaveBeenCalled();
+      expect(await appService.readFile('wordlens/en-zh.json.sha', 'Data', 'text')).toBe(sha);
+    });
+
+    it('falls through to the CDN when the bundled sha differs', async () => {
+      const { ensurePack } = await importGlossPacks();
+      const { appService } = createFakeAppService();
+      const sha = await sha256Hex(packBytes());
+      const pack = makePack({}, sha);
+      const download: BytesDownloader = vi.fn(async () => packBytes());
+      const builtin = vi.fn(async () => new TextEncoder().encode('stale').buffer as ArrayBuffer);
+
+      const path = await ensurePack(appService, pack, { download, builtin });
+
+      expect(path).toBe('wordlens/en-zh.json');
+      expect(builtin).toHaveBeenCalled();
+      expect(download).toHaveBeenCalledTimes(1);
+    });
+
+    it('loadGlossIndex falls back to the bundled pack when the manifest is unavailable', async () => {
+      const { loadGlossIndex } = await importGlossPacks();
       const { appService } = createFakeAppService();
       const download: BytesDownloader = vi.fn(async () => {
         throw new Error('offline');
       });
-      const result = await fetchManifest(appService, { download });
-      expect(result).toBeNull();
+      const builtin = vi.fn(async () => packBytes());
+
+      const index = await loadGlossIndex(appService, 'en', 'zh', { download, builtin });
+
+      expect(index).not.toBeNull();
+      expect(index!.lookup('cryptic')).toEqual({ rank: 18000, gloss: '晦涩的' });
+    });
+
+    it('reports the bundled en-zh pack as available when there is no manifest', async () => {
+      const { getPackStatus } = await importGlossPacks();
+      const { appService } = createFakeAppService();
+      const download: BytesDownloader = vi.fn(async () => {
+        throw new Error('offline');
+      });
+      const builtin = vi.fn(async () => packBytes());
+
+      const status = await getPackStatus(appService, 'en', 'zh', { download, builtin });
+
+      expect(status?.pack.file).toBe('en-zh.json');
+      expect(status?.downloaded).toBe(true);
     });
   });
 });

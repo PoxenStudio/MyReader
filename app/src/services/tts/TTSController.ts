@@ -923,22 +923,28 @@ export class TTSController extends EventTarget {
   }
 
   async #initTTSForNextSection(): Promise<'ok' | 'empty' | 'superseded'> {
-    const nextIndex = this.#ttsSectionIndex + 1;
+    let nextIndex = this.#ttsSectionIndex + 1;
     const sections = this.view.book.sections;
 
     if (!sections || nextIndex >= sections.length) {
       return 'empty';
     }
+    // Skip non-linear spine items (cover, WordDumb's word_wise.xhtml glossary).
+    while (nextIndex < sections.length && sections[nextIndex]?.linear === 'no') nextIndex++;
+    if (nextIndex >= sections.length) return 'empty';
 
     return await this.#initTTSForSection(nextIndex);
   }
 
   async #initTTSForPrevSection(): Promise<'ok' | 'empty' | 'superseded'> {
-    const prevIndex = this.#ttsSectionIndex - 1;
+    let prevIndex = this.#ttsSectionIndex - 1;
 
     if (prevIndex < 0) {
       return 'empty';
     }
+    const sections = this.view.book.sections;
+    while (prevIndex >= 0 && sections?.[prevIndex]?.linear === 'no') prevIndex--;
+    if (prevIndex < 0) return 'empty';
 
     return await this.#initTTSForSection(prevIndex);
   }

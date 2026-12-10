@@ -121,6 +121,9 @@ export class BookIndexer {
     for (let i = 0; i < sections.length; i++) {
       options.onProgress?.({ phase: 'chunking', current: i, total: sections.length });
       const section = sections[i]!;
+      // Non-linear spine items (cover, WordDumb's word_wise.xhtml glossary) are
+      // not reading content; keep them out of the retrieval index.
+      if (section.linear === 'no') continue;
       let doc: Document;
       try {
         doc = await section.createDocument();

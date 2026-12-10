@@ -774,7 +774,7 @@ const getWarichuStyles = () => `
 // Word Lens gloss <rt> styling is user-configurable: the font size (relative to
 // the word, in em) and the color. An empty color keeps the default muted,
 // theme-adaptive look (inherit + 0.7 opacity); a set color paints at full opacity.
-const getRubyStyles = (viewSettings: ViewSettings) => {
+const getRubyStyles = (viewSettings: ViewSettings, effectiveLineHeight: number) => {
   const fontSize = viewSettings.wordLensGlossFontSize || 0.5;
   const color = viewSettings.wordLensGlossColor || '';
   return `
@@ -794,6 +794,46 @@ const getRubyStyles = (viewSettings: ViewSettings) => {
     ${color ? `color: ${color};\n    opacity: 1;` : 'opacity: 0.7;'}
     font-weight: normal;
     text-align: center;
+  }
+  /* WordDumb EPUBs ship <ruby class="wordwise"><a>word</a><rp>(</rp><rt>gloss</rt>... */
+  ruby.wordwise {
+    cursor: help;
+  }
+  ruby.wordwise > rt {
+    font-size: ${fontSize}em;
+    line-height: 1.1;
+    ${color ? `color: ${color};\n    opacity: 1;` : 'opacity: 0.7;'}
+    font-weight: normal;
+    text-align: center;
+  }
+  a.wordwise,
+  ruby.wordwise a {
+    cursor: help;
+    text-decoration: none;
+    color: inherit;
+  }
+  /* Word Lens line-height floor. Applies at body level too so books rendered
+     with "use book layout" (no paragraph override) still get even lines. */
+  ${
+    viewSettings.wordLensEnabled && (viewSettings.wordLensAdjustLineHeight ?? true)
+      ? `body {
+    line-height: ${effectiveLineHeight} !important;
+  }`
+      : ''
+  }
+  /* WordDumb sets body { line-height: 2 } inside the book; the reader's own
+     line-height must win when a book's Word Wise is shown. With "use book
+     layout" the reader has opted into the book's own line-height instead. */
+  ${
+    !viewSettings.useBookLayout
+      ? `body.wr-wordwise {
+    line-height: ${effectiveLineHeight} !important;
+  }`
+      : ''
+  }
+  /* "Show book Word Wise" off: hide only the hints, keep the words. */
+  body.wr-wordwise-off ruby.wordwise > rt {
+    display: none !important;
   }
 `;
 };
@@ -860,12 +900,19 @@ export const getStyles = (
     viewSettings.writingMode!,
     viewSettings.vertical!,
   );
+  // Word Lens hints sit above the base text inside the line box, so every line
+  // needs room for the <rt> — otherwise only glossed lines grow taller. Keep the
+  // reader's line-height as a floor when the "adjust line spacing" toggle is on.
+  const effectiveLineHeight =
+    viewSettings.wordLensEnabled && (viewSettings.wordLensAdjustLineHeight ?? true)
+      ? Math.max(viewSettings.lineHeight!, 1.2 + (viewSettings.wordLensGlossFontSize ?? 0.5))
+      : viewSettings.lineHeight!;
   const paragraphLayoutStyles = viewSettings.useBookLayout
     ? ''
     : getParagraphLayoutStyles(
         viewSettings.overrideLayout!,
         viewSettings.paragraphMargin!,
-        viewSettings.lineHeight!,
+        effectiveLineHeight,
         viewSettings.wordSpacing!,
         viewSettings.letterSpacing!,
         viewSettings.textIndent!,
@@ -906,7 +953,7 @@ export const getStyles = (
   );
   const translationStyles = getTranslationStyles(viewSettings.showTranslateSource!);
   const warichuStyles = getWarichuStyles();
-  const rubyStyles = getRubyStyles(viewSettings);
+  const rubyStyles = getRubyStyles(viewSettings, effectiveLineHeight);
   const userStylesheet = viewSettings.userStylesheet!;
   // The `@namespace` declaration must lead the stylesheet: a `@namespace` rule
   // placed after any style or `@font-face` rule is invalid and silently ignored,

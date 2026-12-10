@@ -2229,5 +2229,19 @@
   "No reading last week": "上周没有阅读",
   "{{days}} day(s)": "{{days}} 天",
   "Best {{days}} day(s)": "最长 {{days}} 天",
-  "Unable to refresh reading statistics": "刷新阅读统计失败"
+  "Unable to refresh reading statistics": "刷新阅读统计失败",
+  "Display": "显示",
+  "Show book Word Wise": "显示书中 Word Wise",
+  "Show the hints already embedded in Word-Wise books.": "显示 Word Wise 书籍中已嵌入的释义。",
+  "Adjust line spacing": "调整行距",
+  "Add room above words so hints do not make lines uneven.": "为释义预留空间，避免带释义的行距不一致。",
+  "Known words": "已知词",
+  "No known words yet": "暂无已知词",
+  "Mark a word as known from the dictionary popup to stop showing its hint.": "在词典弹窗中把词标记为已知，即可不再显示它的释义。",
+  "Remove": "移除",
+  "Dictionary data": "词典数据",
+  "en-zh: ECDICT (MIT). en-en: ECDICT + Princeton WordNet. Other language pairs: WikDict/Wiktionary (CC BY-SA 3.0/4.0) and FrequencyWords (CC BY-SA 4.0).": "英汉：ECDICT（MIT）；英英：ECDICT + Princeton WordNet；其他语言对：WikDict/Wiktionary（CC BY-SA 3.0/4.0）与 FrequencyWords（CC BY-SA 4.0）。",
+  "Bundled en-zh dictionary; other packs are downloaded from mybooks.top.": "英汉词典随应用内置，其他语言包从 mybooks.top 下载。",
+  "Show hint": "显示释义",
+  "I already know this word": "我已认识这个词"
 }

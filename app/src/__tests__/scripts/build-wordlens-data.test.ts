@@ -4,6 +4,8 @@ import { describe, it, expect } from 'vitest';
 import {
   parseCsvLine,
   parseExchange,
+  parseExchangeTypes as parseExchangeTypesUntyped,
+  perPosGlosses as perPosGlossesUntyped,
   shortGloss,
   shortDefGloss,
   finalizeInflections as finalizeInflectionsUntyped,
@@ -105,6 +107,15 @@ const buildPack = buildPackUntyped as (args: {
   lemmaMap?: Map<string, string> | null;
 }) => GlossIndexData;
 
+const parseExchangeTypes = parseExchangeTypesUntyped as (
+  exchange: string,
+  word: string,
+) => Map<string, string>;
+const perPosGlosses = perPosGlossesUntyped as (
+  raw: string,
+  opts?: { monolingual?: boolean },
+) => Record<string, string>;
+
 describe('parseCsvLine', () => {
   it('keeps a quoted field containing a comma intact', () => {
     const cols = parseCsvLine('run,/rʌn/,"to run, operate",312');
@@ -128,6 +139,47 @@ describe('parseExchange', () => {
     // 0 = lemma, 1 = lemma-type: not inflected forms.
     const forms = parseExchange('0:run/1:i', 'ran');
     expect(forms).toEqual([]);
+  });
+});
+
+describe('parseExchangeTypes', () => {
+  it('keeps each inflected form’s exchange tag', () => {
+    const m = parseExchangeTypes('p:took/d:taken/i:taking/3:takes/0:take', 'take');
+    expect(m.get('took')).toBe('p');
+    expect(m.get('taken')).toBe('d');
+    expect(m.get('taking')).toBe('i');
+    expect(m.get('takes')).toBe('3');
+    expect(m.has('take')).toBe(false);
+  });
+});
+
+describe('perPosGlosses', () => {
+  it('groups lines by their leading POS tag', () => {
+    const p = perPosGlosses(String.raw`n. 苹果\nv. 摘苹果`);
+    expect(p['n']).toBe('苹果');
+    expect(p['v']).toBe('摘苹果');
+  });
+
+  it('maps vt/vi to verb and adj/adv to their simplified codes', () => {
+    const p = perPosGlosses(String.raw`vt. 拿；取\nvi. 拿\nadj. 好的\nadv. 好好地`);
+    expect(p['v']).toBe('拿；取');
+    expect(p['a']).toBe('好的');
+    expect(p['r']).toBe('好好地');
+  });
+
+  it('drops lines without a POS tag', () => {
+    const p = perPosGlosses(String.raw`苹果\nn. 苹果`);
+    expect(p).toEqual({ n: '苹果' });
+  });
+
+  it('formats a monolingual definition per POS', () => {
+    const p = perPosGlosses(String.raw`n. a fruit\nv. to pick fruit`, { monolingual: true });
+    expect(p['n']).toBe('a fruit');
+    expect(p['v']).toBe('to pick fruit');
+  });
+
+  it('returns an empty map when no line carries a POS tag', () => {
+    expect(perPosGlosses('晦涩的；神秘的')).toEqual({});
   });
 });
 
@@ -217,7 +269,7 @@ describe('buildEnEn', () => {
       source: 'en',
       target: 'en',
       metric: 'frq',
-      version: 1,
+      version: 2,
       count: 2,
     });
     expect(data.entries['run']).toEqual({ r: 312, g: 'move fast on foot' });
@@ -442,7 +494,7 @@ describe('buildEnZh', () => {
       source: 'en',
       target: 'zh',
       metric: 'frq',
-      version: 1,
+      version: 2,
       count: 2,
     });
     // headword lowercased, r from frq, g from translation.
@@ -497,6 +549,43 @@ describe('buildEnZh', () => {
     expect(data.entries['keep']).toEqual({ r: 120, g: '保持；保留' });
     expect(data.inflections['kept']).toBe('keep');
     expect(data.meta.count).toBe(1);
+  });
+});
+
+describe('buildEnZh v2 fields', () => {
+  const header =
+    'word,phonetic,definition,translation,pos,collins,oxford,tag,bnc,frq,exchange,detail,audio';
+  const csv = [
+    header,
+    String.raw`take,/t/,v sense,拿；取,v,,,,100,63,p:took/d:taken/i:taking/3:takes,,`,
+    String.raw`look after,/l/,phrasal,照顾,v,,,,500,1800,,,`,
+    String.raw`say,/s/,def,"v. 说\na. 用于感叹",v,,,,100,40,,,`,
+  ].join('\n');
+
+  it('emits per-POS glosses, phrases and inflection types', () => {
+    const data = buildEnZh(csv, 100);
+    expect(data.meta.version).toBe(2);
+    expect(data.entries['take']).toEqual({ r: 63, g: '拿；取' });
+    expect(data.entries['say']?.p).toEqual({ v: '说', a: '用于感叹' });
+    expect(data.phrases).toEqual({ 'look after': { r: 1800, g: '照顾' } });
+    expect(data.inflectionTypes).toEqual({ took: 'p', taken: 'd', taking: 'i', takes: '3' });
+    expect(data.inflections['took']).toBe('take');
+  });
+
+  it('does not put a multi-word headword into entries', () => {
+    const data = buildEnZh(csv, 100);
+    expect(data.entries['look after']).toBeUndefined();
+  });
+
+  it('drops an inflection type whose form was finalized away', () => {
+    const csv2 = [
+      header,
+      'keep,/k/,def,保持,v,,,,50,120,p:kept/i:keeping/3:keeps,,',
+      'kept,/k/,def,keep的过去式,v,,,,800,2500,,,',
+    ].join('\n');
+    const data = buildEnZh(csv2, 100);
+    expect(data.inflections['kept']).toBe('keep');
+    expect(data.inflectionTypes?.['kept']).toBe('p');
   });
 });
 

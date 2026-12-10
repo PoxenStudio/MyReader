@@ -51,6 +51,8 @@ import { applyScrollableStyle, applyTableTouchScroll } from '@/utils/scrollable'
 import { mountAdditionalFonts, mountCustomFont } from '@/styles/fonts';
 import { layoutWarichu, relayoutWarichu } from '@/utils/warichu';
 import { refreshSectionGlosses } from '@/app/reader/utils/wordlensSection';
+import { applyWordWiseDoc, hideWordWiseSections } from '@/app/reader/utils/wordwise';
+import { KNOWN_WORDS_CHANGED } from '@/services/wordlens/knownWords';
 import { getBookDirFromLanguage, getBookDirFromWritingMode, getBookHash } from '@/utils/book';
 import { getIndexFromCfi } from '@/utils/cfi';
 import { useUICSS } from '@/hooks/useUICSS';
@@ -535,6 +537,9 @@ const FoliateViewer: React.FC<{
       applyScrollableStyle(detail.doc);
       applyTableTouchScroll(detail.doc);
       applyThemeModeClass(detail.doc, isDarkMode);
+      // Tag Word Wise markup before the section is paginated so the body
+      // line-height override applies to the first layout pass, not after it.
+      applyWordWiseDoc(detail.doc, viewSettings.wordWiseEnabled ?? true);
       applyScrollModeClass(detail.doc, viewSettings.scrolled || false);
       applyScrollbarStyle(document, viewSettings.hideScrollbar || false);
       keepTextAlignment(detail.doc);
@@ -681,6 +686,9 @@ const FoliateViewer: React.FC<{
         if (vs && appService && !isFixedLayout) {
           void refreshSectionGlosses(doc, vs, buildWordLensCtx(bookLang));
         }
+        // Books processed by WordDumb carry their own hints; tag them so the
+        // stylesheet can apply (and hide) them per the "Show book Word Wise" toggle.
+        applyWordWiseDoc(doc, vs?.wordWiseEnabled ?? true);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -874,6 +882,10 @@ const FoliateViewer: React.FC<{
         const coverSide = bookDoc.dir === 'rtl' ? 'right' : 'left';
         bookDoc.sections[0]!.pageSpread = viewSettings.keepCoverSpread ? '' : coverSide;
       }
+
+      // WordDumb puts its glossary page in the spine; keep it out of pagination/
+      // progress/search while its links still open as footnote popups.
+      hideWordWiseSections(bookDoc.sections);
 
       await view.open(bookDoc);
       const viewOpenedAt = performance.now();
@@ -1290,6 +1302,32 @@ const FoliateViewer: React.FC<{
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewSettings?.wordLensEnabled, viewSettings?.wordLensLevel, viewSettings?.wordLensHintLang]);
+
+  useEffect(() => {
+    const contents = viewRef.current?.renderer?.getContents?.() || [];
+    const enabled = getViewSettings(bookKey)?.wordWiseEnabled ?? true;
+    for (const { doc } of contents) {
+      if (doc) applyWordWiseDoc(doc, enabled);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewSettings?.wordWiseEnabled]);
+
+  // Known words live outside ViewSettings, so refresh the current sections when
+  // the list changes (the dictionary popup adds/removes one).
+  useEffect(() => {
+    const handler = () => {
+      const contents = viewRef.current?.renderer?.getContents?.() || [];
+      const vs = getViewSettings(bookKey);
+      if (!vs || !appService) return;
+      const bookLang = getBookData(bookKey)?.book?.primaryLanguage;
+      for (const { doc } of contents) {
+        if (doc) void refreshSectionGlosses(doc, vs, buildWordLensCtx(bookLang));
+      }
+    };
+    window.addEventListener(KNOWN_WORDS_CHANGED, handler);
+    return () => window.removeEventListener(KNOWN_WORDS_CHANGED, handler);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookKey]);
 
   useEffect(() => {
     const mountCustomFonts = async () => {
