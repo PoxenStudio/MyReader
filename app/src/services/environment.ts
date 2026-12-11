@@ -20,7 +20,9 @@ export const getBaseUrl = () =>
   process.env['NEXT_PUBLIC_API_BASE_URL'] ??
   MYBOOKS_WEB_BASE_URL;
 export const getNodeBaseUrl = () =>
-  process.env['NEXT_PUBLIC_NODE_BASE_URL'] ?? MYBOOKS_NODE_BASE_URL;
+  getRuntimeConfig()?.nodeBaseUrl ??
+  process.env['NEXT_PUBLIC_NODE_BASE_URL'] ??
+  MYBOOKS_NODE_BASE_URL;
 
 export const isMacPlatform = () =>
   typeof window !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform);

@@ -27,9 +27,10 @@ const MIME_BY_EXT: Record<string, string> = {
   '.epub': 'application/epub+zip',
   '.pdf': 'application/pdf',
   '.fb2': 'application/x-fictionbook+xml',
+  '.cbz': 'application/vnd.comicbook+zip',
 };
 
-const ALLOWED_FORMATS = new Set(['epub', 'pdf', 'fb2']);
+const ALLOWED_FORMATS = new Set(['epub', 'pdf', 'fb2', 'cbz']);
 
 interface FilepathLookupResponse {
   err?: string;

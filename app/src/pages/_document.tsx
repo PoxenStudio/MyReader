@@ -1,7 +1,7 @@
 import { Html, Head, Main, NextScript } from 'next/document';
 import Script from 'next/script';
 
-// Only the web/Docker build serves `/runtime-config.js`. See app/layout.tsx.
+// `/runtime-config.js` exists in both the web/Docker build and the static export.
 const shouldInjectRuntimeConfig = process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'web';
 
 export default function Document() {

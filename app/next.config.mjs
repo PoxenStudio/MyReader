@@ -21,7 +21,9 @@ if (isDev) {
   initOpenNextCloudflareForDev();
 }
 
-const exportOutput = appPlatform !== 'web' && !isDev;
+// Static embed build: keep the web platform, emit a serverless export.
+const staticExport = process.env['NEXT_OUTPUT_EXPORT'] === 'true' && !isDev;
+const exportOutput = (appPlatform !== 'web' && !isDev) || staticExport;
 // Self-hosted Docker deployments (see document/MyReader_Embedded_WebApp.md)
 // build with `pnpm build-web-standalone`, which sets this via .env.docker.
 // Standalone output traces the actually-imported dependency graph into
@@ -42,7 +44,7 @@ const nextConfig = {
   // Emit browser source maps for the Tauri export build so Sentry can
   // symbolicate crashes. `scripts/upload-sourcemaps.mjs` uploads them after the
   // build and strips the .map files, so they never ship inside the app bundle.
-  productionBrowserSourceMaps: exportOutput,
+  productionBrowserSourceMaps: exportOutput && !staticExport,
   ...(standaloneOutput
     ? {
         outputFileTracingRoot: path.join(__dirname, '..'),
@@ -135,6 +137,8 @@ const nextConfig = {
         ]),
   ],
   async rewrites() {
+    // A static export has no rewrites; the host maps `/reader/:ids` itself.
+    if (staticExport) return [];
     return [
       {
         source: '/reader/:ids',
@@ -151,6 +155,8 @@ const nextConfig = {
     ];
   },
   async headers() {
+    // A static export has no response headers; the host sets caching.
+    if (staticExport) return [];
     return [
       {
         source: '/.well-known/apple-app-site-association',

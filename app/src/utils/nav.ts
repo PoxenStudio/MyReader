@@ -99,7 +99,9 @@ export const navigateToReader = (
   navOptions?: { scroll?: boolean },
 ) => {
   const ids = bookIds.join(BOOK_IDS_SEPARATOR);
-  if (isWebAppPlatform() && !isPWA()) {
+  // Static export ships no dynamic `/reader/[ids]` page.
+  const staticEmbed = process.env['NEXT_PUBLIC_STATIC_EMBED'] === 'true';
+  if (isWebAppPlatform() && !isPWA() && !staticEmbed) {
     router.push(`/reader/${ids}${queryParams ? `?${queryParams}` : ''}`, navOptions);
   } else {
     const params = new URLSearchParams(queryParams || '');

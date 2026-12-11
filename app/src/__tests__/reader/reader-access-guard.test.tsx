@@ -19,10 +19,6 @@ vi.mock('@/services/environment', () => ({
   isLocalDbDisabled: () => mockEnvironment.localDbDisabled,
 }));
 
-vi.mock('next/router', () => ({
-  useRouter: () => ({ asPath: '/reader/cloud-8674-epub' }),
-}));
-
 vi.mock('@/hooks/useTranslation', () => ({
   useTranslation: () => (s: string) => s,
 }));
@@ -67,6 +63,7 @@ describe('ReaderAccessGuard', () => {
   afterEach(() => {
     cleanup();
     global.fetch = originalFetch;
+    window.history.replaceState({}, '', '/');
   });
 
   it('renders children when whoami grants access', async () => {
@@ -80,6 +77,7 @@ describe('ReaderAccessGuard', () => {
   });
 
   it('hides the reader and offers MyBooks login when whoami denies access', async () => {
+    window.history.replaceState({}, '', '/reader/cloud-8674-epub');
     global.fetch = vi.fn(() => jsonResponse({ err: 'user.need_login', msg: '请先登录' }));
     render(
       <ReaderAccessGuard>
