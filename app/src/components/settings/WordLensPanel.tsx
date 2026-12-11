@@ -60,7 +60,7 @@ const WordLensPanel: React.FC<WordLensPanelProps> = ({ bookKey, onBack }) => {
   const [wordLensEnabled, setWordLensEnabled] = useState(viewSettings.wordLensEnabled ?? false);
   const [wordLensLevel, setWordLensLevel] = useState(viewSettings.wordLensLevel ?? 3);
   const [hintLang, setHintLang] = useState(viewSettings.wordLensHintLang || appLang);
-  const [glossFontSize, setGlossFontSize] = useState(viewSettings.wordLensGlossFontSize ?? 0.5);
+  const [glossFontSize, setGlossFontSize] = useState(viewSettings.wordLensGlossFontSize ?? 0.65);
   const [glossColor, setGlossColor] = useState(viewSettings.wordLensGlossColor ?? '');
   const [wordWiseEnabled, setWordWiseEnabled] = useState(viewSettings.wordWiseEnabled ?? true);
   const [adjustLineHeight, setAdjustLineHeight] = useState(
@@ -204,14 +204,14 @@ const WordLensPanel: React.FC<WordLensPanelProps> = ({ bookKey, onBack }) => {
   // saving with applyStyles (default) re-injects the stylesheet and restyles the
   // already-rendered glosses live — no DOM rebuild / re-gloss needed.
   const glossFontSizeOptions = [
-    { value: '0.4', label: _('Small') },
-    { value: '0.5', label: _('Default') },
-    { value: '0.65', label: _('Large') },
-    { value: '0.8', label: _('Extra Large') },
+    { value: '0.5', label: _('Small') },
+    { value: '0.65', label: _('Default') },
+    { value: '0.8', label: _('Large') },
+    { value: '1.0', label: _('Extra Large') },
   ];
 
   const handleSelectGlossFontSize = (event: React.ChangeEvent<HTMLSelectElement>) => {
-    const value = Number(event.target.value) || 0.5;
+    const value = Number(event.target.value) || 0.65;
     setGlossFontSize(value);
     saveViewSettings(envConfig, bookKey, 'wordLensGlossFontSize', value);
   };

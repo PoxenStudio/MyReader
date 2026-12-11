@@ -459,7 +459,7 @@ export const DEFAULT_WORD_LENS_CONFIG: WordLensConfig = {
   wordLensEnabled: false,
   wordLensLevel: 3,
   wordLensHintLang: '',
-  wordLensGlossFontSize: 0.5,
+  wordLensGlossFontSize: 0.65,
   wordLensGlossColor: '',
   wordWiseEnabled: true,
   wordLensAdjustLineHeight: true,

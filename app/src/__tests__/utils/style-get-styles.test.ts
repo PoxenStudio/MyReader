@@ -94,6 +94,17 @@ describe('Word Lens line-height and Word Wise styles', () => {
     expect(getStyles(vs, theme)).toContain('line-height: 1.5');
   });
 
+  it('defaults to a 0.65em hint and a matching line-height floor', () => {
+    const vs = makeViewSettings({
+      lineHeight: 1.5,
+      wordLensEnabled: true,
+      wordLensAdjustLineHeight: true,
+    });
+    const css = getStyles(vs, theme);
+    expect(css).toContain('font-size: 0.65em');
+    expect(css).toContain('line-height: 1.85');
+  });
+
   it('styles book Word Wise hints and hides them when the toggle is off', () => {
     const vs = makeViewSettings({ wordLensGlossFontSize: 0.6, wordWiseEnabled: true });
     const css = getStyles(vs, theme);
@@ -799,9 +810,9 @@ describe('getRubyStyles branches (via getStyles)', () => {
   const theme = makeThemeCode();
   const rtBlock = (css: string) => css.match(/ruby\.wl-gloss\s*>\s*rt\s*\{([^}]*)\}/)?.[1] ?? '';
 
-  it('defaults the gloss to 0.5em and muted (opacity 0.7, no color override)', () => {
+  it('defaults the gloss to 0.65em and muted (opacity 0.7, no color override)', () => {
     const block = rtBlock(getStyles(makeViewSettings(), theme));
-    expect(block).toMatch(/font-size:\s*0\.5em/);
+    expect(block).toMatch(/font-size:\s*0\.65em/);
     expect(block).toMatch(/opacity:\s*0\.7/);
     expect(block).not.toContain('color:');
   });

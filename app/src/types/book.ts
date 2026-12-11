@@ -400,7 +400,7 @@ export interface WordLensConfig {
   wordLensLevel: number;
   /** Hint (target) language; '' = auto (app UI language). */
   wordLensHintLang: string;
-  /** Gloss (<rt>) font size relative to the word, in em (default 0.5). */
+  /** Gloss (<rt>) font size relative to the word, in em (default 0.65). */
   wordLensGlossFontSize: number;
   /** Gloss (<rt>) color as a hex string; '' = default (muted, theme-adaptive). */
   wordLensGlossColor: string;

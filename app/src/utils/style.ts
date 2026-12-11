@@ -775,7 +775,7 @@ const getWarichuStyles = () => `
 // the word, in em) and the color. An empty color keeps the default muted,
 // theme-adaptive look (inherit + 0.7 opacity); a set color paints at full opacity.
 const getRubyStyles = (viewSettings: ViewSettings, effectiveLineHeight: number) => {
-  const fontSize = viewSettings.wordLensGlossFontSize || 0.5;
+  const fontSize = viewSettings.wordLensGlossFontSize || 0.65;
   const color = viewSettings.wordLensGlossColor || '';
   return `
   rt {
@@ -905,7 +905,7 @@ export const getStyles = (
   // reader's line-height as a floor when the "adjust line spacing" toggle is on.
   const effectiveLineHeight =
     viewSettings.wordLensEnabled && (viewSettings.wordLensAdjustLineHeight ?? true)
-      ? Math.max(viewSettings.lineHeight!, 1.2 + (viewSettings.wordLensGlossFontSize ?? 0.5))
+      ? Math.max(viewSettings.lineHeight!, 1.2 + (viewSettings.wordLensGlossFontSize ?? 0.65))
       : viewSettings.lineHeight!;
   const paragraphLayoutStyles = viewSettings.useBookLayout
     ? ''
