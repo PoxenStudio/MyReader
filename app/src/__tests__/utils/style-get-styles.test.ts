@@ -86,7 +86,7 @@ describe('Word Lens line-height and Word Wise styles', () => {
     });
     const css = getStyles(vs, theme);
     expect(css).toContain('line-height: 1.5');
-    expect(css).not.toContain('line-height: 1.7');
+    expect(css).not.toMatch(/body\s*\{\s*line-height:\s*1\.7/);
   });
 
   it('keeps the user line-height when Word Lens is off', () => {
@@ -111,6 +111,27 @@ describe('Word Lens line-height and Word Wise styles', () => {
     expect(css).toContain('ruby.wordwise > rt');
     expect(css).toContain('font-size: 0.6em');
     expect(css).toContain('body.wr-wordwise-off ruby.wordwise > rt');
+  });
+
+  it('gives book Word Wise the same line-height floor without Word Lens', () => {
+    const vs = makeViewSettings({
+      lineHeight: 1.5,
+      wordLensEnabled: false,
+      wordWiseEnabled: true,
+    });
+    const css = getStyles(vs, theme);
+    expect(css).toMatch(/body\.wr-wordwise\s*\{\s*line-height:\s*2/);
+    expect(css).toMatch(/body\.wr-wordwise p[\s\S]*?line-height:\s*2/);
+    expect(css).toContain('html:has(body.wr-wordwise)');
+  });
+
+  it('reserves more room for extra-large Word Wise hints', () => {
+    const vs = makeViewSettings({
+      lineHeight: 1.5,
+      wordWiseEnabled: true,
+      wordLensGlossFontSize: 1,
+    });
+    expect(getStyles(vs, theme)).toMatch(/body\.wr-wordwise\s*\{\s*line-height:\s*2\.2/);
   });
 });
 

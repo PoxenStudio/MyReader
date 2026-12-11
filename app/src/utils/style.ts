@@ -771,12 +771,21 @@ const getWarichuStyles = () => `
   }
 `;
 
+const GLOSS_LINE_HEIGHT_BASE = 1.2;
+const WORD_WISE_MIN_LINE_HEIGHT = 2.0;
+
 // Word Lens gloss <rt> styling is user-configurable: the font size (relative to
 // the word, in em) and the color. An empty color keeps the default muted,
 // theme-adaptive look (inherit + 0.7 opacity); a set color paints at full opacity.
 const getRubyStyles = (viewSettings: ViewSettings, effectiveLineHeight: number) => {
   const fontSize = viewSettings.wordLensGlossFontSize || 0.65;
   const color = viewSettings.wordLensGlossColor || '';
+  // Word Wise keeps WordDumb's 2.0 baseline so a taller 0.65em hint still fits.
+  const wordWiseLineHeight = Math.max(
+    viewSettings.lineHeight!,
+    WORD_WISE_MIN_LINE_HEIGHT,
+    GLOSS_LINE_HEIGHT_BASE + (viewSettings.wordLensGlossFontSize ?? 0.65),
+  );
   return `
   rt {
     user-select: none;
@@ -821,15 +830,22 @@ const getRubyStyles = (viewSettings: ViewSettings, effectiveLineHeight: number) 
   }`
       : ''
   }
-  /* WordDumb sets body { line-height: 2 } inside the book; the reader's own
-     line-height must win when a book's Word Wise is shown. With "use book
-     layout" the reader has opted into the book's own line-height instead. */
-  ${
-    !viewSettings.useBookLayout
-      ? `body.wr-wordwise {
-    line-height: ${effectiveLineHeight} !important;
-  }`
-      : ''
+  /* Reader paragraph rules can shrink WordDumb's body line-height; keep the
+     floor on the body and on the blocks those rules touch. */
+  body.wr-wordwise {
+    line-height: ${wordWiseLineHeight} !important;
+  }
+  body.wr-wordwise p,
+  body.wr-wordwise blockquote,
+  body.wr-wordwise dd,
+  body.wr-wordwise li,
+  body.wr-wordwise div:not(:has(*:not(b, a, em, i, strong, u, span))) {
+    line-height: ${wordWiseLineHeight} !important;
+  }
+  /* Extra page padding absorbs hint overflow at page edges. */
+  html:has(body.wr-wordwise) {
+    padding-top: calc(var(--page-margin-top, 0px) + 0.2em) !important;
+    padding-bottom: calc(var(--page-margin-bottom, 0px) + 0.2em) !important;
   }
   /* "Show book Word Wise" off: hide only the hints, keep the words. */
   body.wr-wordwise-off ruby.wordwise > rt {
@@ -905,7 +921,10 @@ export const getStyles = (
   // reader's line-height as a floor when the "adjust line spacing" toggle is on.
   const effectiveLineHeight =
     viewSettings.wordLensEnabled && (viewSettings.wordLensAdjustLineHeight ?? true)
-      ? Math.max(viewSettings.lineHeight!, 1.2 + (viewSettings.wordLensGlossFontSize ?? 0.65))
+      ? Math.max(
+          viewSettings.lineHeight!,
+          GLOSS_LINE_HEIGHT_BASE + (viewSettings.wordLensGlossFontSize ?? 0.65),
+        )
       : viewSettings.lineHeight!;
   const paragraphLayoutStyles = viewSettings.useBookLayout
     ? ''
