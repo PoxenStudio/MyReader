@@ -4,7 +4,7 @@
 ![GitHub commit activity](https://img.shields.io/github/commit-activity/w/PoxenStudio/myreader?logo=github)
 
 <p align="center">
-  <img src="document/myreader.png" alt="logo" width="200" height="200" />
+  <img src="document/logo.png" alt="logo" width="200" height="200" />
 </p>
 
 ## Introduction
