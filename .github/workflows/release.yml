@@ -313,7 +313,7 @@ jobs:
           # such restriction. Enable it for release too — the app only talks to
           # servers the user configured. Mirrors build-signed-apk.ts.
           sed -i '0,/manifestPlaceholders\["usesCleartextTraffic"\] = "false"/s//manifestPlaceholders["usesCleartextTraffic"] = "true"/' src-tauri/gen/android/app/build.gradle.kts
-          pnpm tauri icon ../data/icons/myreader-book.png
+          pnpm tauri icon ../data/icons/icon-manifest.json
           git checkout .
 
           pushd src-tauri/gen/android

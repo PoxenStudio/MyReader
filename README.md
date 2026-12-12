@@ -4,7 +4,7 @@
 ![GitHub commit activity](https://img.shields.io/github/commit-activity/w/PoxenStudio/myreader?logo=github)
 
 <p align="center">
-  <img src="document/logo.png" alt="logo" />
+  <img src="document/myreader.png" alt="logo" width="200" height="200" />
 </p>
 
 ## Introduction
@@ -170,7 +170,7 @@ pnpm tauri android init
 # tauri-plugin-native-bridge 声明了 foss/googleplay 两个 store 维度的 flavor，
 # 缺这一行 Gradle 会因为无法在两者间选择而构建失败，每次 init 后都要重新执行：
 sed -i '/defaultConfig {/a\        missingDimensionStrategy("store", "foss", "googleplay")' app/src-tauri/gen/android/app/build.gradle.kts
-pnpm tauri icon ../data/icons/myreader-book.png
+pnpm tauri icon ../data/icons/icon-manifest.json
 
 pnpm tauri android dev
 # 或在真机上开发
@@ -194,7 +194,7 @@ iOS:
 ```bash
 # 设置 iOS 环境（运行一次）
 pnpm tauri ios init
-pnpm tauri icon ../data/icons/myreader-book.png
+pnpm tauri icon ../data/icons/icon-manifest.json
 
 pnpm tauri ios dev
 # 或在真机上开发
