@@ -169,6 +169,53 @@ describe('audiobook stream transport', () => {
     );
   });
 
+  it('stops a server whose start completes after logout', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem('mybooks_host', 'http://mybooks.local');
+    let resolveStart!: (value: unknown) => void;
+    invokeMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveStart = resolve;
+      }),
+    );
+
+    const pending = ensureAudiobookStreamTransport(appService);
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+
+    await stopAudiobookStream();
+    resolveStart({ port: 1, token: 'late' });
+
+    await expect(pending).resolves.toBeNull();
+    expect(invokeMock).toHaveBeenCalledWith('audiobook_stream_stop');
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('does not let a stale failed start clear a newer transport', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem('mybooks_host', 'http://old.local');
+    let rejectStart!: (reason: Error) => void;
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectStart = reject;
+        }),
+    );
+
+    const stale = ensureAudiobookStreamTransport(appService);
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+
+    localStorage.setItem('mybooks_host', 'http://new.local');
+    const fresh = await ensureAudiobookStreamTransport(appService);
+
+    rejectStart(new Error('old server failed'));
+    await expect(stale).resolves.toBeNull();
+
+    const cached = await ensureAudiobookStreamTransport(appService);
+    expect(cached).toBe(fresh);
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(consoleError).toHaveBeenCalled();
+  });
+
   it('stops the server and forgets the transport on account change', async () => {
     localStorage.setItem('mybooks_host', 'http://mybooks.local');
     await ensureAudiobookStreamTransport(appService);

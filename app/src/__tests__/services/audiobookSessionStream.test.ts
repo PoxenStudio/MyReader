@@ -70,6 +70,9 @@ class FakeAudioElement extends EventTarget implements AudioElementLike {
     this.dispatchEvent(new Event('pause'));
   });
   load = vi.fn(() => {
+    // The HTML media load algorithm resets playbackRate; make the fake do
+    // the same so recovery paths must restore it explicitly.
+    this.playbackRate = 1;
     queueMicrotask(() => {
       if (this.failNextLoads > 0) {
         this.failNextLoads--;
@@ -221,6 +224,7 @@ describe('audiobook session loopback streaming', () => {
     expect(manager.getPlaybackInfo()).not.toBeNull();
     refreshSessionMock.mockClear();
     refreshStreamAuthMock.mockClear();
+    manager.setRate(1.5);
     audio.currentTime = 42;
     audio.paused = false;
     audio.load.mockClear();
@@ -231,5 +235,35 @@ describe('audiobook session loopback streaming', () => {
     expect(refreshSessionMock).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(audio.load).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(audio.currentTime).toBe(42));
+    expect(audio.playbackRate).toBe(1.5);
+  });
+
+  it('aborts a mid-playback recovery when the user switches tracks', async () => {
+    const audio = new FakeAudioElement();
+    const { manager } = await openWith(
+      [track(), track({ filename: 'ch2', url: 'https://mybooks.local/api/audio/5/ch2.mp3' })],
+      audio,
+    );
+    let resolveRefresh!: (value: boolean) => void;
+    refreshSessionMock.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        resolveRefresh = resolve;
+      }),
+    );
+    audio.currentTime = 10;
+
+    audio.dispatchEvent(new Event('error'));
+    await vi.waitFor(() => expect(refreshSessionMock).toHaveBeenCalledTimes(1));
+
+    manager.next();
+    await vi.waitFor(() => expect(audio.src).toBe(`${LOOPBACK}/r/5/ch2.mp3`));
+
+    resolveRefresh(true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // The superseded recovery must not swap the source back to chapter 1.
+    expect(audio.src).toBe(`${LOOPBACK}/r/5/ch2.mp3`);
+    expect(manager.getPlaybackInfo()?.trackIndex).toBe(1);
   });
 });

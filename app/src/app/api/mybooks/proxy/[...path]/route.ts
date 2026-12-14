@@ -100,7 +100,8 @@ async function proxyRequest(
     }
     const total =
       contentRangeTotal(upstream.headers.get('content-range')) ??
-      (upstream.status === 200 && !upstream.headers.get('content-encoding')
+      (upstream.status === 200 &&
+      (upstream.headers.get('content-encoding')?.trim().toLowerCase() ?? 'identity') === 'identity'
         ? upstream.headers.get('content-length')
         : null);
     const headHeaders = new Headers({ 'accept-ranges': 'bytes' });

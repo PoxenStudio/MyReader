@@ -27,9 +27,16 @@ let streamInfo: StreamServerInfo | null = null;
 let startedHost: string | null = null;
 let startedCookie: string | null = null;
 let startedLocalRoot: string | null = null;
+// Identifies the newest start request; an older invoke must not clobber a
+// newer transport's cache or stop a server the newer start owns.
+let startRequestSeq = 0;
+// Bumped by stop; a start that was in flight across a stop tears its server
+// down as soon as it resolves.
+let stopEpoch = 0;
 
 /** Test-only: forget the cached transport so the next ensure re-invokes Rust. */
 export function resetAudiobookStreamTransport(): void {
+  startRequestSeq++;
   transportPromise = null;
   streamInfo = null;
   startedHost = null;
@@ -44,6 +51,7 @@ export function resetAudiobookStreamTransport(): void {
  */
 export async function stopAudiobookStream(): Promise<void> {
   const hadServer = streamInfo !== null;
+  stopEpoch++;
   resetAudiobookStreamTransport();
   if (!hadServer || !isTauriAppPlatform()) return;
   try {
@@ -74,7 +82,9 @@ async function startTransport(
   cookie: string,
   userAgent: string | null,
   localRoot: string | null,
+  requestId: number,
 ): Promise<AudiobookStreamTransport | null> {
+  const stopEpochAtStart = stopEpoch;
   try {
     const info = await invoke<StreamServerInfo>('audiobook_stream_start', {
       upstreamBase: host,
@@ -82,6 +92,18 @@ async function startTransport(
       userAgent,
       localRoot,
     });
+    if (stopEpoch !== stopEpochAtStart) {
+      // A logout/account switch happened while this start was in flight. The
+      // server exists now, so tear it down instead of leaving the old
+      // session cookie alive.
+      try {
+        await invoke('audiobook_stream_stop');
+      } catch (err) {
+        console.error('[audiobookStream] failed to stop superseded server:', err);
+      }
+      return null;
+    }
+    if (requestId !== startRequestSeq) return null;
     streamInfo = info;
     const origin = `http://127.0.0.1:${info.port}/s/${info.token}`;
     return {
@@ -130,12 +152,13 @@ export async function ensureAudiobookStreamTransport(
     startedHost = host;
     startedCookie = cookie;
     startedLocalRoot = localRoot;
-    transportPromise = startTransport(host, cookie, userAgent, localRoot)
+    const requestId = ++startRequestSeq;
+    transportPromise = startTransport(host, cookie, userAgent, localRoot, requestId)
       .catch(() => null)
       .then((transport) => {
         // Let the next track retry after a transient start failure instead of
         // caching null (and the blob fallback) for the rest of the app run.
-        if (!transport) {
+        if (!transport && requestId === startRequestSeq) {
           transportPromise = null;
           startedHost = null;
           startedCookie = null;

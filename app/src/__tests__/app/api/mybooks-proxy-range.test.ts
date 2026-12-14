@@ -168,7 +168,11 @@ describe('MyBooks audio proxy HEAD size probe', () => {
     fetchSpy.mockResolvedValueOnce(
       new Response(new Uint8Array([1]), {
         status: 200,
-        headers: { ...AUDIO_HEADERS, 'content-length': '424242' },
+        headers: {
+          ...AUDIO_HEADERS,
+          'content-encoding': 'identity',
+          'content-length': '424242',
+        },
       }),
     );
 

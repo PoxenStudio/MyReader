@@ -29,6 +29,7 @@
 // the canonicalized Books directory. Cookies never appear in media URLs.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -62,6 +63,9 @@ struct ServerHandle {
     token: String,
     config: Arc<RwLock<StreamConfig>>,
     shutdown: watch::Sender<bool>,
+    /// Set by the accept loop if it exits on a fatal error. `start` rebuilds
+    /// instead of silently returning the dead port/token.
+    dead: Arc<AtomicBool>,
 }
 
 /// Tauri-managed state: at most one loopback server per app process.
@@ -119,17 +123,31 @@ pub async fn audiobook_stream_start(
         // directory created later starts working without restarting the app.
         .map(|path| std::fs::canonicalize(&path).unwrap_or(path));
 
+    // Do not trust the webview to point the local route at an arbitrary
+    // directory: the JS side always passes Books/audiobooks, so anything else
+    // is either a bug or an attempt to widen the file-serving scope.
+    if let Some(root) = &local_root {
+        if !is_audiobooks_root(root) {
+            return Err("local root must be the audiobooks directory".to_string());
+        }
+    }
+
     let mut guard = state.inner.lock().await;
     if let Some(handle) = guard.as_ref() {
-        let mut config = handle.config.write().await;
-        config.upstream_base = upstream_base;
-        config.cookie = cookie;
-        config.user_agent = user_agent;
-        config.local_root = local_root;
-        return Ok(StreamServerInfo {
-            port: handle.port,
-            token: handle.token.clone(),
-        });
+        if !handle.dead.load(Ordering::Relaxed) {
+            let mut config = handle.config.write().await;
+            config.upstream_base = upstream_base;
+            config.cookie = cookie;
+            config.user_agent = user_agent;
+            config.local_root = local_root;
+            return Ok(StreamServerInfo {
+                port: handle.port,
+                token: handle.token.clone(),
+            });
+        }
+        // The accept loop died on a fatal error; drop the zombie handle and
+        // rebuild with a fresh listener/token below.
+        *guard = None;
     }
 
     let client = reqwest::Client::builder()
@@ -157,6 +175,8 @@ pub async fn audiobook_stream_start(
 
     let loop_config = config.clone();
     let loop_token = token.clone();
+    let dead = Arc::new(AtomicBool::new(false));
+    let loop_dead = dead.clone();
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::select! {
@@ -182,13 +202,19 @@ pub async fn audiobook_stream_start(
                                     | std::io::ErrorKind::ConnectionAborted
                                     | std::io::ErrorKind::ConnectionReset
                                     | std::io::ErrorKind::TimedOut
-                            ) || matches!(err.raw_os_error(), Some(23) | Some(24)); // ENFILE/EMFILE
+                            ) || matches!(
+                                err.raw_os_error(),
+                                // ENFILE/EMFILE (Unix) and WSAEMFILE/WSAENOBUFS/
+                                // WSAECONNRESET (Windows).
+                                Some(23) | Some(24) | Some(10024) | Some(10054) | Some(10055)
+                            );
                             if transient {
                                 log::warn!("[audiobook-stream] transient accept error: {err}");
                                 tokio::time::sleep(Duration::from_millis(100)).await;
                                 continue;
                             }
                             log::error!("[audiobook-stream] accept failed fatally: {err}");
+                            loop_dead.store(true, Ordering::Relaxed);
                             break;
                         }
                     }
@@ -202,6 +228,7 @@ pub async fn audiobook_stream_start(
         token: token.clone(),
         config,
         shutdown,
+        dead,
     });
     Ok(StreamServerInfo { port, token })
 }
@@ -722,6 +749,12 @@ fn is_allowed_audio_path(path: &Path) -> bool {
         })
 }
 
+fn is_audiobooks_root(root: &Path) -> bool {
+    root.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("audiobooks"))
+}
+
 fn parse_range(value: &str, size: u64) -> RangeRequest {
     let Some(spec) = value.trim().strip_prefix("bytes=") else {
         return RangeRequest::Ignore;
@@ -919,6 +952,14 @@ mod tests {
         assert!(is_allowed_audio_path(Path::new("a/b/book.m4b")));
         assert!(!is_allowed_audio_path(Path::new("a/b/secret.epub")));
         assert!(!is_allowed_audio_path(Path::new("a/b/no-extension")));
+    }
+
+    #[test]
+    fn local_root_must_be_the_audiobooks_directory() {
+        assert!(is_audiobooks_root(Path::new("C:/App/Books/audiobooks")));
+        assert!(is_audiobooks_root(Path::new("C:/App/Books/AudioBooks")));
+        assert!(!is_audiobooks_root(Path::new("C:/App/Books")));
+        assert!(!is_audiobooks_root(Path::new("C:/Music")));
     }
 
     #[test]
