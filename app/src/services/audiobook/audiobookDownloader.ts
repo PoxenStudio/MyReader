@@ -23,12 +23,16 @@ const AUDIOBOOKS_ROOT = 'audiobooks';
 export const audiobookDir = (bookId: number): string => `${AUDIOBOOKS_ROOT}/${bookId}`;
 
 export function physicalFilename(track: Pick<AudioTrack, 'url' | 'filename'>): string {
+  const path = track.url.split('?')[0] ?? '';
+  const last = path.split('/').pop();
+  if (!last) return track.filename;
   try {
-    const path = track.url.split('?')[0] ?? '';
-    const last = path.split('/').pop();
-    return last ? decodeURIComponent(last) : track.filename;
+    return decodeURIComponent(last);
   } catch {
-    return track.filename;
+    // Literal `%` in a legal filename (e.g. "100%_done.mp3") is not valid
+    // percent-encoding. The URL segment itself is already the on-disk name;
+    // falling back to track.filename would drop its extension.
+    return last;
   }
 }
 

@@ -95,9 +95,10 @@ const detail = (audios: AudioTrack[]): AudioBookDetail => ({
 });
 
 const appService = {} as AppService;
+const LOOPBACK = 'http://127.0.0.1:34567/s/tok';
 const transport = {
-  remoteUrl: (bookId: number, filename: string) => `loopback:r/${bookId}/${filename}`,
-  localUrl: (path: string) => `loopback:l/${path}`,
+  remoteUrl: (bookId: number, filename: string) => `${LOOPBACK}/r/${bookId}/${filename}`,
+  localUrl: (path: string) => `${LOOPBACK}/l/${path}`,
 };
 
 const openWith = async (audios: AudioTrack[], audio = new FakeAudioElement()) => {
@@ -126,7 +127,7 @@ describe('audiobook session loopback streaming', () => {
 
     const { audio } = await openWith([track()]);
 
-    expect(audio.src).toBe('loopback:l/C:\\Books\\audiobooks\\5\\ch1.mp3');
+    expect(audio.src).toBe(`${LOOPBACK}/l/C:\\Books\\audiobooks\\5\\ch1.mp3`);
     expect(ensureStreamMock).toHaveBeenCalledWith(appService);
     expect(fetchRemoteBlobMock).not.toHaveBeenCalled();
   });
@@ -139,7 +140,7 @@ describe('audiobook session loopback streaming', () => {
       }),
     ]);
 
-    expect(audio.src).toBe('loopback:r/5/book.m4b');
+    expect(audio.src).toBe(`${LOOPBACK}/r/5/book.m4b`);
     expect(fetchRemoteBlobMock).not.toHaveBeenCalled();
   });
 
@@ -161,7 +162,7 @@ describe('audiobook session loopback streaming', () => {
     expect(refreshSessionMock).toHaveBeenCalledTimes(1);
     expect(refreshStreamAuthMock).toHaveBeenCalledTimes(1);
     expect(audio.load).toHaveBeenCalledTimes(2);
-    expect(audio.src).toBe('loopback:r/5/ch1.mp3');
+    expect(audio.src).toBe(`${LOOPBACK}/r/5/ch1.mp3`);
   });
 
   it('falls back to the remote route when a cached file cannot load', async () => {
@@ -172,14 +173,63 @@ describe('audiobook session loopback streaming', () => {
     await openWith([track()], audio);
 
     expect(audio.load).toHaveBeenCalledTimes(2);
-    expect(audio.src).toBe('loopback:r/5/ch1.mp3');
+    expect(audio.src).toBe(`${LOOPBACK}/r/5/ch1.mp3`);
   });
 
-  it('surfaces the error when the retry also fails', async () => {
+  it('replays through the legacy blob path when loopback keeps failing', async () => {
     const audio = new FakeAudioElement();
     audio.failNextLoads = 2;
 
+    await openWith([track()], audio);
+
+    expect(fetchRemoteBlobMock).toHaveBeenCalledWith(track().url);
+    expect(audio.src).toBe('blob:fallback');
+    expect(audio.load).toHaveBeenCalledTimes(3);
+  });
+
+  it('surfaces the error when loopback and the blob fallback both fail', async () => {
+    const audio = new FakeAudioElement();
+    audio.failNextLoads = 2;
+    fetchRemoteBlobMock.mockRejectedValueOnce(new Error('blob download failed'));
+
     await expect(openWith([track()], audio)).rejects.toThrow(/Failed to load audio/);
     expect(audio.load).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips loopback for later tracks once it has fallen back', async () => {
+    const audio = new FakeAudioElement();
+    audio.failNextLoads = 2;
+    const { manager } = await openWith(
+      [track(), track({ filename: 'ch2', url: 'https://mybooks.local/api/audio/5/ch2.mp3' })],
+      audio,
+    );
+    expect(audio.src).toBe('blob:fallback');
+    ensureStreamMock.mockClear();
+    fetchRemoteBlobMock.mockClear();
+
+    manager.next();
+
+    await vi.waitFor(() =>
+      expect(fetchRemoteBlobMock).toHaveBeenCalledWith('https://mybooks.local/api/audio/5/ch2.mp3'),
+    );
+    expect(ensureStreamMock).not.toHaveBeenCalled();
+  });
+
+  it('refreshes and resumes once when a stream error happens mid-playback', async () => {
+    const audio = new FakeAudioElement();
+    const { manager } = await openWith([track()], audio);
+    expect(manager.getPlaybackInfo()).not.toBeNull();
+    refreshSessionMock.mockClear();
+    refreshStreamAuthMock.mockClear();
+    audio.currentTime = 42;
+    audio.paused = false;
+    audio.load.mockClear();
+
+    audio.dispatchEvent(new Event('error'));
+
+    await vi.waitFor(() => expect(refreshStreamAuthMock).toHaveBeenCalledTimes(1));
+    expect(refreshSessionMock).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(audio.load).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(audio.currentTime).toBe(42));
   });
 });

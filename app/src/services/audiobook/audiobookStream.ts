@@ -25,12 +25,32 @@ interface StreamServerInfo {
 let transportPromise: Promise<AudiobookStreamTransport | null> | null = null;
 let streamInfo: StreamServerInfo | null = null;
 let startedHost: string | null = null;
+let startedCookie: string | null = null;
+let startedLocalRoot: string | null = null;
 
 /** Test-only: forget the cached transport so the next ensure re-invokes Rust. */
 export function resetAudiobookStreamTransport(): void {
   transportPromise = null;
   streamInfo = null;
   startedHost = null;
+  startedCookie = null;
+  startedLocalRoot = null;
+}
+
+/**
+ * Stop the Rust server and forget the cached transport. Call on logout,
+ * account switch or MyBooks host change so the next playback cannot reuse the
+ * previous user's session cookie.
+ */
+export async function stopAudiobookStream(): Promise<void> {
+  const hadServer = streamInfo !== null;
+  resetAudiobookStreamTransport();
+  if (!hadServer || !isTauriAppPlatform()) return;
+  try {
+    await invoke('audiobook_stream_stop');
+  } catch (err) {
+    console.error('[audiobookStream] failed to stop loopback server:', err);
+  }
 }
 
 function upstreamBase(): string | null {
@@ -50,20 +70,11 @@ function authArgs(host: string): { cookie: string; userAgent: string | null } {
 }
 
 async function startTransport(
-  appService: AppService | null,
   host: string,
+  cookie: string,
+  userAgent: string | null,
+  localRoot: string | null,
 ): Promise<AudiobookStreamTransport | null> {
-  let localRoot: string | null = null;
-  if (appService) {
-    try {
-      localRoot = await appService.resolveFilePath('', 'Books');
-    } catch {
-      // No local cache access: remote streaming still works.
-      localRoot = null;
-    }
-  }
-
-  const { cookie, userAgent } = authArgs(host);
   try {
     const info = await invoke<StreamServerInfo>('audiobook_stream_start', {
       upstreamBase: host,
@@ -98,9 +109,28 @@ export async function ensureAudiobookStreamTransport(
   if (!isTauriAppPlatform()) return null;
   const host = upstreamBase();
   if (!host) return null;
-  if (!transportPromise || startedHost !== host) {
+  const { cookie, userAgent } = authArgs(host);
+  let localRoot: string | null = null;
+  if (appService) {
+    try {
+      // Only the audiobook cache subtree, not the whole Books root: the
+      // local route should never be able to read library books/covers.
+      localRoot = await appService.resolveFilePath('audiobooks', 'Books');
+    } catch {
+      // No local cache access: remote streaming still works.
+      localRoot = null;
+    }
+  }
+  if (
+    !transportPromise ||
+    startedHost !== host ||
+    startedCookie !== cookie ||
+    startedLocalRoot !== localRoot
+  ) {
     startedHost = host;
-    transportPromise = startTransport(appService ?? null, host)
+    startedCookie = cookie;
+    startedLocalRoot = localRoot;
+    transportPromise = startTransport(host, cookie, userAgent, localRoot)
       .catch(() => null)
       .then((transport) => {
         // Let the next track retry after a transient start failure instead of
@@ -108,6 +138,8 @@ export async function ensureAudiobookStreamTransport(
         if (!transport) {
           transportPromise = null;
           startedHost = null;
+          startedCookie = null;
+          startedLocalRoot = null;
         }
         return transport;
       });

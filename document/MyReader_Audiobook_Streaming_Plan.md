@@ -6,7 +6,9 @@
 - 基线：v0.11.0 线（`develop` @ `62acd9d`）
 - 关联文档：`document/MyReader_Audiobook_Feature_Design.md`（有声书 v1 设计，§5.11/§6.1/§6.4）、PR #60（TTS 迷你播放器悬浮层）
 
-> **实施状态（2026-12-14）**：P0（Next 代理透传 Range + HEAD 探测）、P1（Rust 回环流代理 remote/local 路由）、P3（本地读盘去 Blob）与 Tauri 字幕鉴权修复已在本 PR 提交；Android/iOS 的 cleartext/ATS 真机矩阵仍待验证。
+> **实施状态（2026-12-14）**：P0（Next 代理透传 Range + HEAD 探测）、P1（Rust 回环流代理 remote/local 路由）、P3（本地读盘去 Blob）与 Tauri 字幕鉴权修复已在本 PR 提交。三份对抗性 review 后的加固也已落地：回环失败最终回退 blob、登出/换号停服、播放中途 error 刷新重试、加载超时、local 路由收窄到 `Books/audiobooks` 且只读音频扩展名、iOS 加 `NSAllowsLocalNetworking`。
+>
+> **仍需真机验证**：Android release 的 cleartext（现有构建脚本对生成工程放行 `usesCleartextTraffic`，非 blessed 构建不放行）、iOS ATS/WKWebView 回环媒体加载、后台/锁屏续播（iOS 缺 `UIBackgroundModes: audio`，本期按前台播放验收）。
 
 ---
 
@@ -279,8 +281,8 @@ export async function refreshAudiobookStreamAuth(): Promise<void>;
 - `ensure...`：
   - 非 Tauri → `null`（调用方走现有代理 URL）。
   - 取 `localStorage.mybooks_host`；用 `buildMyBooksCookieHeaders(<upstream>/api/audio/..., { alwaysSession: true })` 生成 Cookie（NAS 模式同时带 UA）。
-  - `fs.getPrefix('Books')` 作为 `local_root`。
-  - `invoke('audiobook_stream_start', ...)`，缓存 `{port, token}`；失败返回 `null`（自动降级，不阻塞播放）。
+  - `resolveFilePath('audiobooks', 'Books')` 作为 `local_root`（只暴露有声书缓存子树，而不是整个 Books 根）。
+  - `invoke('audiobook_stream_start', ...)`，缓存 `{port, token}`；失败返回 `null`（自动降级，不阻塞播放）。host / Cookie / localRoot 变化会重新 invoke，登出/换号调用 `stopAudiobookStream()`。
 - `remoteUrl`：`http://127.0.0.1:${port}/s/${token}/r/${bookId}/${encodeURIComponent(filename)}`
 - `localUrl`：`.../l?path=${encodeURIComponent(absPath)}`
 
@@ -421,13 +423,13 @@ else src = resolveAudioTrackUrl(track.url);      // Web 代理
 
 合计：MyReader 侧约 **4–7 人日**（含真机验证），后端另计。
 
-**降级开关**：settings 增加内部项（如 `enableAudiobookStreaming`，默认 Web 开、Tauri 灰度开）；任一步失败自动回退现有 blob 路径，保证不劣化当前可用性。
+**降级**：回环启动失败、本地/远端回环 URL 加载失败、会话刷新后仍失败时，自动回退现有 blob 下载路径，并在本次播放会话内停止重试回环，保证不劣化当前可用性。未新增用户可见开关。
 
 ---
 
 ## 10. 待拍板的决策点
 
-1. **Tauri 原生改动是否接受**（新增 `audiobook_stream.rs` + 两个 command）？若只做 Web，则 Tauri 端维持"整章下载后播放"。
+1. **Tauri 原生改动是否接受**（新增 `audiobook_stream.rs` + 三个 command）？若只做 Web，则 Tauri 端维持"整章下载后播放"。
 2. **回环服务器实现方式**：手写最小 HTTP/1.1（零新依赖，沿用 `clip_url.rs` 风格）还是引入 `hyper`/`axum`（更稳、编译体积增加）？建议先手写最小实现，Spike 不稳再换。
 3. **播客 token 兼容模式**是否保留为 iOS 兜底（涉及 VIP 越权与 token 泄露，需要产品/安全确认）。
 4. **MyBooks 后端加固**是否同期开 PR（HEAD/416/clamp/flush）。

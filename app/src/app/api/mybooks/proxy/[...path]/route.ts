@@ -20,7 +20,9 @@ function copyMediaHeaders(source: Headers, target: Headers): void {
   }
   // fetch() decompresses the body but leaves Content-Length alone; forwarding
   // it would describe compressed bytes while the stream is already expanded.
-  if (source.get('content-encoding')) target.delete('content-length');
+  // `identity` means no transformation, so the length stays valid.
+  const encoding = source.get('content-encoding')?.trim().toLowerCase();
+  if (encoding && encoding !== 'identity') target.delete('content-length');
 }
 
 /** `bytes 0-0/12345` → `12345` */
@@ -57,10 +59,13 @@ async function proxyRequest(
 
   // `Range`/`If-Range` must reach MyBooks, whose /api/audio handler already
   // answers 206; dropping them here was why Web playback couldn't seek.
-  const range = request.headers.get('range');
-  const ifRange = request.headers.get('if-range');
-  if (range) forwardHeaders['Range'] = range;
-  if (ifRange) forwardHeaders['If-Range'] = ifRange;
+  // They are only meaningful on GET/HEAD.
+  if (method === 'GET' || method === 'HEAD') {
+    const range = request.headers.get('range');
+    const ifRange = request.headers.get('if-range');
+    if (range) forwardHeaders['Range'] = range;
+    if (ifRange) forwardHeaders['If-Range'] = ifRange;
+  }
 
   let body: BodyInit | undefined;
   if (method !== 'GET' && method !== 'HEAD') {
@@ -82,6 +87,15 @@ async function proxyRequest(
   if (sizeProbe) {
     void upstream.body?.cancel().catch(() => undefined);
     if (upstream.status >= 400) {
+      if (upstream.status === 416) {
+        // `bytes=0-0` cannot be satisfied only for an empty file (MyBooks
+        // does not send Content-Range on its 416). HEAD should look like a
+        // normal 200 with a zero length rather than an error.
+        return new Response(null, {
+          status: 200,
+          headers: { 'accept-ranges': 'bytes', 'content-length': '0' },
+        });
+      }
       return new Response(null, { status: upstream.status });
     }
     const total =

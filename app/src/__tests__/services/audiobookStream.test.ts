@@ -20,10 +20,12 @@ import {
   ensureAudiobookStreamTransport,
   refreshAudiobookStreamAuth,
   resetAudiobookStreamTransport,
+  stopAudiobookStream,
 } from '@/services/audiobook/audiobookStream';
 
+const resolveFilePathMock = vi.fn().mockResolvedValue('C:\\Reader\\Books');
 const appService = {
-  resolveFilePath: vi.fn().mockResolvedValue('C:\\Reader\\Books'),
+  resolveFilePath: resolveFilePathMock,
 } as unknown as AppService;
 
 beforeEach(() => {
@@ -31,6 +33,7 @@ beforeEach(() => {
   resetAudiobookStreamTransport();
   localStorage.clear();
   isTauriMock.mockReturnValue(true);
+  resolveFilePathMock.mockResolvedValue('C:\\Reader\\Books');
   cookieHeadersMock.mockReturnValue({ Cookie: 'session=abc', 'User-Agent': 'MyBooks NAS UA' });
   invokeMock.mockResolvedValue({ port: 34567, token: 'tok123' });
 });
@@ -65,6 +68,7 @@ describe('audiobook stream transport', () => {
       userAgent: 'MyBooks NAS UA',
       localRoot: 'C:\\Reader\\Books',
     });
+    expect(resolveFilePathMock).toHaveBeenCalledWith('audiobooks', 'Books');
     expect(cookieHeadersMock).toHaveBeenCalledWith('http://mybooks.local/api/audio/0/stream', {
       alwaysSession: true,
     });
@@ -118,5 +122,65 @@ describe('audiobook stream transport', () => {
       cookie: 'session=abc',
       userAgent: 'MyBooks NAS UA',
     });
+  });
+
+  it('re-starts once appService becomes available so the local route works', async () => {
+    localStorage.setItem('mybooks_host', 'http://mybooks.local');
+    await ensureAudiobookStreamTransport(null);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      'audiobook_stream_start',
+      expect.objectContaining({ localRoot: null }),
+    );
+
+    await ensureAudiobookStreamTransport(appService);
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      'audiobook_stream_start',
+      expect.objectContaining({ localRoot: 'C:\\Reader\\Books' }),
+    );
+  });
+
+  it('re-invokes start when the session cookie changes', async () => {
+    localStorage.setItem('mybooks_host', 'http://mybooks.local');
+    await ensureAudiobookStreamTransport(appService);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+
+    cookieHeadersMock.mockReturnValue({ Cookie: 'session=def' });
+    await ensureAudiobookStreamTransport(appService);
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      'audiobook_stream_start',
+      expect.objectContaining({ cookie: 'session=def' }),
+    );
+  });
+
+  it('re-invokes start when the Books root changes', async () => {
+    localStorage.setItem('mybooks_host', 'http://mybooks.local');
+    resolveFilePathMock.mockResolvedValue('C:\\Old\\Books\\audiobooks');
+    await ensureAudiobookStreamTransport(appService);
+
+    resolveFilePathMock.mockResolvedValue('D:\\New\\Books\\audiobooks');
+    await ensureAudiobookStreamTransport(appService);
+
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      'audiobook_stream_start',
+      expect.objectContaining({ localRoot: 'D:\\New\\Books\\audiobooks' }),
+    );
+  });
+
+  it('stops the server and forgets the transport on account change', async () => {
+    localStorage.setItem('mybooks_host', 'http://mybooks.local');
+    await ensureAudiobookStreamTransport(appService);
+    invokeMock.mockClear();
+
+    await stopAudiobookStream();
+    expect(invokeMock).toHaveBeenCalledWith('audiobook_stream_stop');
+
+    await ensureAudiobookStreamTransport(appService);
+    expect(invokeMock).toHaveBeenCalledWith(
+      'audiobook_stream_start',
+      expect.objectContaining({ upstreamBase: 'http://mybooks.local' }),
+    );
   });
 });

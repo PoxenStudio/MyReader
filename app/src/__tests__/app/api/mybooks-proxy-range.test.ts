@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { GET, HEAD } from '@/app/api/mybooks/proxy/[...path]/route';
+import { GET, HEAD, POST } from '@/app/api/mybooks/proxy/[...path]/route';
 
 // Web audiobook playback goes through this proxy. It used to forward only the
 // Cookie header, so `Range` never reached MyBooks' 206 handler and the browser
@@ -30,6 +30,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  delete process.env['MYBOOKS_INTERNAL_ORIGIN'];
 });
 
 const rangedResponse = () =>
@@ -84,6 +85,40 @@ describe('MyBooks audio proxy Range support', () => {
 
     expect(res.headers.get('content-length')).toBeNull();
     expect(await res.text()).toBe('audio');
+  });
+
+  it('does not forward Range on non-GET requests', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response('ok', { status: 200, headers: { 'content-type': 'application/json' } }),
+    );
+
+    await POST(
+      new NextRequest(PROXY_URL, {
+        method: 'POST',
+        headers: { range: 'bytes=0-99', 'content-type': 'application/json' },
+        body: '{}',
+      }),
+    );
+
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(init.headers).not.toHaveProperty('Range');
+  });
+
+  it('keeps Content-Length when the encoding is identity', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response('audio', {
+        status: 200,
+        headers: {
+          'content-type': 'audio/wav',
+          'content-encoding': 'identity',
+          'content-length': '5',
+        },
+      }),
+    );
+
+    const res = await GET(new NextRequest(PROXY_URL));
+
+    expect(res.headers.get('content-length')).toBe('5');
   });
 
   it('preserves the Edge TTS word-boundary header', async () => {
@@ -141,6 +176,16 @@ describe('MyBooks audio proxy HEAD size probe', () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get('content-length')).toBe('424242');
+  });
+
+  it('reports an empty file as 200 with length 0 when the probe gets 416', async () => {
+    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 416 }));
+
+    const res = await HEAD(new NextRequest(PROXY_URL));
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-length')).toBe('0');
+    expect(res.headers.get('accept-ranges')).toBe('bytes');
   });
 
   it('passes upstream errors through', async () => {
