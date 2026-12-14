@@ -43,6 +43,10 @@ const REQUEST_HEAD_LIMIT: usize = 64 * 1024;
 const STREAM_CHUNK_SIZE: usize = 64 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_HEAD_TIMEOUT: Duration = Duration::from_secs(15);
+/// Upstream time allowed to answer headers / produce the next body chunk.
+const UPSTREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Time allowed for one write to the WebView connection.
+const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 struct StreamConfig {
@@ -98,6 +102,13 @@ pub async fn audiobook_stream_start(
     }
     if parsed.host_str().is_none() {
         return Err("upstream base has no host".to_string());
+    }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err("upstream base must not contain credentials/query/fragment".to_string());
     }
 
     let local_root = local_root
@@ -160,7 +171,24 @@ pub async fn audiobook_stream_start(
                             });
                         }
                         Err(err) => {
-                            log::warn!("[audiobook-stream] accept failed: {err}");
+                            // A transient accept error (RST before accept,
+                            // fd exhaustion under load) must not permanently
+                            // kill the server while the state still advertises
+                            // its port/token.
+                            let transient = matches!(
+                                err.kind(),
+                                std::io::ErrorKind::Interrupted
+                                    | std::io::ErrorKind::WouldBlock
+                                    | std::io::ErrorKind::ConnectionAborted
+                                    | std::io::ErrorKind::ConnectionReset
+                                    | std::io::ErrorKind::TimedOut
+                            ) || matches!(err.raw_os_error(), Some(23) | Some(24)); // ENFILE/EMFILE
+                            if transient {
+                                log::warn!("[audiobook-stream] transient accept error: {err}");
+                                tokio::time::sleep(Duration::from_millis(100)).await;
+                                continue;
+                            }
+                            log::error!("[audiobook-stream] accept failed fatally: {err}");
                             break;
                         }
                     }
@@ -292,20 +320,6 @@ async fn handle_connection(
         }
     };
 
-    if request.method == "OPTIONS" {
-        let _ = write_response_head(
-            &mut stream,
-            204,
-            &[
-                ("Access-Control-Allow-Origin", "*".to_string()),
-                ("Access-Control-Allow-Methods", "GET, HEAD".to_string()),
-                ("Access-Control-Allow-Headers", "Range".to_string()),
-            ],
-            None,
-        )
-        .await;
-        return;
-    }
     if request.method != "GET" && request.method != "HEAD" {
         let _ = write_empty_response(&mut stream, 405).await;
         return;
@@ -428,7 +442,13 @@ async fn proxy_remote(
     };
 
     let probe = request.method == "HEAD";
-    let mut builder = config.client.get(url).header("Accept", "*/*");
+    let mut builder = config
+        .client
+        .get(url)
+        .header("Accept", "*/*")
+        // We do not decode compressed bodies; ask upstream for raw bytes so
+        // Content-Length/Content-Range stay meaningful.
+        .header("Accept-Encoding", "identity");
     match request.header("range") {
         Some(range) => builder = builder.header("Range", range),
         None if probe => builder = builder.header("Range", "bytes=0-0"),
@@ -444,11 +464,21 @@ async fn proxy_remote(
         builder = builder.header("User-Agent", user_agent.as_str());
     }
 
-    let upstream = match builder.send().await {
-        Ok(response) => response,
-        Err(err) => {
-            log::warn!("[audiobook-stream] upstream request failed: {err}");
+    let upstream = match tokio::time::timeout(UPSTREAM_IDLE_TIMEOUT, builder.send()).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(err)) => {
+            // without_url(): reqwest's Display includes the full request URL;
+            // keep tokens/paths out of logs.
+            log::warn!(
+                "[audiobook-stream] upstream request failed: {}",
+                err.without_url()
+            );
             let _ = write_empty_response(stream, 502).await;
+            return;
+        }
+        Err(_) => {
+            log::warn!("[audiobook-stream] upstream response headers timed out");
+            let _ = write_empty_response(stream, 504).await;
             return;
         }
     };
@@ -460,18 +490,22 @@ async fn proxy_remote(
             return;
         }
         let headers = upstream.headers();
-        let total = content_range_total(header_value(headers, "content-range")).or_else(|| {
+        let range_total = content_range_total(header_value(headers, "content-range"));
+        let total = range_total.clone().or_else(|| {
             if status == 200 {
                 header_value(headers, "content-length").map(str::to_string)
             } else {
                 None
             }
         });
-        let mut response_headers: Vec<(&'static str, String)> = vec![
-            ("Accept-Ranges", "bytes".to_string()),
-            ("Access-Control-Allow-Origin", "*".to_string()),
-            ("Cache-Control", "no-store".to_string()),
-        ];
+        let mut response_headers: Vec<(&'static str, String)> =
+            vec![("Cache-Control", "no-store".to_string())];
+        if range_total.is_some()
+            || header_value(headers, "accept-ranges")
+                .is_some_and(|value| value.eq_ignore_ascii_case("bytes"))
+        {
+            response_headers.push(("Accept-Ranges", "bytes".to_string()));
+        }
         push_header(&mut response_headers, headers, "content-type");
         if let Some(total) = total {
             if total.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -485,11 +519,14 @@ async fn proxy_remote(
     }
 
     let headers = upstream.headers();
-    let mut response_headers: Vec<(&'static str, String)> = vec![
-        ("Accept-Ranges", "bytes".to_string()),
-        ("Access-Control-Allow-Origin", "*".to_string()),
-        ("Cache-Control", "no-store".to_string()),
-    ];
+    let mut response_headers: Vec<(&'static str, String)> =
+        vec![("Cache-Control", "no-store".to_string())];
+    if status == 206
+        || header_value(headers, "accept-ranges")
+            .is_some_and(|value| value.eq_ignore_ascii_case("bytes"))
+    {
+        response_headers.push(("Accept-Ranges", "bytes".to_string()));
+    }
     for name in ["content-type", "content-range", "etag", "last-modified"] {
         push_header(&mut response_headers, headers, name);
     }
@@ -509,15 +546,28 @@ async fn proxy_remote(
     }
 
     let mut body = upstream.bytes_stream();
-    while let Some(chunk) = body.next().await {
+    loop {
+        let next = match tokio::time::timeout(UPSTREAM_IDLE_TIMEOUT, body.next()).await {
+            Ok(next) => next,
+            Err(_) => {
+                log::warn!("[audiobook-stream] upstream body stalled");
+                break;
+            }
+        };
+        let Some(chunk) = next else { break };
         match chunk {
             Ok(bytes) => {
-                if stream.write_all(&bytes).await.is_err() {
+                let written =
+                    tokio::time::timeout(CLIENT_WRITE_TIMEOUT, stream.write_all(&bytes)).await;
+                if !matches!(written, Ok(Ok(()))) {
                     break;
                 }
             }
             Err(err) => {
-                log::warn!("[audiobook-stream] upstream body failed: {err}");
+                log::warn!(
+                    "[audiobook-stream] upstream body failed: {}",
+                    err.without_url()
+                );
                 break;
             }
         }
@@ -553,7 +603,29 @@ async fn serve_local(
         let _ = write_empty_response(stream, 403).await;
         return;
     }
-    let metadata = match tokio::fs::metadata(&path).await {
+    // The local route exists only for audiobook files; refusing other
+    // extensions keeps a leaked token from reading library books/covers.
+    if !is_allowed_audio_path(&path) {
+        let _ = write_empty_response(stream, 403).await;
+        return;
+    }
+
+    // Open before writing any response headers: a file removed between the
+    // metadata check and the read must yield a real error, not a 200/206
+    // whose Content-Length is larger than the bytes we can send.
+    let mut file = match tokio::fs::File::open(&path).await {
+        Ok(file) => file,
+        Err(err) => {
+            let status = match err.kind() {
+                std::io::ErrorKind::NotFound => 404,
+                std::io::ErrorKind::PermissionDenied => 403,
+                _ => 500,
+            };
+            let _ = write_empty_response(stream, status).await;
+            return;
+        }
+    };
+    let metadata = match file.metadata().await {
         Ok(metadata) if metadata.is_file() => metadata,
         _ => {
             let _ = write_empty_response(stream, 404).await;
@@ -564,32 +636,33 @@ async fn serve_local(
     let content_type = audio_content_type(&path);
 
     let range = match request.header("range") {
-        Some(value) => match parse_range(value, size) {
-            Some(range) => Some(range),
-            None => {
-                let _ = write_response_head(
-                    stream,
-                    416,
-                    &[("Content-Range", format!("bytes */{size}"))],
-                    Some(0),
-                )
-                .await;
-                return;
-            }
-        },
-        None => None,
+        Some(value) => parse_range(value, size),
+        None => RangeRequest::Ignore,
     };
-
     let (start, end, status) = match range {
-        Some((start, end)) => (start, end, 206),
-        None => (0, size.saturating_sub(1), 200),
+        RangeRequest::Satisfiable(start, end) => (start, end, 206),
+        RangeRequest::Ignore => (0, size.saturating_sub(1), 200),
+        RangeRequest::Unsatisfiable => {
+            let _ = write_response_head(
+                stream,
+                416,
+                &[("Content-Range", format!("bytes */{size}"))],
+                Some(0),
+            )
+            .await;
+            return;
+        }
     };
     let length = if size == 0 { 0 } else { end - start + 1 };
+    if status == 206 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+        let _ = write_empty_response(stream, 500).await;
+        return;
+    }
+
     let mut response_headers: Vec<(&'static str, String)> = vec![
         ("Content-Type", content_type.to_string()),
         ("Content-Length", length.to_string()),
         ("Accept-Ranges", "bytes".to_string()),
-        ("Access-Control-Allow-Origin", "*".to_string()),
         ("Cache-Control", "no-store".to_string()),
     ];
     if status == 206 {
@@ -605,13 +678,6 @@ async fn serve_local(
         return;
     }
 
-    let mut file = match tokio::fs::File::open(&path).await {
-        Ok(file) => file,
-        Err(_) => return,
-    };
-    if status == 206 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
-        return;
-    }
     let mut remaining = length;
     let mut buffer = vec![0u8; STREAM_CHUNK_SIZE];
     while remaining > 0 {
@@ -619,7 +685,10 @@ async fn serve_local(
         match file.read(&mut buffer[..want]).await {
             Ok(0) => break,
             Ok(read) => {
-                if stream.write_all(&buffer[..read]).await.is_err() {
+                let written =
+                    tokio::time::timeout(CLIENT_WRITE_TIMEOUT, stream.write_all(&buffer[..read]))
+                        .await;
+                if !matches!(written, Ok(Ok(()))) {
                     break;
                 }
                 remaining -= read as u64;
@@ -630,35 +699,68 @@ async fn serve_local(
     let _ = stream.shutdown().await;
 }
 
-/// Parse a single `bytes=` range. Returns inclusive `(start, end)` or `None`
-/// for anything malformed/unsatisfiable (caller answers 416).
-fn parse_range(value: &str, size: u64) -> Option<(u64, u64)> {
-    let spec = value.trim().strip_prefix("bytes=")?;
+#[derive(Debug, PartialEq, Eq)]
+enum RangeRequest {
+    /// No Range header, or a malformed/multi-range value we choose to ignore:
+    /// the response is the full 200 body (RFC 9110 §14.2 allows ignoring it).
+    Ignore,
+    /// Inclusive byte range that exists in the file.
+    Satisfiable(u64, u64),
+    /// Well-formed range that cannot be served (start past EOF, empty file).
+    Unsatisfiable,
+}
+
+fn is_allowed_audio_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|extension| {
+            matches!(
+                extension.as_str(),
+                "mp3" | "m4a" | "m4b" | "mp4" | "wav" | "wma" | "opus" | "ogg" | "flac" | "aac"
+            )
+        })
+}
+
+fn parse_range(value: &str, size: u64) -> RangeRequest {
+    let Some(spec) = value.trim().strip_prefix("bytes=") else {
+        return RangeRequest::Ignore;
+    };
     if spec.contains(',') {
-        return None;
+        // Multi-range is legal but never used by media elements; a full 200
+        // is a valid response and simpler than multipart/byteranges.
+        return RangeRequest::Ignore;
     }
-    let (start_str, end_str) = spec.split_once('-')?;
+    let Some((start_str, end_str)) = spec.split_once('-') else {
+        return RangeRequest::Ignore;
+    };
     if start_str.is_empty() {
-        let suffix: u64 = end_str.parse().ok()?;
+        let Ok(suffix) = end_str.parse::<u64>() else {
+            return RangeRequest::Ignore;
+        };
         if suffix == 0 || size == 0 {
-            return None;
+            return RangeRequest::Unsatisfiable;
         }
-        let start = size.saturating_sub(suffix);
-        return Some((start, size - 1));
+        return RangeRequest::Satisfiable(size.saturating_sub(suffix), size - 1);
     }
-    let start: u64 = start_str.parse().ok()?;
-    if start >= size {
-        return None;
+    let Ok(start) = start_str.parse::<u64>() else {
+        return RangeRequest::Ignore;
+    };
+    if size == 0 || start >= size {
+        return RangeRequest::Unsatisfiable;
     }
     let end = if end_str.is_empty() {
         size - 1
     } else {
-        end_str.parse::<u64>().ok()?.min(size - 1)
+        match end_str.parse::<u64>() {
+            Ok(end) => end.min(size - 1),
+            Err(_) => return RangeRequest::Ignore,
+        }
     };
     if end < start {
-        return None;
+        return RangeRequest::Ignore;
     }
-    Some((start, end))
+    RangeRequest::Satisfiable(start, end)
 }
 
 fn content_range_total(value: Option<&str>) -> Option<String> {
@@ -775,21 +877,48 @@ mod tests {
 
     #[test]
     fn parses_closed_open_and_suffix_ranges() {
-        assert_eq!(parse_range("bytes=0-99", 1000), Some((0, 99)));
-        assert_eq!(parse_range("bytes=100-", 1000), Some((100, 999)));
-        assert_eq!(parse_range("bytes=-100", 1000), Some((900, 999)));
-        assert_eq!(parse_range("bytes=0-9999", 1000), Some((0, 999)));
-        assert_eq!(parse_range("bytes=-5000", 1000), Some((0, 999)));
+        assert_eq!(
+            parse_range("bytes=0-99", 1000),
+            RangeRequest::Satisfiable(0, 99)
+        );
+        assert_eq!(
+            parse_range("bytes=100-", 1000),
+            RangeRequest::Satisfiable(100, 999)
+        );
+        assert_eq!(
+            parse_range("bytes=-100", 1000),
+            RangeRequest::Satisfiable(900, 999)
+        );
+        assert_eq!(
+            parse_range("bytes=0-9999", 1000),
+            RangeRequest::Satisfiable(0, 999)
+        );
+        assert_eq!(
+            parse_range("bytes=-5000", 1000),
+            RangeRequest::Satisfiable(0, 999)
+        );
     }
 
     #[test]
-    fn rejects_bad_ranges() {
-        assert_eq!(parse_range("bytes=1000-", 1000), None);
-        assert_eq!(parse_range("bytes=10-5", 1000), None);
-        assert_eq!(parse_range("bytes=0-10,20-30", 1000), None);
-        assert_eq!(parse_range("items=0-1", 1000), None);
-        assert_eq!(parse_range("bytes=-0", 1000), None);
-        assert_eq!(parse_range("bytes=0-1", 0), None);
+    fn distinguishes_ignored_and_unsatisfiable_ranges() {
+        // Unservable but well-formed: 416 with `bytes */size`.
+        assert_eq!(parse_range("bytes=1000-", 1000), RangeRequest::Unsatisfiable);
+        assert_eq!(parse_range("bytes=-0", 1000), RangeRequest::Unsatisfiable);
+        assert_eq!(parse_range("bytes=0-1", 0), RangeRequest::Unsatisfiable);
+        assert_eq!(parse_range("bytes=0-", 0), RangeRequest::Unsatisfiable);
+        // Malformed / multi-range: ignored, answer with the full 200 body.
+        assert_eq!(parse_range("bytes=10-5", 1000), RangeRequest::Ignore);
+        assert_eq!(parse_range("bytes=0-10,20-30", 1000), RangeRequest::Ignore);
+        assert_eq!(parse_range("items=0-1", 1000), RangeRequest::Ignore);
+        assert_eq!(parse_range("bytes=abc-", 1000), RangeRequest::Ignore);
+    }
+
+    #[test]
+    fn only_audio_extensions_are_served_locally() {
+        assert!(is_allowed_audio_path(Path::new("a/b/ch1.MP3")));
+        assert!(is_allowed_audio_path(Path::new("a/b/book.m4b")));
+        assert!(!is_allowed_audio_path(Path::new("a/b/secret.epub")));
+        assert!(!is_allowed_audio_path(Path::new("a/b/no-extension")));
     }
 
     #[test]
