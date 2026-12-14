@@ -1,6 +1,6 @@
 {
-  "default": "myreader-book.png",
-  "bg_color": "#EFE3CB",
+  "default": "logo.png",
+  "bg_color": "#FFFFFF",
   "android_bg": "myreader-book-bg.png",
   "android_fg": "myreader-book-fg.png"
 }
