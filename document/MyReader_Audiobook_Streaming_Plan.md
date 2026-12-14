@@ -8,7 +8,7 @@
 
 > **实施状态（2026-12-14）**：P0（Next 代理透传 Range + HEAD 探测）、P1（Rust 回环流代理 remote/local 路由）、P3（本地读盘去 Blob）与 Tauri 字幕鉴权修复已在本 PR 提交。多轮对抗性 review 后的加固已落地：回环失败最终回退 blob、播放中途失败续播/兜底、加载代次防竞态、失败 toast + 暂停状态、倍速恢复、transport 并发竞态、加载/下载超时与 abort、登出同时停播放器、本地路由收窄到 `Books/audiobooks` 且只读音频扩展名、两代理 clamp 上游越界 206、accept 死循环自愈、iOS 加 `NSAllowsLocalNetworking`、NAS 兜底 Cookie 修正。
 >
-> **仍需真机验证**：Android release 的 cleartext（现有构建脚本对生成工程放行 `usesCleartextTraffic`，非 blessed 构建不放行）、iOS ATS/WKWebView 回环媒体加载、后台/锁屏续播（iOS 缺 `UIBackgroundModes: audio`，本期按前台播放验收）。
+> **仍需真机验证**：Android release 的回环媒体加载（CI 与 `pnpm android:init` / `pnpm android:build` 统一经 `scripts/prepare-android-project.ts` 放行 `usesCleartextTraffic`，直接 `tauri android build` 前需先跑 `pnpm android:prepare`）、iOS ATS/WKWebView 回环媒体加载、后台/锁屏续播（iOS 缺 `UIBackgroundModes: audio`，本期按前台播放验收）。
 
 ---
 
