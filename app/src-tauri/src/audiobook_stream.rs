@@ -1,0 +1,841 @@
+// Loopback HTTP server that makes audiobook tracks playable by a plain
+// `<audio src=...>` element on every Tauri target.
+//
+// Why a local HTTP server instead of blob URLs / custom URI schemes:
+//
+// - The webview's native media loader cannot see plugin-http's cookie jar, so
+//   pointing it at MyBooks directly 401s. This server replays the session
+//   cookie (and NAS User-Agent) on the upstream request.
+// - Fetching the whole file into a Blob (the old behaviour) means playback
+//   cannot start until the last byte arrives, and a 1 GB m4b doubles memory
+//   use. Here the webview keeps doing its own Range requests; this process
+//   only relays bytes.
+// - A custom URI scheme is not an option: Android WebView re-applies Range
+//   offsets to intercepted responses (Chromium 40739128, see range_file.rs)
+//   and iOS WKURLSchemeHandler does not serve media loads. A real HTTP server
+//   is a normal origin for the media stack.
+//
+// Routes (all require the run-scoped token; only bind 127.0.0.1):
+//
+//   GET|HEAD /s/<token>/r/<bookId>/<filename>
+//        → <upstream>/api/audio/<bookId>/<filename>, replaying Cookie and
+//          Range/If-Range, streaming the upstream body back.
+//   GET|HEAD /s/<token>/l?path=<percent-encoded absolute path>
+//        → local file under the caller-provided Books root, Range supported.
+//
+// Security notes: the token only keeps unrelated local processes from poking
+// the port (it is not a credential); the upstream base is fixed at start time
+// so the port cannot be used as an SSRF pivot, and local reads are confined to
+// the canonicalized Books directory. Cookies never appear in media URLs.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use serde::Serialize;
+use tauri::State;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{watch, RwLock};
+
+const REQUEST_HEAD_LIMIT: usize = 64 * 1024;
+const STREAM_CHUNK_SIZE: usize = 64 * 1024;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_HEAD_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Clone)]
+struct StreamConfig {
+    client: reqwest::Client,
+    upstream_base: String,
+    cookie: String,
+    user_agent: Option<String>,
+    local_root: Option<PathBuf>,
+}
+
+struct ServerHandle {
+    port: u16,
+    token: String,
+    config: Arc<RwLock<StreamConfig>>,
+    shutdown: watch::Sender<bool>,
+}
+
+/// Tauri-managed state: at most one loopback server per app process.
+pub struct StreamState {
+    inner: tokio::sync::Mutex<Option<ServerHandle>>,
+}
+
+impl Default for StreamState {
+    fn default() -> Self {
+        Self {
+            inner: tokio::sync::Mutex::new(None),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamServerInfo {
+    pub port: u16,
+    pub token: String,
+}
+
+/// Start the loopback server (or update auth of the running one) and return
+/// the port/token the webview needs to build media URLs.
+#[tauri::command]
+pub async fn audiobook_stream_start(
+    state: State<'_, StreamState>,
+    upstream_base: String,
+    cookie: String,
+    user_agent: Option<String>,
+    local_root: Option<String>,
+) -> Result<StreamServerInfo, String> {
+    let upstream_base = upstream_base.trim_end_matches('/').to_string();
+    let parsed = reqwest::Url::parse(&upstream_base)
+        .map_err(|err| format!("invalid upstream base: {err}"))?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err("upstream base must be http(s)".to_string());
+    }
+    if parsed.host_str().is_none() {
+        return Err("upstream base has no host".to_string());
+    }
+
+    let local_root = local_root
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+        // The Books directory may not exist yet (no audiobook downloaded so
+        // far). Keep the raw path; serve_local canonicalizes lazily so a
+        // directory created later starts working without restarting the app.
+        .map(|path| std::fs::canonicalize(&path).unwrap_or(path));
+
+    let mut guard = state.inner.lock().await;
+    if let Some(handle) = guard.as_ref() {
+        let mut config = handle.config.write().await;
+        config.upstream_base = upstream_base;
+        config.cookie = cookie;
+        config.user_agent = user_agent;
+        config.local_root = local_root;
+        return Ok(StreamServerInfo {
+            port: handle.port,
+            token: handle.token.clone(),
+        });
+    }
+
+    let client = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()
+        .map_err(|err| format!("failed to build HTTP client: {err}"))?;
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|err| format!("failed to bind loopback port: {err}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|err| format!("failed to read loopback port: {err}"))?
+        .port();
+
+    let token = random_token();
+    let config = Arc::new(RwLock::new(StreamConfig {
+        client,
+        upstream_base,
+        cookie,
+        user_agent,
+        local_root,
+    }));
+    let (shutdown, mut shutdown_rx) = watch::channel(false);
+
+    let loop_config = config.clone();
+    let loop_token = token.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = shutdown_rx.changed() => break,
+                accepted = listener.accept() => {
+                    match accepted {
+                        Ok((stream, _)) => {
+                            let config = loop_config.clone();
+                            let token = loop_token.clone();
+                            tauri::async_runtime::spawn(async move {
+                                handle_connection(stream, token, config).await;
+                            });
+                        }
+                        Err(err) => {
+                            log::warn!("[audiobook-stream] accept failed: {err}");
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    *guard = Some(ServerHandle {
+        port,
+        token: token.clone(),
+        config,
+        shutdown,
+    });
+    Ok(StreamServerInfo { port, token })
+}
+
+/// Refresh the cookie/User-Agent after a MyBooks session refresh.
+#[tauri::command]
+pub async fn audiobook_stream_update_auth(
+    state: State<'_, StreamState>,
+    cookie: String,
+    user_agent: Option<String>,
+) -> Result<(), String> {
+    let guard = state.inner.lock().await;
+    let Some(handle) = guard.as_ref() else {
+        return Ok(());
+    };
+    let mut config = handle.config.write().await;
+    config.cookie = cookie;
+    config.user_agent = user_agent;
+    Ok(())
+}
+
+/// Stop the loopback server. Playback URLs become invalid afterwards; the JS
+/// side only calls this when leaving the audiobook feature entirely.
+#[tauri::command]
+pub async fn audiobook_stream_stop(state: State<'_, StreamState>) -> Result<(), String> {
+    let mut guard = state.inner.lock().await;
+    if let Some(handle) = guard.take() {
+        let _ = handle.shutdown.send(true);
+    }
+    Ok(())
+}
+
+fn random_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+struct Request {
+    method: String,
+    target: String,
+    headers: Vec<(String, String)>,
+}
+
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+fn parse_request_head(head: &str) -> Option<Request> {
+    let mut lines = head.split("\r\n");
+    let mut request_line = lines.next()?.split_whitespace();
+    let method = request_line.next()?.to_ascii_uppercase();
+    let target = request_line.next()?.to_string();
+    let version = request_line.next()?;
+    if !version.starts_with("HTTP/1.") {
+        return None;
+    }
+
+    let mut headers = Vec::new();
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        let (name, value) = line.split_once(':')?;
+        headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
+    }
+    Some(Request {
+        method,
+        target,
+        headers,
+    })
+}
+
+async fn read_request_head(stream: &mut TcpStream) -> std::io::Result<Option<String>> {
+    let mut buffer = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 4096];
+    loop {
+        if buffer.len() > REQUEST_HEAD_LIMIT {
+            return Ok(None);
+        }
+        let read = stream.read(&mut chunk).await?;
+        if read == 0 {
+            return Ok(None);
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(end) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&buffer[..end + 4]).into_owned();
+            return Ok(Some(head));
+        }
+    }
+}
+
+async fn handle_connection(
+    mut stream: TcpStream,
+    token: String,
+    config: Arc<RwLock<StreamConfig>>,
+) {
+    let _ = stream.set_nodelay(true);
+
+    let head = match tokio::time::timeout(REQUEST_HEAD_TIMEOUT, read_request_head(&mut stream)).await
+    {
+        Ok(Ok(Some(head))) => head,
+        _ => return,
+    };
+    let request = match parse_request_head(&head) {
+        Some(request) => request,
+        None => {
+            let _ = write_empty_response(&mut stream, 400).await;
+            return;
+        }
+    };
+
+    if request.method == "OPTIONS" {
+        let _ = write_response_head(
+            &mut stream,
+            204,
+            &[
+                ("Access-Control-Allow-Origin", "*".to_string()),
+                ("Access-Control-Allow-Methods", "GET, HEAD".to_string()),
+                ("Access-Control-Allow-Headers", "Range".to_string()),
+            ],
+            None,
+        )
+        .await;
+        return;
+    }
+    if request.method != "GET" && request.method != "HEAD" {
+        let _ = write_empty_response(&mut stream, 405).await;
+        return;
+    }
+
+    let route = match parse_route(&request.target, &token) {
+        Ok(route) => route,
+        Err(status) => {
+            let _ = write_empty_response(&mut stream, status).await;
+            return;
+        }
+    };
+
+    let config = config.read().await.clone();
+    match route {
+        Route::Remote {
+            book_id,
+            filename,
+        } => proxy_remote(&mut stream, &config, &request, &book_id, &filename).await,
+        Route::Local { path } => serve_local(&mut stream, &config, &request, &path).await,
+    }
+}
+
+#[derive(Debug)]
+enum Route {
+    Remote { book_id: String, filename: String },
+    Local { path: PathBuf },
+}
+fn parse_route(target: &str, expected_token: &str) -> Result<Route, u16> {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    if segments.first() != Some(&"s") {
+        return Err(404);
+    }
+    let Some(token) = segments.get(1) else {
+        return Err(404);
+    };
+    if !token_matches(token, expected_token) {
+        return Err(403);
+    }
+    match segments.get(2).copied() {
+        Some("r") => {
+            let Some(book_id) = segments.get(3) else {
+                return Err(404);
+            };
+            if book_id.is_empty() || !book_id.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(400);
+            }
+            let raw_filename = segments[4..].join("/");
+            if raw_filename.is_empty() {
+                return Err(404);
+            }
+            let filename = percent_decode(&raw_filename).ok_or(400u16)?;
+            if filename == "."
+                || filename == ".."
+                || filename
+                    .chars()
+                    .any(|ch| matches!(ch, '/' | '\\' | '\0' | '\r' | '\n'))
+            {
+                return Err(400);
+            }
+            Ok(Route::Remote {
+                book_id: (*book_id).to_string(),
+                filename,
+            })
+        }
+        Some("l") => {
+            let raw_path = query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("path="))
+                .ok_or(400u16)?;
+            let decoded = percent_decode(raw_path).ok_or(400u16)?;
+            if decoded.is_empty() || decoded.contains('\0') {
+                return Err(400);
+            }
+            Ok(Route::Local {
+                path: PathBuf::from(decoded),
+            })
+        }
+        _ => Err(404),
+    }
+}
+
+fn token_matches(candidate: &str, expected: &str) -> bool {
+    let candidate = candidate.as_bytes();
+    let expected = expected.as_bytes();
+    if candidate.len() != expected.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (left, right) in candidate.iter().zip(expected) {
+        diff |= left ^ right;
+    }
+    diff == 0
+}
+
+fn percent_decode(value: &str) -> Option<String> {
+    percent_encoding::percent_decode_str(value)
+        .decode_utf8()
+        .ok()
+        .map(|decoded| decoded.into_owned())
+}
+
+fn build_upstream_url(base: &str, book_id: &str, filename: &str) -> Option<reqwest::Url> {
+    let mut url = reqwest::Url::parse(&format!("{base}/api/audio/{book_id}/")).ok()?;
+    url.path_segments_mut().ok()?.push(filename);
+    Some(url)
+}
+
+async fn proxy_remote(
+    stream: &mut TcpStream,
+    config: &StreamConfig,
+    request: &Request,
+    book_id: &str,
+    filename: &str,
+) {
+    let Some(url) = build_upstream_url(&config.upstream_base, book_id, filename) else {
+        let _ = write_empty_response(stream, 400).await;
+        return;
+    };
+
+    let probe = request.method == "HEAD";
+    let mut builder = config.client.get(url).header("Accept", "*/*");
+    match request.header("range") {
+        Some(range) => builder = builder.header("Range", range),
+        None if probe => builder = builder.header("Range", "bytes=0-0"),
+        None => {}
+    }
+    if let Some(if_range) = request.header("if-range") {
+        builder = builder.header("If-Range", if_range);
+    }
+    if !config.cookie.is_empty() {
+        builder = builder.header("Cookie", config.cookie.as_str());
+    }
+    if let Some(user_agent) = &config.user_agent {
+        builder = builder.header("User-Agent", user_agent.as_str());
+    }
+
+    let upstream = match builder.send().await {
+        Ok(response) => response,
+        Err(err) => {
+            log::warn!("[audiobook-stream] upstream request failed: {err}");
+            let _ = write_empty_response(stream, 502).await;
+            return;
+        }
+    };
+
+    let status = upstream.status().as_u16();
+    if probe {
+        if status >= 400 {
+            let _ = write_empty_response(stream, status).await;
+            return;
+        }
+        let headers = upstream.headers();
+        let total = content_range_total(header_value(headers, "content-range")).or_else(|| {
+            if status == 200 {
+                header_value(headers, "content-length").map(str::to_string)
+            } else {
+                None
+            }
+        });
+        let mut response_headers: Vec<(&'static str, String)> = vec![
+            ("Accept-Ranges", "bytes".to_string()),
+            ("Access-Control-Allow-Origin", "*".to_string()),
+            ("Cache-Control", "no-store".to_string()),
+        ];
+        push_header(&mut response_headers, headers, "content-type");
+        if let Some(total) = total {
+            if total.bytes().all(|byte| byte.is_ascii_digit()) {
+                response_headers.push(("Content-Length", total));
+            }
+        }
+        push_header(&mut response_headers, headers, "etag");
+        push_header(&mut response_headers, headers, "last-modified");
+        let _ = write_response_head(stream, 200, &response_headers, None).await;
+        return;
+    }
+
+    let headers = upstream.headers();
+    let mut response_headers: Vec<(&'static str, String)> = vec![
+        ("Accept-Ranges", "bytes".to_string()),
+        ("Access-Control-Allow-Origin", "*".to_string()),
+        ("Cache-Control", "no-store".to_string()),
+    ];
+    for name in ["content-type", "content-range", "etag", "last-modified"] {
+        push_header(&mut response_headers, headers, name);
+    }
+    // Only a syntactically valid length is safe to relay; without one the body
+    // is delimited by closing the connection.
+    if let Some(length) = header_value(headers, "content-length")
+        .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        response_headers.push(("Content-Length", length.to_string()));
+    }
+
+    if write_response_head(stream, status, &response_headers, None)
+        .await
+        .is_err()
+    {
+        return;
+    }
+
+    let mut body = upstream.bytes_stream();
+    while let Some(chunk) = body.next().await {
+        match chunk {
+            Ok(bytes) => {
+                if stream.write_all(&bytes).await.is_err() {
+                    break;
+                }
+            }
+            Err(err) => {
+                log::warn!("[audiobook-stream] upstream body failed: {err}");
+                break;
+            }
+        }
+    }
+    let _ = stream.shutdown().await;
+}
+
+async fn serve_local(
+    stream: &mut TcpStream,
+    config: &StreamConfig,
+    request: &Request,
+    requested: &Path,
+) {
+    let Some(root) = &config.local_root else {
+        let _ = write_empty_response(stream, 404).await;
+        return;
+    };
+    let root = match tokio::fs::canonicalize(root).await {
+        Ok(root) => root,
+        Err(_) => {
+            let _ = write_empty_response(stream, 404).await;
+            return;
+        }
+    };
+    let path = match tokio::fs::canonicalize(requested).await {
+        Ok(path) => path,
+        Err(_) => {
+            let _ = write_empty_response(stream, 404).await;
+            return;
+        }
+    };
+    if !path.starts_with(&root) {
+        let _ = write_empty_response(stream, 403).await;
+        return;
+    }
+    let metadata = match tokio::fs::metadata(&path).await {
+        Ok(metadata) if metadata.is_file() => metadata,
+        _ => {
+            let _ = write_empty_response(stream, 404).await;
+            return;
+        }
+    };
+    let size = metadata.len();
+    let content_type = audio_content_type(&path);
+
+    let range = match request.header("range") {
+        Some(value) => match parse_range(value, size) {
+            Some(range) => Some(range),
+            None => {
+                let _ = write_response_head(
+                    stream,
+                    416,
+                    &[("Content-Range", format!("bytes */{size}"))],
+                    Some(0),
+                )
+                .await;
+                return;
+            }
+        },
+        None => None,
+    };
+
+    let (start, end, status) = match range {
+        Some((start, end)) => (start, end, 206),
+        None => (0, size.saturating_sub(1), 200),
+    };
+    let length = if size == 0 { 0 } else { end - start + 1 };
+    let mut response_headers: Vec<(&'static str, String)> = vec![
+        ("Content-Type", content_type.to_string()),
+        ("Content-Length", length.to_string()),
+        ("Accept-Ranges", "bytes".to_string()),
+        ("Access-Control-Allow-Origin", "*".to_string()),
+        ("Cache-Control", "no-store".to_string()),
+    ];
+    if status == 206 {
+        response_headers.push(("Content-Range", format!("bytes {start}-{end}/{size}")));
+    }
+    if write_response_head(stream, status, &response_headers, None)
+        .await
+        .is_err()
+    {
+        return;
+    }
+    if request.method == "HEAD" || length == 0 {
+        return;
+    }
+
+    let mut file = match tokio::fs::File::open(&path).await {
+        Ok(file) => file,
+        Err(_) => return,
+    };
+    if status == 206 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+        return;
+    }
+    let mut remaining = length;
+    let mut buffer = vec![0u8; STREAM_CHUNK_SIZE];
+    while remaining > 0 {
+        let want = remaining.min(buffer.len() as u64) as usize;
+        match file.read(&mut buffer[..want]).await {
+            Ok(0) => break,
+            Ok(read) => {
+                if stream.write_all(&buffer[..read]).await.is_err() {
+                    break;
+                }
+                remaining -= read as u64;
+            }
+            Err(_) => break,
+        }
+    }
+    let _ = stream.shutdown().await;
+}
+
+/// Parse a single `bytes=` range. Returns inclusive `(start, end)` or `None`
+/// for anything malformed/unsatisfiable (caller answers 416).
+fn parse_range(value: &str, size: u64) -> Option<(u64, u64)> {
+    let spec = value.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') {
+        return None;
+    }
+    let (start_str, end_str) = spec.split_once('-')?;
+    if start_str.is_empty() {
+        let suffix: u64 = end_str.parse().ok()?;
+        if suffix == 0 || size == 0 {
+            return None;
+        }
+        let start = size.saturating_sub(suffix);
+        return Some((start, size - 1));
+    }
+    let start: u64 = start_str.parse().ok()?;
+    if start >= size {
+        return None;
+    }
+    let end = if end_str.is_empty() {
+        size - 1
+    } else {
+        end_str.parse::<u64>().ok()?.min(size - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
+fn content_range_total(value: Option<&str>) -> Option<String> {
+    let value = value?.trim();
+    let (_, total) = value.rsplit_once('/')?;
+    if total.bytes().all(|byte| byte.is_ascii_digit()) {
+        Some(total.to_string())
+    } else {
+        None
+    }
+}
+
+fn header_value<'a>(
+    headers: &'a reqwest::header::HeaderMap,
+    name: &str,
+) -> Option<&'a str> {
+    headers.get(name).and_then(|value| value.to_str().ok())
+}
+
+fn push_header(
+    target: &mut Vec<(&'static str, String)>,
+    headers: &reqwest::header::HeaderMap,
+    name: &'static str,
+) {
+    if let Some(value) = header_value(headers, name) {
+        target.push((header_display_name(name), value.to_string()));
+    }
+}
+
+fn header_display_name(name: &'static str) -> &'static str {
+    match name {
+        "content-type" => "Content-Type",
+        "content-length" => "Content-Length",
+        "content-range" => "Content-Range",
+        "etag" => "ETag",
+        "last-modified" => "Last-Modified",
+        _ => name,
+    }
+}
+
+fn audio_content_type(path: &Path) -> &'static str {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("mp3") => "audio/mpeg",
+        Some("m4a") | Some("m4b") | Some("mp4") => "audio/mp4",
+        Some("wav") => "audio/wav",
+        Some("wma") => "audio/x-ms-wma",
+        Some("opus") => "audio/opus",
+        Some("ogg") => "audio/ogg",
+        Some("flac") => "audio/flac",
+        _ => "application/octet-stream",
+    }
+}
+
+fn reason_phrase(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        204 => "No Content",
+        206 => "Partial Content",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        416 => "Range Not Satisfiable",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
+        _ => "",
+    }
+}
+
+async fn write_empty_response(stream: &mut TcpStream, status: u16) -> std::io::Result<()> {
+    write_response_head(stream, status, &[], Some(0)).await
+}
+
+async fn write_response_head(
+    stream: &mut TcpStream,
+    status: u16,
+    headers: &[(&str, String)],
+    content_length: Option<u64>,
+) -> std::io::Result<()> {
+    let mut head = String::with_capacity(256);
+    head.push_str("HTTP/1.1 ");
+    head.push_str(&status.to_string());
+    the_reason(&mut head, status);
+    for (name, value) in headers {
+        head.push_str(name);
+        head.push_str(": ");
+        head.push_str(value);
+        head.push_str("\r\n");
+    }
+    if let Some(length) = content_length {
+        head.push_str("Content-Length: ");
+        head.push_str(&length.to_string());
+        head.push_str("\r\n");
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    stream.write_all(head.as_bytes()).await?;
+    stream.flush().await
+}
+
+fn the_reason(head: &mut String, status: u16) {
+    // The status line always carries SP before the (possibly empty) reason.
+    head.push(' ');
+    head.push_str(reason_phrase(status));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_closed_open_and_suffix_ranges() {
+        assert_eq!(parse_range("bytes=0-99", 1000), Some((0, 99)));
+        assert_eq!(parse_range("bytes=100-", 1000), Some((100, 999)));
+        assert_eq!(parse_range("bytes=-100", 1000), Some((900, 999)));
+        assert_eq!(parse_range("bytes=0-9999", 1000), Some((0, 999)));
+        assert_eq!(parse_range("bytes=-5000", 1000), Some((0, 999)));
+    }
+
+    #[test]
+    fn rejects_bad_ranges() {
+        assert_eq!(parse_range("bytes=1000-", 1000), None);
+        assert_eq!(parse_range("bytes=10-5", 1000), None);
+        assert_eq!(parse_range("bytes=0-10,20-30", 1000), None);
+        assert_eq!(parse_range("items=0-1", 1000), None);
+        assert_eq!(parse_range("bytes=-0", 1000), None);
+        assert_eq!(parse_range("bytes=0-1", 0), None);
+    }
+
+    #[test]
+    fn parses_request_line_and_headers() {
+        let request = parse_request_head(
+            "GET /s/abc/r/12/ch%201.wav HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=0-1\r\n\r\n",
+        )
+        .expect("request");
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.target, "/s/abc/r/12/ch%201.wav");
+        assert_eq!(request.header("range"), Some("bytes=0-1"));
+    }
+
+    #[test]
+    fn routes_remote_and_local_targets() {
+        match parse_route("/s/abc/r/12/ch%201.wav", "abc").expect("remote") {
+            Route::Remote {
+                book_id,
+                filename,
+            } => {
+                assert_eq!(book_id, "12");
+                assert_eq!(filename, "ch 1.wav");
+            }
+            Route::Local { .. } => panic!("expected remote route"),
+        }
+        match parse_route("/s/abc/l?path=%2Ftmp%2Fa%20b.mp3", "abc").expect("local") {
+            Route::Local { path } => assert_eq!(path, PathBuf::from("/tmp/a b.mp3")),
+            Route::Remote { .. } => panic!("expected local route"),
+        }
+    }
+
+    #[test]
+    fn rejects_bad_tokens_and_paths() {
+        assert_eq!(parse_route("/s/nope/r/1/a.wav", "abc").unwrap_err(), 403);
+        assert_eq!(parse_route("/s/abc/r/1/..%2Fsecret.wav", "abc").unwrap_err(), 400);
+        assert_eq!(parse_route("/s/abc/r/x/a.wav", "abc").unwrap_err(), 400);
+        assert_eq!(parse_route("/s/abc/l", "abc").unwrap_err(), 400);
+    }
+
+    #[test]
+    fn extracts_total_from_content_range() {
+        assert_eq!(
+            content_range_total(Some("bytes 0-0/12345")),
+            Some("12345".to_string())
+        );
+        assert_eq!(content_range_total(Some("bytes 0-0/*")), None);
+        assert_eq!(content_range_total(None), None);
+    }
+}

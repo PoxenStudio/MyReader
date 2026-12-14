@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-audiobook-stream-stop"
+description = "Enables the audiobook_stream_stop command without any pre-configured scope."
+commands.allow = ["audiobook_stream_stop"]
+
+[[permission]]
+identifier = "deny-audiobook-stream-stop"
+description = "Denies the audiobook_stream_stop command without any pre-configured scope."
+commands.deny = ["audiobook_stream_stop"]
