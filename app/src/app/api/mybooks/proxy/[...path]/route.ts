@@ -1,7 +1,39 @@
 import { NextRequest } from 'next/server';
 import { resolveMyBooksInternalOrigin } from '@/utils/mybooksInternalOrigin';
 
-async function proxyRequest(request: NextRequest, method: string): Promise<Response> {
+// Headers a media element needs to seek: without Content-Length/Content-Range/
+// Accept-Ranges the browser sees an unknown-length 200 stream and can't jump
+// to unbuffered positions (see document/MyReader_Audiobook_Streaming_Plan.md).
+const MEDIA_RESPONSE_HEADERS = [
+  'content-type',
+  'content-length',
+  'content-range',
+  'accept-ranges',
+  'etag',
+  'last-modified',
+] as const;
+
+function copyMediaHeaders(source: Headers, target: Headers): void {
+  for (const name of MEDIA_RESPONSE_HEADERS) {
+    const value = source.get(name);
+    if (value) target.set(name, value);
+  }
+  // fetch() decompresses the body but leaves Content-Length alone; forwarding
+  // it would describe compressed bytes while the stream is already expanded.
+  if (source.get('content-encoding')) target.delete('content-length');
+}
+
+/** `bytes 0-0/12345` → `12345` */
+function contentRangeTotal(value: string | null): string | null {
+  const match = /^bytes\s+\d+-\d+\/(\d+)$/i.exec(value?.trim() ?? '');
+  return match ? (match[1] ?? null) : null;
+}
+
+async function proxyRequest(
+  request: NextRequest,
+  method: string,
+  sizeProbe = false,
+): Promise<Response> {
   const url = new URL(request.url);
   const host = url.searchParams.get('host');
 
@@ -23,6 +55,13 @@ async function proxyRequest(request: NextRequest, method: string): Promise<Respo
     Cookie: request.headers.get('cookie') ?? '',
   };
 
+  // `Range`/`If-Range` must reach MyBooks, whose /api/audio handler already
+  // answers 206; dropping them here was why Web playback couldn't seek.
+  const range = request.headers.get('range');
+  const ifRange = request.headers.get('if-range');
+  if (range) forwardHeaders['Range'] = range;
+  if (ifRange) forwardHeaders['If-Range'] = ifRange;
+
   let body: BodyInit | undefined;
   if (method !== 'GET' && method !== 'HEAD') {
     const ct = request.headers.get('content-type');
@@ -30,15 +69,39 @@ async function proxyRequest(request: NextRequest, method: string): Promise<Respo
     body = await request.arrayBuffer();
   }
 
+  // MyBooks has no HEAD handler (Tornado answers 405), so a size probe asks
+  // for the first byte and derives the total from Content-Range.
+  if (sizeProbe) forwardHeaders['Range'] = 'bytes=0-0';
+
   const upstream = await fetch(targetUrl.toString(), {
-    method,
+    method: sizeProbe ? 'GET' : method,
     headers: forwardHeaders,
     body,
   });
 
+  if (sizeProbe) {
+    void upstream.body?.cancel().catch(() => undefined);
+    if (upstream.status >= 400) {
+      return new Response(null, { status: upstream.status });
+    }
+    const total =
+      contentRangeTotal(upstream.headers.get('content-range')) ??
+      (upstream.status === 200 && !upstream.headers.get('content-encoding')
+        ? upstream.headers.get('content-length')
+        : null);
+    const headHeaders = new Headers({ 'accept-ranges': 'bytes' });
+    const ct = upstream.headers.get('content-type');
+    if (ct) headHeaders.set('content-type', ct);
+    if (total) headHeaders.set('content-length', total);
+    const etag = upstream.headers.get('etag');
+    if (etag) headHeaders.set('etag', etag);
+    const lastModified = upstream.headers.get('last-modified');
+    if (lastModified) headHeaders.set('last-modified', lastModified);
+    return new Response(null, { status: 200, headers: headHeaders });
+  }
+
   const responseHeaders = new Headers();
-  const ct = upstream.headers.get('content-type');
-  if (ct) responseHeaders.set('content-type', ct);
+  copyMediaHeaders(upstream.headers, responseHeaders);
 
   // Edge TTS word-boundary timings (see @/libs/edgeTTS.ts WORD_BOUNDARIES_HEADER)
   // ride this header alongside the streamed audio body; without forwarding
@@ -73,6 +136,10 @@ async function proxyRequest(request: NextRequest, method: string): Promise<Respo
 
 export async function GET(request: NextRequest) {
   return proxyRequest(request, 'GET');
+}
+
+export async function HEAD(request: NextRequest) {
+  return proxyRequest(request, 'HEAD', true);
 }
 
 export async function POST(request: NextRequest) {
