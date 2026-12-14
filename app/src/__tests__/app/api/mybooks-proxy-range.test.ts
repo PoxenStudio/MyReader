@@ -69,6 +69,26 @@ describe('MyBooks audio proxy Range support', () => {
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
   });
 
+  it('clamps an over-long 206 range to the file size', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response(new Uint8Array(400), {
+        status: 206,
+        headers: {
+          ...AUDIO_HEADERS,
+          'content-range': 'bytes 100-999/500',
+          'content-length': '900',
+        },
+      }),
+    );
+
+    const res = await GET(new NextRequest(PROXY_URL, { headers: { range: 'bytes=100-999' } }));
+
+    expect(res.status).toBe(206);
+    expect(res.headers.get('content-range')).toBe('bytes 100-499/500');
+    expect(res.headers.get('content-length')).toBe('400');
+    expect((await res.arrayBuffer()).byteLength).toBe(400);
+  });
+
   it('does not forward a Content-Length for a decompressed body', async () => {
     fetchSpy.mockResolvedValueOnce(
       new Response('audio', {

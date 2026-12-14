@@ -46,8 +46,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_HEAD_TIMEOUT: Duration = Duration::from_secs(15);
 /// Upstream time allowed to answer headers / produce the next body chunk.
 const UPSTREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
-/// Time allowed for one write to the WebView connection.
-const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Time allowed for one write to the WebView connection. Generous because a
+/// paused media element stops reading its socket until the user resumes.
+const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[derive(Clone)]
 struct StreamConfig {
@@ -554,15 +555,35 @@ async fn proxy_remote(
     {
         response_headers.push(("Accept-Ranges", "bytes".to_string()));
     }
-    for name in ["content-type", "content-range", "etag", "last-modified"] {
+    for name in ["content-type", "etag", "last-modified"] {
         push_header(&mut response_headers, headers, name);
     }
-    // Only a syntactically valid length is safe to relay; without one the body
-    // is delimited by closing the connection.
-    if let Some(length) = header_value(headers, "content-length")
-        .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
-    {
+    // MyBooks does not clamp an explicit `end` to EOF, so its 206 can
+    // advertise more bytes than it sends. Clamp here; the body ends at EOF
+    // anyway, so the corrected length matches the bytes actually relayed.
+    let clamped_range = if status == 206 {
+        header_value(headers, "content-range").and_then(parse_content_range)
+    } else {
+        None
+    };
+    if let Some((start, end, total)) = clamped_range {
+        let end = end.min(total.saturating_sub(1));
+        let length = if total == 0 || end < start {
+            0
+        } else {
+            end - start + 1
+        };
+        response_headers.push(("Content-Range", format!("bytes {start}-{end}/{total}")));
         response_headers.push(("Content-Length", length.to_string()));
+    } else {
+        push_header(&mut response_headers, headers, "content-range");
+        // Only a syntactically valid length is safe to relay; without one the
+        // body is delimited by closing the connection.
+        if let Some(length) = header_value(headers, "content-length")
+            .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            response_headers.push(("Content-Length", length.to_string()));
+        }
     }
 
     if write_response_head(stream, status, &response_headers, None)
@@ -806,6 +827,18 @@ fn content_range_total(value: Option<&str>) -> Option<String> {
     }
 }
 
+/// `bytes <start>-<end>/<total>` → `(start, end, total)`.
+fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
+    let spec = value.trim().strip_prefix("bytes")?.trim();
+    let (range, total) = spec.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    Some((
+        start.trim().parse().ok()?,
+        end.trim().parse().ok()?,
+        total.trim().parse().ok()?,
+    ))
+}
+
 fn header_value<'a>(
     headers: &'a reqwest::header::HeaderMap,
     name: &str,
@@ -1007,5 +1040,16 @@ mod tests {
         );
         assert_eq!(content_range_total(Some("bytes 0-0/*")), None);
         assert_eq!(content_range_total(None), None);
+    }
+
+    #[test]
+    fn parses_content_range_for_clamping() {
+        assert_eq!(
+            parse_content_range("bytes 100-999/500"),
+            Some((100, 999, 500))
+        );
+        assert_eq!(parse_content_range("bytes 0-0/1"), Some((0, 0, 1)));
+        assert_eq!(parse_content_range("bytes */500"), None);
+        assert_eq!(parse_content_range("bytes 0-1/*"), None);
     }
 }

@@ -12,7 +12,6 @@ import { fetchMyBooks } from '@/services/mybooksService';
 import type { MyBooksBook } from '@/services/mybooksService';
 import { getBooksByType } from '@/services/mybooksService';
 import { isTauriAppPlatform } from '@/services/environment';
-import { useSettingsStore } from '@/store/settingsStore';
 
 export interface AudioTrack {
   filename: string;
@@ -95,18 +94,19 @@ export function resolveAudioTrackUrl(url: string): string {
 // tauriFetch — which carries the session cookie from its own native jar,
 // unlike a plain <audio src> request in the webview — and returns it as a
 // Blob URL. See resolveAudioTrackUrl's Tauri branch above.
-export async function fetchRemoteAudioBlobUrl(url: string): Promise<string> {
-  const { fetch: tauriFetch } = await import('@tauri-apps/plugin-http');
-  let headers: Record<string, string> | undefined;
-  const nasSettings = useSettingsStore.getState().settings.nas;
-  if (nasSettings?.enabled) {
-    const { getNasCookies, NAS_CHROME_USER_AGENT } = await import(
-      '@/services/mybooks/nasCookieStore'
-    );
-    const nasCookie = getNasCookies(new URL(url).host);
-    headers = { ...(nasCookie && { Cookie: nasCookie }), 'User-Agent': NAS_CHROME_USER_AGENT };
-  }
-  const response = await tauriFetch(url, { headers });
+export async function fetchRemoteAudioBlobUrl(url: string, signal?: AbortSignal): Promise<string> {
+  const [{ fetch: tauriFetch }, { buildMyBooksCookieHeaders }] = await Promise.all([
+    import('@tauri-apps/plugin-http'),
+    import('@/services/mybooks/cookieHeaders'),
+  ]);
+  // alwaysSession merges the MyBooks session cookie with the NAS relay
+  // cookie/UA. Previously the NAS branch sent only the NAS cookie, which
+  // suppressed plugin-http's own jar and 401'd the audio endpoint.
+  const headers = buildMyBooksCookieHeaders(url, { alwaysSession: true });
+  const response = await tauriFetch(url, {
+    headers: Object.keys(headers).length ? headers : undefined,
+    signal,
+  });
   if (!response.ok) throw new Error(`Failed to fetch audio: ${response.status}`);
   const blob = await response.blob();
   return URL.createObjectURL(blob);

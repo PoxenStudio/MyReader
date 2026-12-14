@@ -116,6 +116,7 @@ const openWith = async (audios: AudioTrack[], audio = new FakeAudioElement()) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   isTauriMock.mockReturnValue(true);
   ensureStreamMock.mockResolvedValue(transport);
   refreshSessionMock.mockResolvedValue(true);
@@ -153,7 +154,7 @@ describe('audiobook session loopback streaming', () => {
     const { audio } = await openWith([track()]);
 
     expect(audio.src).toBe('blob:fallback');
-    expect(fetchRemoteBlobMock).toHaveBeenCalledWith(track().url);
+    expect(fetchRemoteBlobMock).toHaveBeenCalledWith(track().url, expect.anything());
   });
 
   it('refreshes auth and retries once when a loopback load fails', async () => {
@@ -185,7 +186,7 @@ describe('audiobook session loopback streaming', () => {
 
     await openWith([track()], audio);
 
-    expect(fetchRemoteBlobMock).toHaveBeenCalledWith(track().url);
+    expect(fetchRemoteBlobMock).toHaveBeenCalledWith(track().url, expect.anything());
     expect(audio.src).toBe('blob:fallback');
     expect(audio.load).toHaveBeenCalledTimes(3);
   });
@@ -213,7 +214,10 @@ describe('audiobook session loopback streaming', () => {
     manager.next();
 
     await vi.waitFor(() =>
-      expect(fetchRemoteBlobMock).toHaveBeenCalledWith('https://mybooks.local/api/audio/5/ch2.mp3'),
+      expect(fetchRemoteBlobMock).toHaveBeenCalledWith(
+        'https://mybooks.local/api/audio/5/ch2.mp3',
+        expect.anything(),
+      ),
     );
     expect(ensureStreamMock).not.toHaveBeenCalled();
   });
@@ -236,6 +240,27 @@ describe('audiobook session loopback streaming', () => {
     await vi.waitFor(() => expect(audio.load).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(audio.currentTime).toBe(42));
     expect(audio.playbackRate).toBe(1.5);
+  });
+
+  it('recovers a web proxy track after a mid-playback session error', async () => {
+    isTauriMock.mockReturnValue(false);
+    localStorage.setItem('mybooks_host', 'http://mybooks.local');
+    const audio = new FakeAudioElement();
+    const { manager } = await openWith([track({ url: '/api/audio/5/ch1.mp3' })], audio);
+    expect(audio.src).toContain('/api/mybooks/proxy/audio/5/ch1.mp3');
+    expect(manager.getPlaybackInfo()).not.toBeNull();
+    refreshSessionMock.mockClear();
+    refreshStreamAuthMock.mockClear();
+    audio.currentTime = 33;
+    audio.paused = false;
+    audio.load.mockClear();
+
+    audio.dispatchEvent(new Event('error'));
+
+    await vi.waitFor(() => expect(refreshSessionMock).toHaveBeenCalledTimes(1));
+    expect(refreshStreamAuthMock).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(audio.load).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(audio.currentTime).toBe(33));
   });
 
   it('aborts a mid-playback recovery when the user switches tracks', async () => {
@@ -265,5 +290,24 @@ describe('audiobook session loopback streaming', () => {
     // The superseded recovery must not swap the source back to chapter 1.
     expect(audio.src).toBe(`${LOOPBACK}/r/5/ch2.mp3`);
     expect(manager.getPlaybackInfo()?.trackIndex).toBe(1);
+  });
+
+  it('does not overwrite saved progress when opening a book fails', async () => {
+    isTauriMock.mockReturnValue(false);
+    const saved = { trackIndex: 2, currentTime: 3600, timestamp: 1 };
+    localStorage.setItem('audiobook_progress_guest_5', JSON.stringify(saved));
+    const audio = new FakeAudioElement();
+    audio.failNextLoads = 1;
+    const manager = new AudiobookSessionManager({
+      createAudioElement: () => audio,
+      fetchAudioDetail: async () => detail([track()]),
+    });
+    manager.configureAppService(appService);
+
+    await expect(manager.openBook(5, { title: 'Book' })).rejects.toThrow(/Failed to load audio/);
+    manager.stop();
+
+    expect(manager.getActiveSession()).toBeNull();
+    expect(JSON.parse(localStorage.getItem('audiobook_progress_guest_5')!)).toEqual(saved);
   });
 });

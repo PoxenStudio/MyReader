@@ -25,6 +25,12 @@ const GUEST_TOKEN = 'guest';
 // replays the session cookie it was started with, so a stale server would let
 // the next account inherit the previous one's MyBooks permissions.
 const stopAudiobookStreamForAuthChange = () => {
+  // End the current playback session too: otherwise a downloaded chapter
+  // keeps playing after logout and its progress is saved under the next
+  // account's storage key.
+  void import('@/services/audiobook/audiobookSessionManager')
+    .then(({ audiobookSessionManager }) => audiobookSessionManager.stop())
+    .catch(() => {});
   void import('@/services/audiobook/audiobookStream')
     .then(({ stopAudiobookStream }) => stopAudiobookStream())
     .catch(() => {});

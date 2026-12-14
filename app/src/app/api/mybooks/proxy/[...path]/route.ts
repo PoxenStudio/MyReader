@@ -31,6 +31,19 @@ function contentRangeTotal(value: string | null): string | null {
   return match ? (match[1] ?? null) : null;
 }
 
+/** `bytes <start>-<end>/<total>` → numbers. */
+function parseContentRange(
+  value: string | null,
+): { start: number; end: number; total: number } | null {
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(value?.trim() ?? '');
+  if (!match) return null;
+  return {
+    start: Number(match[1]),
+    end: Number(match[2]),
+    total: Number(match[3]),
+  };
+}
+
 async function proxyRequest(
   request: NextRequest,
   method: string,
@@ -117,6 +130,18 @@ async function proxyRequest(
 
   const responseHeaders = new Headers();
   copyMediaHeaders(upstream.headers, responseHeaders);
+
+  // MyBooks does not clamp an explicit range end to EOF: its 206 can claim
+  // more bytes than it writes. Correct the advertised range/length; the body
+  // already stops at EOF, so the clamped numbers match what is relayed.
+  if (upstream.status === 206) {
+    const range = parseContentRange(responseHeaders.get('content-range'));
+    if (range && range.total > 0 && range.end >= range.total) {
+      const end = range.total - 1;
+      responseHeaders.set('content-range', `bytes ${range.start}-${end}/${range.total}`);
+      responseHeaders.set('content-length', String(end - range.start + 1));
+    }
+  }
 
   // Edge TTS word-boundary timings (see @/libs/edgeTTS.ts WORD_BOUNDARIES_HEADER)
   // ride this header alongside the streamed audio body; without forwarding
