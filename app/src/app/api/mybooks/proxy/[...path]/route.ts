@@ -136,7 +136,9 @@ async function proxyRequest(
   // already stops at EOF, so the clamped numbers match what is relayed.
   if (upstream.status === 206) {
     const range = parseContentRange(responseHeaders.get('content-range'));
-    if (range && range.total > 0 && range.end >= range.total) {
+    // start >= total is a malformed upstream 206; only clamp genuinely
+    // in-bounds starts or the corrected length would go negative.
+    if (range && range.total > 0 && range.start < range.total && range.end >= range.total) {
       const end = range.total - 1;
       responseHeaders.set('content-range', `bytes ${range.start}-${end}/${range.total}`);
       responseHeaders.set('content-length', String(end - range.start + 1));

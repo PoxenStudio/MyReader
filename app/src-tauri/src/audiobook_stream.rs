@@ -567,6 +567,18 @@ async fn proxy_remote(
         None
     };
     if let Some((start, end, total)) = clamped_range {
+        if start >= total {
+            // Malformed upstream 206: start already past EOF. Do not relay a
+            // negative/absurd length or a `start > end` Content-Range.
+            let _ = write_response_head(
+                stream,
+                416,
+                &[("Content-Range", format!("bytes */{total}"))],
+                Some(0),
+            )
+            .await;
+            return;
+        }
         let end = end.min(total.saturating_sub(1));
         let length = if total == 0 || end < start {
             0

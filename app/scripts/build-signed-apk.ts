@@ -43,7 +43,7 @@ if (!fs.existsSync(keystorePath)) {
 
 const androidDir = path.join(appDir, 'src-tauri', 'gen', 'android');
 if (!fs.existsSync(androidDir)) {
-  console.error(`${androidDir} not found — run \`pnpm tauri android init\` first (see README.md).`);
+  console.error(`${androidDir} not found — run \`pnpm android:init\` first (see README.md).`);
   process.exit(1);
 }
 
@@ -116,19 +116,11 @@ if (!gradleContent.includes('signingConfigs')) {
   );
 }
 
-if (!gradleContent.includes('missingDimensionStrategy')) {
-  console.error(`Wiring foss/googleplay store dimension strategy into ${gradleFilePath}`);
-  gradleContent = gradleContent.replace(
-    /(defaultConfig \{\r?\n)/,
-    '$1        missingDimensionStrategy("store", "foss", "googleplay")\n',
-  );
-}
-
 fs.writeFileSync(gradleFilePath, gradleContent);
 
-// Shared with CI and `pnpm android:prepare`: cleartext for LAN servers and the
-// 127.0.0.1 audiobook stream server. Kept in one place so a fresh
-// `tauri android init` cannot silently regress it in one build path.
+// Shared with CI and `pnpm android:prepare`: store flavor strategy + cleartext
+// for LAN servers and the 127.0.0.1 audiobook stream server. Kept in one place
+// so a fresh `tauri android init` cannot silently regress one build path.
 patchAndroidProject(androidDir);
 
 const extraArgs = process.argv.slice(2);

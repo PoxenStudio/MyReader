@@ -290,6 +290,38 @@ describe('audiobook session loopback streaming', () => {
     // The superseded recovery must not swap the source back to chapter 1.
     expect(audio.src).toBe(`${LOOPBACK}/r/5/ch2.mp3`);
     expect(manager.getPlaybackInfo()?.trackIndex).toBe(1);
+
+    // And it must have released the error-recovery guard: a later failure on
+    // the new track still gets a refresh attempt instead of being swallowed.
+    refreshSessionMock.mockClear();
+    audio.dispatchEvent(new Event('error'));
+    await vi.waitFor(() => expect(refreshSessionMock).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not save a reset position while recovering', async () => {
+    const saved = { trackIndex: 0, currentTime: 3600, timestamp: 1 };
+    localStorage.setItem('audiobook_progress_guest_5', JSON.stringify(saved));
+    const audio = new FakeAudioElement();
+    const { manager } = await openWith([track()], audio);
+    let resolveRefresh!: (value: boolean) => void;
+    refreshSessionMock.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        resolveRefresh = resolve;
+      }),
+    );
+    audio.currentTime = 42;
+
+    audio.dispatchEvent(new Event('error'));
+    await vi.waitFor(() => expect(refreshSessionMock).toHaveBeenCalledTimes(1));
+
+    // pause() fires the pause event -> #savePosition, but a recovery reload
+    // resets currentTime to 0; that must not overwrite the saved 3600.
+    manager.pause();
+    resolveRefresh(false);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(JSON.parse(localStorage.getItem('audiobook_progress_guest_5')!).currentTime).toBe(3600);
   });
 
   it('does not overwrite saved progress when opening a book fails', async () => {

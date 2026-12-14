@@ -165,12 +165,13 @@ Android:
 # 初始化 Android 环境（运行一次），需要提前安装Android开发环境，Windows上需要打开发者模式
 rm -rf app/src-tauri/gen/android
 pnpm android:init
-# 上面这条 = tauri android init + scripts/prepare-android-project.ts：
-# gen/android 被 .gitignore 排除，每次 init 都会重新生成不带补丁的
-# build.gradle.kts。该脚本会补上 native-bridge 的 foss/googleplay store
-# 维度策略，并为 release 放行 usesCleartextTraffic（自建 http 词典服务器
-# 与有声书 127.0.0.1 回环流都依赖明文 HTTP）。已手动 init 过就补跑
-# `pnpm android:prepare`。
+# 上面这条 = tauri android init + scripts/prepare-android-project.ts。
+# gen/android 被 .gitignore 排除；目录已存在时 tauri android init 会跳过
+# 已有 build.gradle.kts，所以补丁必须在 init 后由 prepare 注入（幂等）。
+# prepare 会补上 native-bridge 的 foss/googleplay store 维度策略，并为
+# release 放行 usesCleartextTraffic（自建 http 词典服务器与有声书
+# 127.0.0.1 回环流都依赖明文 HTTP）。
+# 注意：android:init / android:prepare 需要 Node >= 22.6（--experimental-strip-types）。
 pnpm tauri icon ../data/icons/icon-manifest.json
 
 pnpm tauri android dev

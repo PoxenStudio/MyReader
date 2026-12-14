@@ -33,6 +33,10 @@ let startRequestSeq = 0;
 // Bumped by stop; a start that was in flight across a stop tears its server
 // down as soon as it resolves.
 let stopEpoch = 0;
+// startRequestSeq value captured at the last stop, so a late start can tell
+// "stop without a newer start" (tear down) from "stop then re-login/start"
+// (leave the newer server alone).
+let stopSeq = 0;
 
 /** Test-only: forget the cached transport so the next ensure re-invokes Rust. */
 export function resetAudiobookStreamTransport(): void {
@@ -53,6 +57,7 @@ export async function stopAudiobookStream(): Promise<void> {
   const hadServer = streamInfo !== null;
   stopEpoch++;
   resetAudiobookStreamTransport();
+  stopSeq = startRequestSeq;
   if (!hadServer || !isTauriAppPlatform()) return;
   try {
     await invoke('audiobook_stream_stop');
@@ -93,13 +98,15 @@ async function startTransport(
       localRoot,
     });
     if (stopEpoch !== stopEpochAtStart) {
-      // A logout/account switch happened while this start was in flight. The
-      // server exists now, so tear it down instead of leaving the old
-      // session cookie alive.
-      try {
-        await invoke('audiobook_stream_stop');
-      } catch (err) {
-        console.error('[audiobookStream] failed to stop superseded server:', err);
+      // A logout/account switch happened while this start was in flight. Tear
+      // the server down only if no newer start has taken ownership since that
+      // stop; otherwise this late stop would kill the new session's server.
+      if (startRequestSeq === stopSeq) {
+        try {
+          await invoke('audiobook_stream_stop');
+        } catch (err) {
+          console.error('[audiobookStream] failed to stop superseded server:', err);
+        }
       }
       return null;
     }

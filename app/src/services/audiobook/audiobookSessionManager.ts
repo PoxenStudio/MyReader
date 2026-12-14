@@ -148,9 +148,17 @@ export class AudiobookSessionManager extends EventTarget {
   #streamingDisabled = false;
   // One mid-playback refresh retry per physical track file.
   #streamErrorRetried = new Set<string>();
+  // Owner captured when the book was opened, so logout/account switch (which
+  // resets currentUserId before the async stop lands) still writes progress
+  // to the account that actually listened.
+  #progressOwnerId: string | number | null = null;
   // Bumped by every #loadTrack/stop so a slow, superseded load cannot write
   // src/currentTime/#loadedUrl after a newer load has taken over.
   #loadGeneration = 0;
+  // Identifies the active recovery. A recovery that is superseded by a track
+  // switch must still clear its own flags (unlike generation-based cleanup,
+  // which would leave #handlingPlaybackError stuck forever).
+  #recoverySeq = 0;
   #handlingPlaybackError = false;
   #recovering = false;
   #recoveryUserPaused = false;
@@ -252,6 +260,7 @@ export class AudiobookSessionManager extends EventTarget {
     this.#streamErrorRetried.clear();
 
     this.#session = { bookId, meta, tracks: detail.audios, currentTrackIndex: 0 };
+    this.#progressOwnerId = useMyBooksStatusStore.getState().currentUserId ?? 'guest';
 
     const saved = this.#readSavedProgress(bookId);
     const startIndex =
@@ -395,6 +404,7 @@ export class AudiobookSessionManager extends EventTarget {
   stop(): void {
     this.#openGeneration++; // invalidate any in-flight openBook
     this.#loadGeneration++; // invalidate any in-flight track load/recovery
+    this.#recoverySeq++; // a new recovery may start after this stop
     this.#handlingPlaybackError = false;
     this.#recovering = false;
     this.#recoveryUserPaused = false;
@@ -417,6 +427,7 @@ export class AudiobookSessionManager extends EventTarget {
     this.#releaseLoadedBlob();
     this.#loadedSrc = null;
     this.#streamErrorRetried.clear();
+    this.#progressOwnerId = null;
     this.#subtitleCues = [];
     this.#subtitleUrl = null;
     this.#subtitleGeneration++;
@@ -716,6 +727,7 @@ export class AudiobookSessionManager extends EventTarget {
     this.#recovering = true;
     this.#recoveryUserPaused = false;
     this.#recoverySeekTo = null;
+    const recoveryId = ++this.#recoverySeq;
     const generation = this.#loadGeneration;
     const resumeAt = audio.currentTime;
     const wasPlaying = !audio.paused;
@@ -778,8 +790,10 @@ export class AudiobookSessionManager extends EventTarget {
       }
       this.#emitPlaybackError('Audio playback failed after refresh');
     } finally {
-      // A superseded recovery must not clear the flags of a newer session.
-      if (generation === this.#loadGeneration) {
+      // A newer recovery or stop owns the flags now. A merely superseded
+      // track load does not bump #recoverySeq, so this recovery still clears
+      // its own flags after the user switches tracks.
+      if (recoveryId === this.#recoverySeq) {
         this.#handlingPlaybackError = false;
         this.#recovering = false;
         this.#recoveryUserPaused = false;
@@ -865,7 +879,7 @@ export class AudiobookSessionManager extends EventTarget {
   }
 
   #storageKey(bookId: number): string {
-    const uid = useMyBooksStatusStore.getState().currentUserId ?? 'guest';
+    const uid = this.#progressOwnerId ?? useMyBooksStatusStore.getState().currentUserId ?? 'guest';
     return `audiobook_progress_${uid}_${bookId}`;
   }
 
@@ -876,6 +890,9 @@ export class AudiobookSessionManager extends EventTarget {
     // No successful load yet (or openBook failed): writing track 0 / time 0
     // would overwrite a real saved position.
     if (!this.#loadedUrl) return;
+    // Recovery reloads src, which resets currentTime to 0; the 5s timer or a
+    // pause event during that window must not persist the reset position.
+    if (this.#recovering || this.#handlingPlaybackError) return;
     const track = session.tracks[session.currentTrackIndex];
     if (!track) return;
     const currentTime = Math.max(0, audio.currentTime - (track.start_time ?? 0));
