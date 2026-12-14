@@ -69,6 +69,54 @@ describe('MyBooks audio proxy Range support', () => {
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
   });
 
+  it('does not leak the session cookie to a cross-site caller-chosen host', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response('ok', { status: 200, headers: { 'content-type': 'audio/wav' } }),
+    );
+
+    await GET(
+      new NextRequest(PROXY_URL, {
+        headers: { cookie: 'session=abc', 'sec-fetch-site': 'cross-site' },
+      }),
+    );
+
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(init.headers).not.toHaveProperty('Cookie');
+  });
+
+  it('forwards the cookie for same-origin callers and blocks a foreign referer', async () => {
+    fetchSpy.mockResolvedValue(
+      new Response('ok', { status: 200, headers: { 'content-type': 'audio/wav' } }),
+    );
+
+    await GET(
+      new NextRequest(PROXY_URL, {
+        headers: { cookie: 'session=abc', 'sec-fetch-site': 'same-origin' },
+      }),
+    );
+    expect((fetchSpy.mock.calls[0] as [string, RequestInit])[1].headers).toMatchObject({
+      Cookie: 'session=abc',
+    });
+
+    await GET(
+      new NextRequest(PROXY_URL, {
+        headers: { cookie: 'session=abc', referer: 'https://attacker.example/page' },
+      }),
+    );
+    expect((fetchSpy.mock.calls[1] as [string, RequestInit])[1].headers).not.toHaveProperty(
+      'Cookie',
+    );
+
+    await GET(
+      new NextRequest(PROXY_URL, {
+        headers: { cookie: 'session=abc', referer: 'https://web.readest.com/library' },
+      }),
+    );
+    expect((fetchSpy.mock.calls[2] as [string, RequestInit])[1].headers).toMatchObject({
+      Cookie: 'session=abc',
+    });
+  });
+
   it('clamps an over-long 206 range to the file size', async () => {
     fetchSpy.mockResolvedValueOnce(
       new Response(new Uint8Array(400), {

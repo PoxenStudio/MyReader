@@ -49,6 +49,18 @@ export function resetAudiobookStreamTransport(): void {
 }
 
 /**
+ * Forget the cached transport without stopping the server. The Rust side
+ * reuses a live server on the next `start` and rebuilds one whose accept loop
+ * died — but only `start` reaches that logic, and the cache otherwise lives
+ * for the whole app run. Call this after the loopback route has definitively
+ * failed so a later book gets a fresh start (and, if the process is still
+ * healthy, the same port/token back).
+ */
+export function invalidateAudiobookStreamTransport(): void {
+  resetAudiobookStreamTransport();
+}
+
+/**
  * Stop the Rust server and forget the cached transport. Call on logout,
  * account switch or MyBooks host change so the next playback cannot reuse the
  * previous user's session cookie.

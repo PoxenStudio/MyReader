@@ -116,22 +116,27 @@ pub async fn audiobook_stream_start(
         return Err("upstream base must not contain credentials/query/fragment".to_string());
     }
 
-    let local_root = local_root
-        .filter(|value| !value.trim().is_empty())
-        .map(PathBuf::from)
-        // The Books directory may not exist yet (no audiobook downloaded so
-        // far). Keep the raw path; serve_local canonicalizes lazily so a
-        // directory created later starts working without restarting the app.
-        .map(|path| std::fs::canonicalize(&path).unwrap_or(path));
-
-    // Do not trust the webview to point the local route at an arbitrary
-    // directory: the JS side always passes Books/audiobooks, so anything else
-    // is either a bug or an attempt to widen the file-serving scope.
-    if let Some(root) = &local_root {
-        if !is_audiobooks_root(root) {
-            return Err("local root must be the audiobooks directory".to_string());
+    let local_root = match local_root.filter(|value| !value.trim().is_empty()) {
+        Some(value) => {
+            let path = PathBuf::from(value);
+            // Do not trust the webview to point the local route at an
+            // arbitrary directory: the JS side always passes Books/audiobooks,
+            // so anything else is either a bug or an attempt to widen the
+            // file-serving scope. Check the caller-supplied name BEFORE
+            // resolving: when Books/audiobooks is a junction/symlink,
+            // canonicalize() yields the target's name and would reject a
+            // perfectly legitimate cache path — failing the whole transport,
+            // remote streaming included.
+            if !is_audiobooks_root(&path) {
+                return Err("local root must be the audiobooks directory".to_string());
+            }
+            // The Books directory may not exist yet (no audiobook downloaded
+            // so far). Keep the raw path; serve_local canonicalizes lazily so
+            // a directory created later starts working without restarting.
+            Some(std::fs::canonicalize(&path).unwrap_or(path))
         }
-    }
+        None => None,
+    };
 
     let mut guard = state.inner.lock().await;
     if let Some(handle) = guard.as_ref() {
@@ -567,9 +572,11 @@ async fn proxy_remote(
         None
     };
     if let Some((start, end, total)) = clamped_range {
-        if start >= total {
-            // Malformed upstream 206: start already past EOF. Do not relay a
-            // negative/absurd length or a `start > end` Content-Range.
+        if start >= total || end < start {
+            // Malformed upstream 206: start past EOF, or a reversed range
+            // (MyBooks echoes a hand-crafted `bytes=100-50` verbatim). Do not
+            // relay an invalid `first-byte-pos > last-byte-pos` Content-Range
+            // or a negative/absurd length; answer as a correct server would.
             let _ = write_response_head(
                 stream,
                 416,
@@ -580,11 +587,7 @@ async fn proxy_remote(
             return;
         }
         let end = end.min(total.saturating_sub(1));
-        let length = if total == 0 || end < start {
-            0
-        } else {
-            end - start + 1
-        };
+        let length = end - start + 1;
         response_headers.push(("Content-Range", format!("bytes {start}-{end}/{total}")));
         response_headers.push(("Content-Length", length.to_string()));
     } else {
@@ -892,6 +895,7 @@ fn audio_content_type(path: &Path) -> &'static str {
         Some("opus") => "audio/opus",
         Some("ogg") => "audio/ogg",
         Some("flac") => "audio/flac",
+        Some("aac") => "audio/aac",
         _ => "application/octet-stream",
     }
 }

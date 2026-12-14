@@ -18,6 +18,7 @@ vi.mock('@/services/mybooks/cookieHeaders', () => ({
 
 import {
   ensureAudiobookStreamTransport,
+  invalidateAudiobookStreamTransport,
   refreshAudiobookStreamAuth,
   resetAudiobookStreamTransport,
   stopAudiobookStream,
@@ -107,6 +108,21 @@ describe('audiobook stream transport', () => {
       'audiobook_stream_start',
       expect.objectContaining({ upstreamBase: 'http://other.local' }),
     );
+  });
+
+  it('re-invokes start after a failed loopback attempt invalidates the cache', async () => {
+    localStorage.setItem('mybooks_host', 'http://mybooks.local');
+    const first = await ensureAudiobookStreamTransport(appService);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+
+    invalidateAudiobookStreamTransport();
+    const second = await ensureAudiobookStreamTransport(appService);
+
+    // Rust returns the same live port/token; what matters is that `start` ran
+    // again, because that is the only path that rebuilds a dead accept loop.
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(second).not.toBe(first);
+    expect(second!.remoteUrl(5, 'ch1.mp3')).toBe(first!.remoteUrl(5, 'ch1.mp3'));
   });
 
   it('refreshes the cookie only after the server has started', async () => {

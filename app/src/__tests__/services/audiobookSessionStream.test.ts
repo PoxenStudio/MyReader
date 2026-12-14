@@ -16,9 +16,11 @@ vi.mock('@/services/environment', () => ({
 
 const ensureStreamMock = vi.fn();
 const refreshStreamAuthMock = vi.fn();
+const invalidateStreamMock = vi.fn();
 vi.mock('@/services/audiobook/audiobookStream', () => ({
   ensureAudiobookStreamTransport: (...args: unknown[]) => ensureStreamMock(...args),
   refreshAudiobookStreamAuth: (...args: unknown[]) => refreshStreamAuthMock(...args),
+  invalidateAudiobookStreamTransport: (...args: unknown[]) => invalidateStreamMock(...args),
 }));
 
 const getLocalTrackPathMock = vi.fn();
@@ -53,12 +55,26 @@ import {
 import type { AudioBookDetail, AudioTrack } from '@/services/audiobook/audiobookService';
 
 class FakeAudioElement extends EventTarget implements AudioElementLike {
-  src = '';
+  #src = '';
   currentTime = 0;
   duration = 0;
   playbackRate = 1;
   paused = true;
+  readyState = 0;
+  error: unknown = null;
   failNextLoads = 0;
+
+  get src(): string {
+    return this.#src;
+  }
+  set src(value: string) {
+    this.#src = value;
+    // The HTML media load algorithm resets the position and readiness; model
+    // it so progress-saving regressions around reloads are observable.
+    this.currentTime = 0;
+    this.readyState = 0;
+    this.error = null;
+  }
 
   play = vi.fn(() => {
     this.paused = false;
@@ -73,11 +89,15 @@ class FakeAudioElement extends EventTarget implements AudioElementLike {
     // The HTML media load algorithm resets playbackRate; make the fake do
     // the same so recovery paths must restore it explicitly.
     this.playbackRate = 1;
+    this.currentTime = 0;
+    this.readyState = 0;
     queueMicrotask(() => {
       if (this.failNextLoads > 0) {
         this.failNextLoads--;
+        this.error = { code: 4 };
         this.dispatchEvent(new Event('error'));
       } else {
+        this.readyState = 1;
         this.dispatchEvent(new Event('loadedmetadata'));
       }
     });
@@ -189,6 +209,8 @@ describe('audiobook session loopback streaming', () => {
     expect(fetchRemoteBlobMock).toHaveBeenCalledWith(track().url, expect.anything());
     expect(audio.src).toBe('blob:fallback');
     expect(audio.load).toHaveBeenCalledTimes(3);
+    // A dead/broken loopback server must not stay cached for the app run.
+    expect(invalidateStreamMock).toHaveBeenCalledTimes(1);
   });
 
   it('surfaces the error when loopback and the blob fallback both fail', async () => {
@@ -341,5 +363,70 @@ describe('audiobook session loopback streaming', () => {
 
     expect(manager.getActiveSession()).toBeNull();
     expect(JSON.parse(localStorage.getItem('audiobook_progress_guest_5')!)).toEqual(saved);
+  });
+
+  it('does not overwrite saved progress after a terminal recovery failure', async () => {
+    const saved = { trackIndex: 0, currentTime: 3600, timestamp: 1 };
+    localStorage.setItem('audiobook_progress_guest_5', JSON.stringify(saved));
+    const audio = new FakeAudioElement();
+    const { manager } = await openWith([track()], audio);
+    audio.currentTime = 2;
+    // Recovery reload fails, and the legacy blob fallback fails too.
+    audio.failNextLoads = 2;
+
+    audio.dispatchEvent(new Event('error'));
+
+    await vi.waitFor(() => expect(audio.load).toHaveBeenCalledTimes(3));
+    expect(manager.getActiveSession()).not.toBeNull();
+
+    // pause() and stop() both save; neither may persist the element's reset 0.
+    manager.pause();
+    manager.stop();
+    expect(JSON.parse(localStorage.getItem('audiobook_progress_guest_5')!).currentTime).toBe(3600);
+  });
+
+  it('retries the failed track when play is pressed after a terminal error', async () => {
+    const audio = new FakeAudioElement();
+    const { manager } = await openWith([track()], audio);
+    audio.failNextLoads = 2;
+
+    audio.dispatchEvent(new Event('error'));
+    await vi.waitFor(() => expect(audio.load).toHaveBeenCalledTimes(3));
+    audio.load.mockClear();
+    fetchRemoteBlobMock.mockClear();
+
+    manager.play();
+
+    await vi.waitFor(() => expect(audio.load).toHaveBeenCalledTimes(1));
+    expect(audio.src).toBe('blob:fallback');
+    await vi.waitFor(() => expect(audio.paused).toBe(false));
+  });
+
+  it('does not tear down a newer book when a superseded open fails', async () => {
+    isTauriMock.mockReturnValue(false);
+    let rejectFirst!: (err: Error) => void;
+    resolveLocalBlobMock.mockImplementationOnce(
+      () =>
+        new Promise<string | null>((_, reject) => {
+          rejectFirst = reject;
+        }),
+    );
+    const manager = new AudiobookSessionManager({
+      createAudioElement: () => new FakeAudioElement(),
+      fetchAudioDetail: async (bookId: number) =>
+        detail([track({ url: `/api/audio/${bookId}/a.mp3` })]),
+    });
+    manager.configureAppService(appService);
+
+    const first = manager.openBook(5, { title: 'A' });
+    await vi.waitFor(() => expect(resolveLocalBlobMock).toHaveBeenCalledTimes(1));
+
+    await manager.openBook(6, { title: 'B' });
+    expect(manager.getActiveSession()?.bookId).toBe(6);
+
+    rejectFirst(new Error('blob read failed'));
+    await expect(first).rejects.toThrow('blob read failed');
+
+    expect(manager.getActiveSession()?.bookId).toBe(6);
   });
 });
