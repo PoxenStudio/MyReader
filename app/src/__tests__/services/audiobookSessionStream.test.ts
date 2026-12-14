@@ -1,0 +1,185 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppService } from '@/types/system';
+
+vi.mock('@/services/tts', () => ({
+  ttsSessionManager: { stopActive: vi.fn().mockResolvedValue(undefined) },
+}));
+
+vi.mock('@/store/mybooksStatusStore', () => ({
+  useMyBooksStatusStore: { getState: () => ({ currentUserId: null }) },
+}));
+
+const isTauriMock = vi.fn().mockReturnValue(true);
+vi.mock('@/services/environment', () => ({
+  isTauriAppPlatform: () => isTauriMock(),
+}));
+
+const ensureStreamMock = vi.fn();
+const refreshStreamAuthMock = vi.fn();
+vi.mock('@/services/audiobook/audiobookStream', () => ({
+  ensureAudiobookStreamTransport: (...args: unknown[]) => ensureStreamMock(...args),
+  refreshAudiobookStreamAuth: (...args: unknown[]) => refreshStreamAuthMock(...args),
+}));
+
+const getLocalTrackPathMock = vi.fn();
+const resolveLocalBlobMock = vi.fn();
+vi.mock('@/services/audiobook/audiobookDownloader', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/audiobook/audiobookDownloader')>();
+  return {
+    ...actual,
+    getLocalTrackPath: (...args: unknown[]) => getLocalTrackPathMock(...args),
+    resolveLocalPlaybackUrl: (...args: unknown[]) => resolveLocalBlobMock(...args),
+  };
+});
+
+const fetchRemoteBlobMock = vi.fn();
+vi.mock('@/services/audiobook/audiobookService', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/audiobook/audiobookService')>();
+  return {
+    ...actual,
+    fetchRemoteAudioBlobUrl: (...args: unknown[]) => fetchRemoteBlobMock(...args),
+  };
+});
+
+const refreshSessionMock = vi.fn().mockResolvedValue(true);
+vi.mock('@/services/mybooks/sessionRefresh', () => ({
+  refreshMyBooksSession: () => refreshSessionMock(),
+}));
+
+import {
+  AudiobookSessionManager,
+  type AudioElementLike,
+} from '@/services/audiobook/audiobookSessionManager';
+import type { AudioBookDetail, AudioTrack } from '@/services/audiobook/audiobookService';
+
+class FakeAudioElement extends EventTarget implements AudioElementLike {
+  src = '';
+  currentTime = 0;
+  duration = 0;
+  playbackRate = 1;
+  paused = true;
+  failNextLoads = 0;
+
+  play = vi.fn(() => {
+    this.paused = false;
+    this.dispatchEvent(new Event('play'));
+    return Promise.resolve();
+  });
+  pause = vi.fn(() => {
+    this.paused = true;
+    this.dispatchEvent(new Event('pause'));
+  });
+  load = vi.fn(() => {
+    queueMicrotask(() => {
+      if (this.failNextLoads > 0) {
+        this.failNextLoads--;
+        this.dispatchEvent(new Event('error'));
+      } else {
+        this.dispatchEvent(new Event('loadedmetadata'));
+      }
+    });
+  });
+}
+
+const track = (overrides: Partial<AudioTrack> = {}): AudioTrack => ({
+  filename: 'ch1',
+  url: 'https://mybooks.local/api/audio/5/ch1.mp3',
+  size: 1000,
+  ...overrides,
+});
+
+const detail = (audios: AudioTrack[]): AudioBookDetail => ({
+  audios,
+  total_files: audios.length,
+  is_paid: true,
+});
+
+const appService = {} as AppService;
+const transport = {
+  remoteUrl: (bookId: number, filename: string) => `loopback:r/${bookId}/${filename}`,
+  localUrl: (path: string) => `loopback:l/${path}`,
+};
+
+const openWith = async (audios: AudioTrack[], audio = new FakeAudioElement()) => {
+  const manager = new AudiobookSessionManager({
+    createAudioElement: () => audio,
+    fetchAudioDetail: async () => detail(audios),
+  });
+  manager.configureAppService(appService);
+  await manager.openBook(5, { title: 'Book' });
+  return { manager, audio };
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  isTauriMock.mockReturnValue(true);
+  ensureStreamMock.mockResolvedValue(transport);
+  refreshSessionMock.mockResolvedValue(true);
+  getLocalTrackPathMock.mockResolvedValue(null);
+  resolveLocalBlobMock.mockResolvedValue(null);
+  fetchRemoteBlobMock.mockResolvedValue('blob:fallback');
+});
+
+describe('audiobook session loopback streaming', () => {
+  it('plays a downloaded track through the local route', async () => {
+    getLocalTrackPathMock.mockResolvedValue('C:\\Books\\audiobooks\\5\\ch1.mp3');
+
+    const { audio } = await openWith([track()]);
+
+    expect(audio.src).toBe('loopback:l/C:\\Books\\audiobooks\\5\\ch1.mp3');
+    expect(ensureStreamMock).toHaveBeenCalledWith(appService);
+    expect(fetchRemoteBlobMock).not.toHaveBeenCalled();
+  });
+
+  it('streams a remote track by physical filename', async () => {
+    const { audio } = await openWith([
+      track({
+        filename: '第一章',
+        url: 'https://mybooks.local/api/audio/5/book.m4b',
+      }),
+    ]);
+
+    expect(audio.src).toBe('loopback:r/5/book.m4b');
+    expect(fetchRemoteBlobMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the blob fallback when the loopback server is unavailable', async () => {
+    ensureStreamMock.mockResolvedValue(null);
+
+    const { audio } = await openWith([track()]);
+
+    expect(audio.src).toBe('blob:fallback');
+    expect(fetchRemoteBlobMock).toHaveBeenCalledWith(track().url);
+  });
+
+  it('refreshes auth and retries once when a loopback load fails', async () => {
+    const audio = new FakeAudioElement();
+    audio.failNextLoads = 1;
+
+    await openWith([track()], audio);
+
+    expect(refreshSessionMock).toHaveBeenCalledTimes(1);
+    expect(refreshStreamAuthMock).toHaveBeenCalledTimes(1);
+    expect(audio.load).toHaveBeenCalledTimes(2);
+    expect(audio.src).toBe('loopback:r/5/ch1.mp3');
+  });
+
+  it('falls back to the remote route when a cached file cannot load', async () => {
+    getLocalTrackPathMock.mockResolvedValue('C:\\Books\\audiobooks\\5\\ch1.mp3');
+    const audio = new FakeAudioElement();
+    audio.failNextLoads = 1;
+
+    await openWith([track()], audio);
+
+    expect(audio.load).toHaveBeenCalledTimes(2);
+    expect(audio.src).toBe('loopback:r/5/ch1.mp3');
+  });
+
+  it('surfaces the error when the retry also fails', async () => {
+    const audio = new FakeAudioElement();
+    audio.failNextLoads = 2;
+
+    await expect(openWith([track()], audio)).rejects.toThrow(/Failed to load audio/);
+    expect(audio.load).toHaveBeenCalledTimes(2);
+  });
+});

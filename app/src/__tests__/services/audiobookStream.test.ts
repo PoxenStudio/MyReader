@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppService } from '@/types/system';
+
+const isTauriMock = vi.fn();
+vi.mock('@/services/environment', () => ({
+  isTauriAppPlatform: () => isTauriMock(),
+}));
+
+const invokeMock = vi.fn();
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+const cookieHeadersMock = vi.fn();
+vi.mock('@/services/mybooks/cookieHeaders', () => ({
+  buildMyBooksCookieHeaders: (...args: unknown[]) => cookieHeadersMock(...args),
+}));
+
+import {
+  ensureAudiobookStreamTransport,
+  refreshAudiobookStreamAuth,
+  resetAudiobookStreamTransport,
+} from '@/services/audiobook/audiobookStream';
+
+const appService = {
+  resolveFilePath: vi.fn().mockResolvedValue('C:\\Reader\\Books'),
+} as unknown as AppService;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetAudiobookStreamTransport();
+  localStorage.clear();
+  isTauriMock.mockReturnValue(true);
+  cookieHeadersMock.mockReturnValue({ Cookie: 'session=abc', 'User-Agent': 'MyBooks NAS UA' });
+  invokeMock.mockResolvedValue({ port: 34567, token: 'tok123' });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+
+describe('audiobook stream transport', () => {
+  it('returns null on the web platform without invoking Rust', async () => {
+    isTauriMock.mockReturnValue(false);
+    localStorage.setItem('mybooks_host', 'http://mybooks.local');
+
+    await expect(ensureAudiobookStreamTransport(appService)).resolves.toBeNull();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it('returns null when no MyBooks host is configured', async () => {
+    await expect(ensureAudiobookStreamTransport(appService)).resolves.toBeNull();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it('starts the loopback server and builds encoded media URLs', async () => {
+    localStorage.setItem('mybooks_host', 'http://mybooks.local/');
+
+    const transport = await ensureAudiobookStreamTransport(appService);
+
+    expect(invokeMock).toHaveBeenCalledWith('audiobook_stream_start', {
+      upstreamBase: 'http://mybooks.local',
+      cookie: 'session=abc',
+      userAgent: 'MyBooks NAS UA',
+      localRoot: 'C:\\Reader\\Books',
+    });
+    expect(cookieHeadersMock).toHaveBeenCalledWith('http://mybooks.local/api/audio/0/stream', {
+      alwaysSession: true,
+    });
+    expect(transport!.remoteUrl(5, '第一章 a.mp3')).toBe(
+      `http://127.0.0.1:34567/s/tok123/r/5/${encodeURIComponent('第一章 a.mp3')}`,
+    );
+    expect(transport!.localUrl('C:\\Reader\\Books\\audiobooks\\5\\a b.mp3')).toBe(
+      `http://127.0.0.1:34567/s/tok123/l?path=${encodeURIComponent(
+        'C:\\Reader\\Books\\audiobooks\\5\\a b.mp3',
+      )}`,
+    );
+    // The token is not a credential and must not be persisted.
+    expect(JSON.stringify(localStorage)).not.toContain('tok123');
+  });
+
+  it('returns null and keeps the blob fallback when Rust fails', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem('mybooks_host', 'http://mybooks.local');
+    invokeMock.mockRejectedValueOnce(new Error('bind failed'));
+
+    await expect(ensureAudiobookStreamTransport(appService)).resolves.toBeNull();
+    expect(consoleError).toHaveBeenCalled();
+  });
+
+  it('reuses the running server until the MyBooks host changes', async () => {
+    localStorage.setItem('mybooks_host', 'http://mybooks.local');
+    const first = await ensureAudiobookStreamTransport(appService);
+    const second = await ensureAudiobookStreamTransport(appService);
+    expect(second).toBe(first);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+
+    localStorage.setItem('mybooks_host', 'http://other.local');
+    await ensureAudiobookStreamTransport(appService);
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      'audiobook_stream_start',
+      expect.objectContaining({ upstreamBase: 'http://other.local' }),
+    );
+  });
+
+  it('refreshes the cookie only after the server has started', async () => {
+    localStorage.setItem('mybooks_host', 'http://mybooks.local');
+    await refreshAudiobookStreamAuth();
+    expect(invokeMock).not.toHaveBeenCalled();
+
+    await ensureAudiobookStreamTransport(appService);
+    invokeMock.mockClear();
+    await refreshAudiobookStreamAuth();
+
+    expect(invokeMock).toHaveBeenCalledWith('audiobook_stream_update_auth', {
+      cookie: 'session=abc',
+      userAgent: 'MyBooks NAS UA',
+    });
+  });
+});

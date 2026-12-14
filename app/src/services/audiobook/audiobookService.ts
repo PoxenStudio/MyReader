@@ -68,13 +68,12 @@ export async function getAudioBookDetail(bookId: number): Promise<AudioBookDetai
  * - Tauri：直接拼接 `mybooks_host`。注意这个直连地址本身**不带认证**——
  *   audio 接口要求登录 cookie，而该 cookie 存在 tauriFetch 自己的原生
  *   jar 里，对 webview 原生请求（<audio src=...>）不可见，直接播放会
- *   401（同 avatar 直连图曾踩过的坑）。调用方必须用 `fetchRemoteAudioBlobUrl`
- *   把这个地址转成 Blob URL 才能实际播放，见 audiobookSessionManager.ts。
- * - Web：走已有的 `/api/mybooks/proxy/<path>` 通用代理（同源，自动带上
- *   Cookie，避免 CORS）。注意：该通用代理目前不转发 Range 请求/响应头，
- *   因此"在线流式播放时拖动到尚未缓冲的位置"在浏览器端体验会打折扣——这不
- *   影响已下载到本地离线播放的场景，仅影响在线试听的拖动体验，本期先接受
- *   这个已知限制。
+ *   401（同 avatar 直连图曾踩过的坑）。正常路径改由 audiobookStream.ts
+ *   的回环服务器代发 Cookie + Range；`fetchRemoteAudioBlobUrl` 只保留为
+ *   回环服务器启动失败时的兜底。
+ * - Web：走 `/api/mybooks/proxy/<path>` 通用代理（同源，自动带上 Cookie，
+ *   避免 CORS）。代理已透传 Range/If-Range 与 206 相关响应头，因此在线
+ *   播放可以边下边播、拖动到未缓冲区间。
  * 没有配置 `mybooks_host`（理论上不会发生，音频功能本身依赖已登录的
  * MyBooks 连接）时原样返回，交给调用方兜底。
  */

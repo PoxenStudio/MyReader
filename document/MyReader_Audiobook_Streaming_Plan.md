@@ -6,6 +6,8 @@
 - 基线：v0.11.0 线（`develop` @ `62acd9d`）
 - 关联文档：`document/MyReader_Audiobook_Feature_Design.md`（有声书 v1 设计，§5.11/§6.1/§6.4）、PR #60（TTS 迷你播放器悬浮层）
 
+> **实施状态（2026-12-14）**：P0（Next 代理透传 Range + HEAD 探测）、P1（Rust 回环流代理 remote/local 路由）、P3（本地读盘去 Blob）与 Tauri 字幕鉴权修复已在本 PR 提交；Android/iOS 的 cleartext/ATS 真机矩阵仍待验证。
+
 ---
 
 ## 0. 结论（TL;DR）

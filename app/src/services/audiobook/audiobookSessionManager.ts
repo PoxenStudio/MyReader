@@ -23,7 +23,12 @@ import {
   type AudioTrack,
 } from './audiobookService';
 import { findActiveCueIndex, parseSubtitle, type SubtitleCue } from './audioSubtitle';
-import { resolveLocalPlaybackUrl } from './audiobookDownloader';
+import {
+  getLocalTrackPath,
+  physicalFilename,
+  resolveLocalPlaybackUrl,
+} from './audiobookDownloader';
+import { ensureAudiobookStreamTransport, refreshAudiobookStreamAuth } from './audiobookStream';
 import { audiobookMediaBridge } from './audiobookMediaBridge';
 import { isTauriAppPlatform } from '@/services/environment';
 import type { AppService } from '@/types/system';
@@ -135,6 +140,19 @@ export class AudiobookSessionManager extends EventTarget {
     this.#fetchSubtitle =
       deps.fetchSubtitle ??
       (async (url) => {
+        // On Tauri the subtitle URL is a direct MyBooks URL; the webview's
+        // native fetch has no session cookie, so replay it via plugin-http.
+        if (isTauriAppPlatform()) {
+          const [{ fetch: tauriFetch }, { buildMyBooksCookieHeaders }] = await Promise.all([
+            import('@tauri-apps/plugin-http'),
+            import('@/services/mybooks/cookieHeaders'),
+          ]);
+          const res = await tauriFetch(url, {
+            headers: buildMyBooksCookieHeaders(url, { alwaysSession: true }),
+          });
+          if (!res.ok) throw new Error(`Failed to fetch subtitle: ${res.status}`);
+          return res.text();
+        }
         const res = await fetch(url, { credentials: 'include' });
         if (!res.ok) throw new Error(`Failed to fetch subtitle: ${res.status}`);
         return res.text();
@@ -344,41 +362,85 @@ export class AudiobookSessionManager extends EventTarget {
     if (sameFile) {
       audio.currentTime = targetTime;
     } else {
-      const resolved =
-        (await this.#resolvePlaybackUrl?.(session.bookId, track)) ||
-        (this.#appService &&
-          (await resolveLocalPlaybackUrl(this.#appService, session.bookId, track)));
-      // A not-yet-downloaded track on Tauri can't be streamed directly:
-      // <audio src> in the webview has no access to tauriFetch's session
-      // cookie, so the MyBooks audio endpoint 401s. Fetch it through
-      // tauriFetch instead and play the resulting Blob.
+      // Priority: explicit test/override hook → loopback streaming (Tauri) →
+      // local Blob (web) → blob download (Tauri fallback) / proxy (web).
+      const resolved = await this.#resolvePlaybackUrl?.(session.bookId, track);
       const remoteUrl = resolveAudioTrackUrl(track.url);
-      const src =
-        resolved || (isTauriAppPlatform() ? await fetchRemoteAudioBlobUrl(remoteUrl) : remoteUrl);
+      const streamTransport = isTauriAppPlatform()
+        ? await ensureAudiobookStreamTransport(this.#appService)
+        : null;
+
+      let src: string;
+      let fallbackSrc: string | null = null;
+      let isLoopback = false;
+      if (resolved) {
+        src = resolved;
+      } else if (streamTransport) {
+        // Loopback server replays the session cookie and Range headers, so
+        // <audio> can seek and start playing before the file is fully sent.
+        const localPath = this.#appService
+          ? await getLocalTrackPath(this.#appService, session.bookId, track)
+          : null;
+        const streamed = streamTransport.remoteUrl(session.bookId, physicalFilename(track));
+        if (localPath) {
+          src = streamTransport.localUrl(localPath);
+          // Missing/renamed cache file: fall back to the same chapter over
+          // the remote route instead of failing playback.
+          fallbackSrc = streamed;
+        } else {
+          src = streamed;
+        }
+        isLoopback = true;
+      } else {
+        src =
+          (this.#appService &&
+            (await resolveLocalPlaybackUrl(this.#appService, session.bookId, track))) ||
+          (isTauriAppPlatform() ? await fetchRemoteAudioBlobUrl(remoteUrl) : remoteUrl);
+      }
       audio.src = src;
       this.#loadedUrl = track.url;
       audio.playbackRate = this.#rate;
       // Without an 'error' listener, a bad URL/CORS/network failure never
       // fires 'loadedmetadata' and openBook() hangs forever with no visible
       // failure — this is what makes tapping a book look like a no-op.
-      await new Promise<void>((resolve, reject) => {
-        const cleanup = () => {
-          audio.removeEventListener('loadedmetadata', onReady);
-          audio.removeEventListener('error', onError);
-        };
-        const onReady = () => {
-          cleanup();
-          audio.currentTime = targetTime;
-          resolve();
-        };
-        const onError = () => {
-          cleanup();
-          reject(new Error(`Failed to load audio: ${src}`));
-        };
-        audio.addEventListener('loadedmetadata', onReady);
-        audio.addEventListener('error', onError);
-        audio.load();
-      });
+      const loadSource = () =>
+        new Promise<void>((resolve, reject) => {
+          const cleanup = () => {
+            audio.removeEventListener('loadedmetadata', onReady);
+            audio.removeEventListener('error', onError);
+          };
+          const onReady = () => {
+            cleanup();
+            audio.currentTime = targetTime;
+            resolve();
+          };
+          const onError = () => {
+            cleanup();
+            reject(new Error(`Failed to load audio: ${src}`));
+          };
+          audio.addEventListener('loadedmetadata', onReady);
+          audio.addEventListener('error', onError);
+          audio.load();
+        });
+
+      try {
+        await loadSource();
+      } catch (err) {
+        if (!isLoopback) throw err;
+        // Expired session / server restart: refresh the MyBooks session,
+        // replay the new cookie into the loopback server and retry once.
+        // A second failure is real and propagates to the caller.
+        try {
+          const { refreshMyBooksSession } = await import('@/services/mybooks/sessionRefresh');
+          await refreshMyBooksSession().catch(() => false);
+          await refreshAudiobookStreamAuth();
+          src = fallbackSrc ?? src;
+          audio.src = src;
+          await loadSource();
+        } catch {
+          throw err;
+        }
+      }
     }
     void this.#loadSubtitle(track.subtitle);
     this.dispatchEvent(new CustomEvent('session-changed', { detail: { active: true } }));
