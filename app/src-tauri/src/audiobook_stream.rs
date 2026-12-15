@@ -457,7 +457,12 @@ fn percent_decode(value: &str) -> Option<String> {
 }
 
 fn build_upstream_url(base: &str, book_id: &str, filename: &str) -> Option<reqwest::Url> {
-    let mut url = reqwest::Url::parse(&format!("{base}/api/audio/{book_id}/")).ok()?;
+    // No trailing slash before push(): `path_segments_mut().push()` appends a
+    // segment without first dropping the empty trailing one, so a
+    // `.../api/audio/8855/` base produced `/api/audio/8855//<file>` — MyBooks
+    // 404s that, the loopback load fails, and playback falls back to a
+    // whole-file blob download.
+    let mut url = reqwest::Url::parse(&format!("{base}/api/audio/{book_id}")).ok()?;
     url.path_segments_mut().ok()?.push(filename);
     Some(url)
 }
@@ -1082,6 +1087,17 @@ mod tests {
         assert_eq!(parse_content_range("bytes 0-0/1"), Some((0, 0, 1)));
         assert_eq!(parse_content_range("bytes */500"), None);
         assert_eq!(parse_content_range("bytes 0-1/*"), None);
+    }
+
+    #[test]
+    fn builds_upstream_url_without_a_double_slash() {
+        let url =
+            build_upstream_url("https://mybooks.example.com", "8855", "0001 制作说明.wav")
+                .expect("upstream url");
+        assert!(!url.path().contains("//"), "double slash in {}", url.path());
+        assert!(url.path().starts_with("/api/audio/8855/"));
+        assert!(url.path().ends_with(".wav"));
+        assert_eq!(url.path().matches('/').count(), 4);
     }
 
     #[test]
