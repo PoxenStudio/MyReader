@@ -61,7 +61,7 @@ class FakeAudioElement extends EventTarget implements AudioElementLike {
   playbackRate = 1;
   paused = true;
   readyState = 0;
-  error: unknown = null;
+  error: { code?: number } | null = null;
   failNextLoads = 0;
 
   get src(): string {

@@ -72,7 +72,7 @@ export interface AudioElementLike extends EventTarget {
   // can stay minimal. A dead/reloading element reports readyState 0 and/or a
   // non-null error, and its currentTime is not trustworthy then.
   readyState?: number;
-  error?: unknown;
+  error?: { code?: number } | null;
   play(): Promise<void> | void;
   pause(): void;
   load(): void;
@@ -614,6 +614,14 @@ export class AudiobookSessionManager extends EventTarget {
           await this.#waitForMetadata(audio, timeoutMs);
         } catch {
           // Do not put the run-scoped token or absolute local path in logs.
+          // The MediaError code is the fastest way to tell a rejected URL
+          // (4 = SRC_NOT_SUPPORTED) from a network failure (2).
+          const code = audio.error?.code;
+          console.warn(
+            `[audiobook] source failed (${this.#describeSource(url)}${
+              code === undefined ? '' : `, media error ${code}`
+            })`,
+          );
           throw new Error(`Failed to load audio from ${this.#describeSource(url)}`);
         }
         if (loadGeneration !== this.#loadGeneration) {
@@ -676,6 +684,7 @@ export class AudiobookSessionManager extends EventTarget {
         // platform media policy), or the cached transport points at a server
         // whose accept loop died. Forget the cache: the next openBook calls
         // start again, which reuses a live server and rebuilds a dead one.
+        console.warn('[audiobook] loopback stream unusable; using whole-file blob fallback');
         invalidateAudiobookStreamTransport();
         // Stop retrying streaming for this playback session and replay through
         // the legacy whole-file blob path.

@@ -927,10 +927,26 @@ async fn write_response_head(
     headers: &[(&str, String)],
     content_length: Option<u64>,
 ) -> std::io::Result<()> {
+    let head = build_response_head(status, headers, content_length);
+    stream.write_all(head.as_bytes()).await?;
+    stream.flush().await
+}
+
+/// Serialize an HTTP/1.1 response head. The CRLF after the status line is
+/// mandatory: without it the first header is glued onto the status line
+/// (`HTTP/1.1 404 Not FoundContent-Length: 0`), which lenient clients like
+/// curl tolerate but Chromium rejects outright with
+/// ERR_INVALID_HTTP_RESPONSE — every <audio> load then fails instantly.
+fn build_response_head(
+    status: u16,
+    headers: &[(&str, String)],
+    content_length: Option<u64>,
+) -> String {
     let mut head = String::with_capacity(256);
     head.push_str("HTTP/1.1 ");
     head.push_str(&status.to_string());
     the_reason(&mut head, status);
+    head.push_str("\r\n");
     for (name, value) in headers {
         head.push_str(name);
         head.push_str(": ");
@@ -943,8 +959,7 @@ async fn write_response_head(
         head.push_str("\r\n");
     }
     head.push_str("Connection: close\r\n\r\n");
-    stream.write_all(head.as_bytes()).await?;
-    stream.flush().await
+    head
 }
 
 fn the_reason(head: &mut String, status: u16) {
@@ -1067,5 +1082,32 @@ mod tests {
         assert_eq!(parse_content_range("bytes 0-0/1"), Some((0, 0, 1)));
         assert_eq!(parse_content_range("bytes */500"), None);
         assert_eq!(parse_content_range("bytes 0-1/*"), None);
+    }
+
+    #[test]
+    fn response_head_terminates_the_status_line() {
+        // The status line must end with CRLF; otherwise Chromium parses the
+        // first header as part of the reason phrase and rejects the response.
+        assert_eq!(
+            build_response_head(404, &[], Some(0)),
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        assert_eq!(
+            build_response_head(
+                206,
+                &[
+                    ("Accept-Ranges", "bytes".to_string()),
+                    ("Content-Range", "bytes 0-99/1000".to_string()),
+                ],
+                Some(100),
+            ),
+            concat!(
+                "HTTP/1.1 206 Partial Content\r\n",
+                "Accept-Ranges: bytes\r\n",
+                "Content-Range: bytes 0-99/1000\r\n",
+                "Content-Length: 100\r\n",
+                "Connection: close\r\n\r\n",
+            )
+        );
     }
 }
