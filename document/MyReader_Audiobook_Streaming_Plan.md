@@ -10,7 +10,9 @@
 >
 > **已知取舍（未在本 PR 处理）**：回环连接数未设上限；暂停超过 180s 时 Chromium 停止读 socket，客户端写超时会让该次响应提前结束，播放器走恢复路径重新 Range/重载。真机验证时应确认恢复行为可接受。
 >
-> **仍需真机验证**：Android release 的回环媒体加载（CI 与 `pnpm android:init` / `pnpm android:build` 统一经 `scripts/prepare-android-project.ts` 放行 `usesCleartextTraffic`，直接 `tauri android build` 前需先跑 `pnpm android:prepare`）、iOS ATS/WKWebView 回环媒体加载、后台/锁屏续播（iOS 缺 `UIBackgroundModes: audio`，本期按前台播放验收）。
+> **真机验证（2026-12-15，Android 0.10.3 arm64，官方签名包）**：回环流式播放已通过——打开、切轨、拖动均为单斜杠 `/api/audio/<id>/<file>` 的 **206 Range** 响应，应用日志无 `source failed`、无整文件 blob 回退，MediaSession 正常记录进度。真机暴露并修复了两个问题：①Rust 响应状态行缺 CRLF（Chromium `ERR_INVALID_HTTP_RESPONSE`）；②上游 URL 多一个空路径段（`/api/audio/8855//<file>` → 404）。
+>
+> **仍需真机验证**：iOS ATS/WKWebView 回环媒体加载、Android/iOS 后台/锁屏续播（iOS 缺 `UIBackgroundModes: audio`，本期按前台播放验收）；并留意暂停超过 180s 时客户端写超时的恢复行为（已知取舍）。
 
 ---
 
