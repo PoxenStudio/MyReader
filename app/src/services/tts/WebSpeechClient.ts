@@ -7,6 +7,10 @@ import { WEB_SPEECH_BLACKLISTED_VOICES } from './TTSData';
 import { TTSController } from './TTSController';
 import { TTSUtils } from './TTSUtils';
 
+// Some WebViews expose speechSynthesis but never populate voices or fire
+// onvoiceschanged. Cap the wait so TTS init and the voice picker cannot hang.
+export const WEB_SPEECH_INIT_TIMEOUT_MS = 5000;
+
 interface TTSBoundaryEvent {
   type: 'boundary' | 'end' | 'error';
   speaking: boolean;
@@ -100,6 +104,14 @@ export class WebSpeechClient implements TTSClient {
       return this.initialized;
     }
     await new Promise<void>((resolve) => {
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      const finish = () => {
+        if (timeoutId !== undefined) {
+          clearTimeout(timeoutId);
+          timeoutId = undefined;
+        }
+        resolve();
+      };
       const populateVoices = () => {
         this.#voices = this.#synth.getVoices().map((voice) => {
           const webSpeechVoice = voice as WebSpeechVoice;
@@ -107,16 +119,22 @@ export class WebSpeechClient implements TTSClient {
           return webSpeechVoice;
         });
         // console.log('Voices', this.#voices);
-        resolve();
+        finish();
       };
 
       if (this.#synth.getVoices().length > 0) {
         populateVoices();
       } else if (this.#synth.onvoiceschanged !== undefined) {
+        timeoutId = setTimeout(() => {
+          if (this.#synth.onvoiceschanged === populateVoices) {
+            this.#synth.onvoiceschanged = null;
+          }
+          populateVoices();
+        }, WEB_SPEECH_INIT_TIMEOUT_MS);
         this.#synth.onvoiceschanged = populateVoices;
       } else {
         console.warn('Voiceschanged event not supported.');
-        resolve();
+        finish();
       }
     });
     this.initialized = true;

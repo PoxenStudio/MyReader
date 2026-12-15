@@ -168,6 +168,10 @@ export class TTSController extends EventTarget {
   // Terminal latch: section transitions/retries must not resurrect a session
   // after the user stopped it (shutdown).
   #shuttingDown = false;
+  // Background engine probes started by the native-preferred init fast path.
+  // getVoices() awaits this so opening the picker after first audio still sees
+  // the other engines' final voice lists instead of a stale disabled snapshot.
+  #secondaryInit: Promise<void> | null = null;
   // Controller-owned foliate TTS text instance. view.close() nulls view.tts,
   // so the controller keeps its own handle (mirrored to view.tts while a view
   // is attached, for external consumers).
@@ -423,19 +427,115 @@ export class TTSController extends EventTarget {
   }
 
   async init() {
-    const availableClients = [];
-    if (await this.ttsEdgeClient.init()) {
+    if (this.#shuttingDown) return;
+
+    const preferredClientName = TTSUtils.getPreferredClient();
+    const nativePreferred =
+      !!this.ttsNativeClient && preferredClientName === this.ttsNativeClient.name;
+
+    const initEdge = async (): Promise<boolean> => {
+      let ok = false;
+      try {
+        ok = await this.ttsEdgeClient.init();
+      } catch (err) {
+        console.warn('TTS edge client init failed:', err);
+      }
+      if (this.#shuttingDown) {
+        if (ok) await this.ttsEdgeClient.shutdown().catch(() => {});
+        return false;
+      }
+      try {
+        this.ttsEdgeVoices = await this.ttsEdgeClient.getAllVoices();
+      } catch (err) {
+        console.warn('TTS edge client voice list failed:', err);
+      }
+      return ok;
+    };
+    const initNative = async (): Promise<boolean> => {
+      if (!this.ttsNativeClient) return false;
+      let ok = false;
+      try {
+        ok = await this.ttsNativeClient.init();
+        if (!ok) return false;
+        if (this.#shuttingDown) {
+          await this.ttsNativeClient.shutdown().catch(() => {});
+          return false;
+        }
+        this.ttsNativeVoices = await this.ttsNativeClient.getAllVoices();
+        if (this.#shuttingDown) {
+          await this.ttsNativeClient.shutdown().catch(() => {});
+          return false;
+        }
+      } catch (err) {
+        console.warn('TTS native client init failed:', err);
+        return false;
+      }
+      return ok;
+    };
+    const initWeb = async (): Promise<boolean> => {
+      let ok = false;
+      try {
+        ok = await this.ttsWebClient.init();
+      } catch (err) {
+        console.warn('TTS web client init failed:', err);
+      }
+      if (this.#shuttingDown) {
+        if (ok) await this.ttsWebClient.shutdown().catch(() => {});
+        return false;
+      }
+      try {
+        this.ttsWebVoices = await this.ttsWebClient.getAllVoices();
+      } catch (err) {
+        console.warn('TTS web client voice list failed:', err);
+      }
+      return ok;
+    };
+
+    // A remembered device-engine choice must not wait on the Edge network
+    // probe (or the WebSpeech voice wait): those can take seconds — or hang on
+    // a blocked network — even though the user asked for the native engine.
+    // Probe the other engines in the background so their voices still reach
+    // the picker; only the native engine gates first audio.
+    if (nativePreferred) {
+      const edgeReady = initEdge();
+      const webReady = initWeb();
+      const secondaryInit = Promise.allSettled([edgeReady, webReady]).then(() => undefined);
+      this.#secondaryInit = secondaryInit;
+      if (await initNative()) {
+        if (this.#shuttingDown) return;
+        this.ttsClient = this.ttsNativeClient!;
+        return;
+      }
+      if (this.#shuttingDown) return;
+      // Native init failed: fall back to whichever other engine came up. Wait
+      // for Edge first; only await the WebSpeech probe if Edge also failed, so
+      // a stalled WebView voiceschanged cannot hide a ready Edge client.
+      const edgeOk = await edgeReady;
+      if (this.#shuttingDown) return;
+      if (edgeOk) {
+        this.ttsClient = this.ttsEdgeClient;
+        return;
+      }
+      await webReady;
+      if (this.#shuttingDown) return;
+      this.ttsClient = this.ttsWebClient;
+      return;
+    }
+
+    const availableClients: TTSClient[] = [];
+    if (await initEdge()) {
       availableClients.push(this.ttsEdgeClient);
     }
-    if (this.ttsNativeClient && (await this.ttsNativeClient.init())) {
+    if (this.#shuttingDown) return;
+    if (this.ttsNativeClient && (await initNative())) {
       availableClients.push(this.ttsNativeClient);
-      this.ttsNativeVoices = await this.ttsNativeClient.getAllVoices();
     }
-    if (await this.ttsWebClient.init()) {
+    if (this.#shuttingDown) return;
+    if (await initWeb()) {
       availableClients.push(this.ttsWebClient);
     }
+    if (this.#shuttingDown) return;
     this.ttsClient = availableClients[0] || this.ttsWebClient;
-    const preferredClientName = TTSUtils.getPreferredClient();
     if (preferredClientName) {
       const preferredClient = availableClients.find(
         (client) => client.name === preferredClientName,
@@ -444,8 +544,6 @@ export class TTSController extends EventTarget {
         this.ttsClient = preferredClient;
       }
     }
-    this.ttsWebVoices = await this.ttsWebClient.getAllVoices();
-    this.ttsEdgeVoices = await this.ttsEdgeClient.getAllVoices();
   }
 
   #getPrimaryContent() {
@@ -1316,9 +1414,12 @@ export class TTSController extends EventTarget {
   }
 
   async setPrimaryLang(lang: string) {
-    if (this.ttsEdgeClient.initialized) this.ttsEdgeClient.setPrimaryLang(lang);
-    if (this.ttsWebClient.initialized) this.ttsWebClient.setPrimaryLang(lang);
-    if (this.ttsNativeClient?.initialized) this.ttsNativeClient?.setPrimaryLang(lang);
+    // Apply unconditionally: on the native-preferred fast path Edge/Web are
+    // still initializing in the background, and they must inherit the book's
+    // language for their later SSML fallback behavior.
+    this.ttsEdgeClient.setPrimaryLang(lang);
+    this.ttsWebClient.setPrimaryLang(lang);
+    this.ttsNativeClient?.setPrimaryLang(lang);
   }
 
   async setRate(rate: number) {
@@ -1329,6 +1430,7 @@ export class TTSController extends EventTarget {
   }
 
   async getVoices(lang: string) {
+    if (this.#secondaryInit) await this.#secondaryInit;
     const ttsWebVoices = await this.ttsWebClient.getVoices(lang);
     const ttsEdgeVoices = await this.ttsEdgeClient.getVoices(lang);
     const ttsNativeVoices = (await this.ttsNativeClient?.getVoices(lang)) ?? [];
@@ -1598,6 +1700,7 @@ export class TTSController extends EventTarget {
 
   async shutdown() {
     this.#shuttingDown = true;
+    this.#secondaryInit = null;
     // Invalidate any attachView/init that is still in flight: revive after
     // shutdown must be impossible.
     this.#attachEpoch++;

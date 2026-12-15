@@ -662,7 +662,10 @@ export class EdgeSpeechTTS {
     }
   }
 
-  async #fetchEdgeSpeechHttp({ lang, text, voice, rate }: EdgeTTSPayload): Promise<Response> {
+  async #fetchEdgeSpeechHttp(
+    { lang, text, voice, rate }: EdgeTTSPayload,
+    signal?: AbortSignal,
+  ): Promise<Response> {
     const body = JSON.stringify({ input: text, voice, rate, lang });
 
     // Prefer the connected MyBooks server's own `/api/tts/edge` proxy (see
@@ -679,6 +682,7 @@ export class EdgeSpeechTTS {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
+        signal,
       });
     } else if (host) {
       // Web: route through the same-origin Next.js proxy so the browser's
@@ -690,6 +694,7 @@ export class EdgeSpeechTTS {
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body,
+        signal,
       });
     } else {
       // No MyBooks connection: fall back to MyReader's own `/api/tts/edge`.
@@ -698,6 +703,7 @@ export class EdgeSpeechTTS {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
+        signal,
       });
     }
 
@@ -708,7 +714,11 @@ export class EdgeSpeechTTS {
     return response;
   }
 
-  async #fetchEdgeSpeechWs({ lang, text, voice, rate }: EdgeTTSPayload): Promise<EdgeSpeechAudio> {
+  async #fetchEdgeSpeechWs(
+    { lang, text, voice, rate }: EdgeTTSPayload,
+    signal?: AbortSignal,
+  ): Promise<EdgeSpeechAudio> {
+    if (signal?.aborted) throw new Error('Aborted');
     const connectId = randomMd5();
     const params = new URLSearchParams({
       'Ocp-Apim-Subscription-Key': EDGE_API_TOKEN,
@@ -790,48 +800,95 @@ export class EdgeSpeechTTS {
     const config = genSendContent(configHeaders, configContent);
 
     if (isTauriAppPlatform()) {
-      return new Promise(async (resolve, reject) => {
-        try {
-          const TauriWebSocket = (await import('@tauri-apps/plugin-websocket')).default;
-          const ws = await TauriWebSocket.connect(url, { headers: baseHeaders });
-          let audioData = new ArrayBuffer(0);
-          const boundaries: TTSWordBoundary[] = [];
-          const messageUnlisten = await ws.addListener((msg) => {
-            if (msg.type === 'Text') {
-              const { headers, body } = getHeadersAndData(msg.data as string);
-              if (headers['Path'] === 'audio.metadata') {
-                boundaries.push(...parseAudioMetadataBody(body.trim()));
-              } else if (headers['Path'] === 'turn.end') {
-                ws.disconnect();
-                messageUnlisten();
-                if (!audioData.byteLength) {
-                  return reject(new Error('No audio data received.'));
-                }
-                resolve({ response: new Response(audioData), boundaries });
-              }
-            } else if (msg.type === 'Binary') {
-              let buffer: ArrayBufferLike;
-              if (msg.data instanceof Uint8Array) {
-                buffer = msg.data.buffer;
-              } else {
-                buffer = new Uint8Array(msg.data).buffer;
-              }
-              const dataView = new DataView(buffer);
-              const headerLength = dataView.getInt16(0);
-              if (buffer.byteLength > headerLength + 2) {
-                const newBody = buffer.slice(2 + headerLength);
-                const merged = new Uint8Array(audioData.byteLength + newBody.byteLength);
-                merged.set(new Uint8Array(audioData), 0);
-                merged.set(new Uint8Array(newBody), audioData.byteLength);
-                audioData = merged.buffer;
-              }
-            }
-          });
-          await ws.send(config);
-          await ws.send(content);
-        } catch (error) {
-          reject(new Error(`WebSocket error occurred: ${error}`));
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        let socket: { disconnect: () => Promise<void> } | null = null;
+        let messageUnlisten: (() => void) | null = null;
+        const closeSocket = () => {
+          try {
+            const result = socket?.disconnect();
+            if (result) void result.catch(() => {});
+          } catch {
+            // ignore close failures
+          }
+        };
+        const cleanup = () => {
+          signal?.removeEventListener('abort', onAbort);
+          messageUnlisten?.();
+          messageUnlisten = null;
+        };
+        const onAbort = () => fail(new Error('Aborted'));
+        const fail = (err: Error) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          closeSocket();
+          reject(err);
+        };
+        const finish = (audio: EdgeSpeechAudio) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          closeSocket();
+          resolve(audio);
+        };
+        if (signal?.aborted) {
+          fail(new Error('Aborted'));
+          return;
         }
+        signal?.addEventListener('abort', onAbort, { once: true });
+
+        (async () => {
+          try {
+            const TauriWebSocket = (await import('@tauri-apps/plugin-websocket')).default;
+            const ws = await TauriWebSocket.connect(url, { headers: baseHeaders });
+            if (settled) {
+              await ws.disconnect().catch(() => {});
+              return;
+            }
+            socket = ws;
+            let audioData = new ArrayBuffer(0);
+            const boundaries: TTSWordBoundary[] = [];
+            messageUnlisten = ws.addListener((msg) => {
+              if (settled) return;
+              if (msg.type === 'Text') {
+                const { headers, body } = getHeadersAndData(msg.data as string);
+                if (headers['Path'] === 'audio.metadata') {
+                  boundaries.push(...parseAudioMetadataBody(body.trim()));
+                } else if (headers['Path'] === 'turn.end') {
+                  if (!audioData.byteLength) {
+                    fail(new Error('No audio data received.'));
+                    return;
+                  }
+                  finish({ response: new Response(audioData), boundaries });
+                }
+              } else if (msg.type === 'Binary') {
+                let buffer: ArrayBufferLike;
+                if (msg.data instanceof Uint8Array) {
+                  buffer = msg.data.buffer;
+                } else {
+                  buffer = new Uint8Array(msg.data).buffer;
+                }
+                const dataView = new DataView(buffer);
+                const headerLength = dataView.getInt16(0);
+                if (buffer.byteLength > headerLength + 2) {
+                  const newBody = buffer.slice(2 + headerLength);
+                  const merged = new Uint8Array(audioData.byteLength + newBody.byteLength);
+                  merged.set(new Uint8Array(audioData), 0);
+                  merged.set(new Uint8Array(newBody), audioData.byteLength);
+                  audioData = merged.buffer;
+                }
+              } else if (msg.type === 'Close') {
+                fail(new Error('WebSocket closed before turn.end'));
+              }
+            });
+            if (settled) return;
+            await ws.send(config);
+            await ws.send(content);
+          } catch (error) {
+            fail(error instanceof Error ? error : new Error(`WebSocket error occurred: ${error}`));
+          }
+        })();
       });
     } else if (isCloudflareWorkers()) {
       // The Workers path backs the HTTPS proxy route. It captures both the
@@ -851,6 +908,7 @@ export class EdgeSpeechTTS {
                 ...baseHeaders,
                 Upgrade: 'websocket',
               },
+              signal,
             })) as UpgradeResponse;
 
             if (upgradeResponse.status !== 101 || !upgradeResponse.webSocket) {
@@ -863,6 +921,23 @@ export class EdgeSpeechTTS {
             let audioData = new ArrayBuffer(0);
             const boundaries: TTSWordBoundary[] = [];
             let settled = false;
+            const cleanupAbort = () => signal?.removeEventListener('abort', onAbort);
+            const onAbort = () => {
+              if (settled) return;
+              settled = true;
+              cleanupAbort();
+              try {
+                ws.close();
+              } catch {
+                // ignore close failures
+              }
+              reject(new Error('Aborted'));
+            };
+            if (signal?.aborted) {
+              onAbort();
+              return;
+            }
+            signal?.addEventListener('abort', onAbort, { once: true });
             // Cloudflare Workers deliver binary WebSocket frames as `Blob`,
             // whose conversion to bytes (`blob.arrayBuffer()`) is async.
             // Chain every binary message through this promise so frames are
@@ -894,6 +969,7 @@ export class EdgeSpeechTTS {
             const finalize = () => {
               if (settled) return;
               settled = true;
+              cleanupAbort();
               if (!audioData.byteLength) {
                 reject(new Error('No audio data received.'));
               } else {
@@ -962,6 +1038,7 @@ export class EdgeSpeechTTS {
             ws.addEventListener('error', () => {
               if (settled) return;
               settled = true;
+              cleanupAbort();
               reject(new Error('WebSocket error occurred.'));
             });
 
@@ -991,23 +1068,55 @@ export class EdgeSpeechTTS {
 
         let audioData = new ArrayBuffer(0);
         const boundaries: TTSWordBoundary[] = [];
+        let settled = false;
+        const cleanup = () => signal?.removeEventListener('abort', onAbort);
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          try {
+            ws.close();
+          } catch {
+            // ignore close failures
+          }
+          reject(new Error('Aborted'));
+        };
+        if (signal?.aborted) {
+          onAbort();
+          return;
+        }
+        signal?.addEventListener('abort', onAbort, { once: true });
+
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          try {
+            ws.close();
+          } catch {
+            // ignore close failures
+          }
+          if (!audioData.byteLength) {
+            reject(new Error('No audio data received.'));
+          } else {
+            resolve({ response: new Response(audioData), boundaries });
+          }
+        };
 
         ws.addEventListener('open', () => {
+          if (settled) return;
           ws.send(config);
           ws.send(content);
         });
 
         ws.addEventListener('message', (event: WebSocket.MessageEvent) => {
+          if (settled) return;
           if (typeof event.data === 'string') {
             const { headers, body } = getHeadersAndData(event.data);
             if (headers['Path'] === 'audio.metadata') {
               boundaries.push(...parseAudioMetadataBody(body.trim()));
             } else if (headers['Path'] === 'turn.end') {
-              ws.close();
-              if (!audioData.byteLength) {
-                return reject(new Error('No audio data received.'));
-              }
-              resolve({ response: new Response(audioData), boundaries });
+              finish();
             }
           } else if (event.data instanceof ArrayBuffer) {
             const dataView = new DataView(event.data);
@@ -1023,34 +1132,42 @@ export class EdgeSpeechTTS {
         });
 
         ws.addEventListener('close', () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
           if (!audioData.byteLength) {
             reject(new Error('No audio data received.'));
+          } else {
+            resolve({ response: new Response(audioData), boundaries });
           }
         });
 
         ws.addEventListener('error', () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
           reject(new Error('WebSocket error occurred.'));
         });
       });
     }
   }
 
-  async #fetchEdgeSpeech(payload: EdgeTTSPayload): Promise<EdgeSpeechAudio> {
+  async #fetchEdgeSpeech(payload: EdgeTTSPayload, signal?: AbortSignal): Promise<EdgeSpeechAudio> {
     if (this.protocol === 'https') {
       // The HTTPS proxy streams the audio body and carries word boundaries in
       // the WORD_BOUNDARIES_HEADER response header (see /api/tts/edge route).
-      const response = await this.#fetchEdgeSpeechHttp(payload);
+      const response = await this.#fetchEdgeSpeechHttp(payload, signal);
       return {
         response,
         boundaries: parseWordBoundariesHeader(response.headers.get(WORD_BOUNDARIES_HEADER)),
       };
     } else {
-      return this.#fetchEdgeSpeechWs(payload);
+      return this.#fetchEdgeSpeechWs(payload, signal);
     }
   }
 
-  async create(payload: EdgeTTSPayload): Promise<Response> {
-    return (await this.#fetchEdgeSpeech(payload)).response;
+  async create(payload: EdgeTTSPayload, signal?: AbortSignal): Promise<Response> {
+    return (await this.#fetchEdgeSpeech(payload, signal)).response;
   }
 
   // Server-side helper for the /api/tts/edge route: returns the audio Response
