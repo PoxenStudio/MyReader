@@ -72,11 +72,15 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
     setActiveSettingsItemId,
     requestedPanel,
     setRequestedPanel,
+    setRequestedSubPage,
   } = useSettingsStore();
   const { open: openCommandPalette } = useCommandPalette();
 
   const handleOpenCommandPalette = () => {
     openCommandPalette();
+    setActiveSettingsItemId(null);
+    setRequestedPanel(null);
+    setRequestedSubPage(null);
     setSettingsDialogOpen(false);
   };
 
@@ -145,9 +149,9 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
   });
 
   // One-shot panel request: honor it on mount (and if it changes while the
-  // dialog is already mounted), remember what was requested so a stale palette
-  // item id cannot hijack it, then consume it so later opens use lastConfigPanel.
-  const initialRequestedPanelRef = useRef<string | null>(requestedPanel);
+  // dialog is already mounted), then consume it so later opens use
+  // lastConfigPanel. The active item id effect compares against this render's
+  // requestedPanel so an explicit request cannot be hijacked by a stale id.
   useEffect(() => {
     if (!requestedPanel) return;
     if (tabConfig.some((tab) => tab.tab === requestedPanel)) {
@@ -161,14 +165,30 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedPanel]);
 
-  // Clear one-shot deep-link state when the dialog goes away so a closed
-  // dialog cannot leave a stale item id / panel request behind.
+  // Clear one-shot deep-link state when the dialog really goes away. The
+  // cleanup is deferred because React StrictMode runs setup->cleanup->setup on
+  // mount in dev; the remount sets mountedRef back to true before the timer
+  // fires, so simulated unmounts do not wipe a pending deep-link.
+  const mountedRef = useRef(false);
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      setActiveSettingsItemId(null);
-      setRequestedPanel(null);
+      mountedRef.current = false;
+      // Snapshot the one-shot values this dialog owned; only clear them on the
+      // deferred tick if a newly opened dialog hasn't already replaced them.
+      const state = useSettingsStore.getState();
+      const itemId = state.activeSettingsItemId;
+      const panel = state.requestedPanel;
+      const subPage = state.requestedSubPage;
+      setTimeout(() => {
+        if (mountedRef.current) return;
+        const current = useSettingsStore.getState();
+        if (current.activeSettingsItemId === itemId) current.setActiveSettingsItemId(null);
+        if (current.requestedPanel === panel) current.setRequestedPanel(null);
+        if (current.requestedSubPage === subPage) current.setRequestedSubPage(null);
+      }, 0);
     };
-  }, [setActiveSettingsItemId, setRequestedPanel]);
+  }, []);
 
   const handleSetActivePanel = (tab: SettingsPanelType) => {
     setActivePanel(tab);
@@ -176,12 +196,19 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
     localStorage.setItem('lastConfigPanel', tab);
   };
 
-  // sync localStorage and fontPanelView when activePanel changes
+  // sync localStorage and fontPanelView when activePanel changes. The
+  // `settings.font.fonts` deep-link opens the Custom Fonts sub-page, so don't
+  // reset fontPanelView back to main-fonts while that navigation is in flight.
   const activePanelRef = useRef(activePanel);
+  const openFontSubpageRef = useRef(false);
   useEffect(() => {
     if (activePanelRef.current !== activePanel) {
       activePanelRef.current = activePanel;
-      setFontPanelView('main-fonts');
+      if (openFontSubpageRef.current) {
+        openFontSubpageRef.current = false;
+      } else {
+        setFontPanelView('main-fonts');
+      }
       localStorage.setItem('lastConfigPanel', activePanel);
     }
   }, [activePanel, setFontPanelView]);
@@ -214,6 +241,7 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
   const handleClose = () => {
     setActiveSettingsItemId(null);
     setRequestedPanel(null);
+    setRequestedSubPage(null);
     setSettingsDialogOpen(false);
   };
 
@@ -242,9 +270,20 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
     // A stale palette id (e.g. picked on a route where SettingsDialog never
     // mounted) must not override an explicit panel request such as the OPDS
     // close handler asking for Integrations.
-    const explicitRequest = initialRequestedPanelRef.current;
-    initialRequestedPanelRef.current = null;
-    if (explicitRequest && targetPanel && targetPanel !== explicitRequest) {
+    if (requestedPanel && targetPanel && targetPanel !== requestedPanel) {
+      setActiveSettingsItemId(null);
+      return;
+    }
+
+    // "Manage Fonts" opens the Custom Fonts sub-page instead of scrolling to a
+    // row; open it here (not in FontPanel) so the dialog's own main-fonts
+    // resets cannot run after the child effect and undo it.
+    if (activeSettingsItemId === 'settings.font.fonts') {
+      openFontSubpageRef.current = true;
+      if (targetPanel && targetPanel !== activePanel) {
+        setActivePanel(targetPanel);
+      }
+      setFontPanelView('custom-fonts');
       setActiveSettingsItemId(null);
       return;
     }
@@ -284,10 +323,16 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
       cancelled = true;
       if (timerId) clearTimeout(timerId);
     };
-  }, [activeSettingsItemId, activePanel, setActiveSettingsItemId]);
+  }, [
+    activeSettingsItemId,
+    activePanel,
+    requestedPanel,
+    setActiveSettingsItemId,
+    setFontPanelView,
+  ]);
 
   useEffect(() => {
-    setFontPanelView('main-fonts');
+    if (!openFontSubpageRef.current) setFontPanelView('main-fonts');
 
     const container = tabsRef.current;
     if (!container) return;

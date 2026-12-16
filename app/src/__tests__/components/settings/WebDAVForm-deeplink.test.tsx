@@ -4,7 +4,7 @@
  * its stored connect type.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, cleanup, waitFor } from '@testing-library/react';
+import { render, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import { useSettingsStore } from '@/store/settingsStore';
 
 vi.mock('@/hooks/useTranslation', () => ({
@@ -134,14 +134,29 @@ describe('WebDAVForm deep-links', () => {
     expect(container.querySelector(`[data-setting-id="${id}"]`)).toBeTruthy();
   });
 
-  it('does not force the custom connect type when already connected', async () => {
+  it('does not rewrite the stored connect type after disconnecting a deep-linked form', async () => {
     setWebdav({ enabled: true, serverUrl: 'https://mybooks.example' });
-    useSettingsStore.setState({ activeSettingsItemId: 'settings.integrations.webdav.serverUrl' });
-    const { container } = render(<WebDAVForm onBack={vi.fn()} />);
+    useSettingsStore.setState({
+      activeSettingsItemId: 'settings.integrations.webdav.serverUrl',
+      saveSettings: vi.fn().mockResolvedValue(undefined),
+    });
+    const { container, getByText } = render(<WebDAVForm onBack={vi.fn()} />);
 
     await waitFor(() => {
       expect(container.textContent).toContain('Sync Strategy');
     });
+    expect(container.querySelector('#webdav-server-url')).toBeNull();
+
+    fireEvent.click(getByText('Disconnect'));
+    await waitFor(() => {
+      expect(useSettingsStore.getState().settings.webdav.enabled).toBe(false);
+    });
+    await waitFor(() => {
+      expect(container.querySelector('select')).toBeTruthy();
+    });
+    // The deep-link must not have rewritten the stored MyBooks connect type to
+    // Custom; the config form shows the MyReader sign-in variant instead.
+    expect((container.querySelector('select') as HTMLSelectElement).value).toBe('mybooks');
     expect(container.querySelector('#webdav-server-url')).toBeNull();
   });
 });

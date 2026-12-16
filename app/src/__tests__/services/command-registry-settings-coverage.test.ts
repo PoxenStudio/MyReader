@@ -559,6 +559,7 @@ describe('settings search finds previously missing entries', () => {
     expect(searchIdsZh('网关', gateway)).toEqual(
       expect.arrayContaining(['settings.ai.gatewayApiKey', 'settings.ai.gatewayModel']),
     );
+    expect(searchIdsZh('自定义模型', gateway)).toContain('settings.ai.customModelId');
     expect(searchIdsZh('ollama', gateway)).not.toContain('settings.ai.ollamaUrl');
 
     const openrouter = desktopOptions({ aiProvider: 'openrouter' });
@@ -685,6 +686,44 @@ describe('recent commands respect availability', () => {
         'settings.control.systemScreenBrightness',
         'settings.font.defaultFontSize',
       ]);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: originalLocalStorage,
+        writable: true,
+        configurable: true,
+      });
+    }
+  });
+});
+
+describe('recent command filtering order', () => {
+  const originalLocalStorage = globalThis.localStorage;
+
+  it('filters unavailable entries before applying the limit', () => {
+    const store: Record<string, string> = {
+      recentCommands: JSON.stringify([
+        'settings.control.systemScreenBrightness',
+        'settings.font.defaultFontSize',
+        'settings.font.minimumFontSize',
+        'settings.font.fontWeight',
+      ]),
+    };
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: {
+        getItem: (key: string) => store[key] ?? null,
+        setItem: (key: string, value: string) => {
+          store[key] = value;
+        },
+        removeItem: (key: string) => {
+          delete store[key];
+        },
+      },
+      writable: true,
+      configurable: true,
+    });
+    try {
+      const recent = getRecentCommands(buildCommandRegistry(desktopOptions()), 2).map((i) => i.id);
+      expect(recent).toEqual(['settings.font.defaultFontSize', 'settings.font.minimumFontSize']);
     } finally {
       Object.defineProperty(globalThis, 'localStorage', {
         value: originalLocalStorage,

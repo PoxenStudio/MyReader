@@ -58,8 +58,15 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
   const _ = useTranslation();
   const { envConfig, appService } = useEnv();
   const { themeMode, setThemeMode } = useThemeStore();
-  const { settings, setSettingsDialogOpen, setActiveSettingsItemId, setRequestedPanel } =
-    useSettingsStore();
+  const {
+    settings,
+    settingsDialogBookKey,
+    setSettingsDialogBookKey,
+    setSettingsDialogOpen,
+    setActiveSettingsItemId,
+    setRequestedPanel,
+    setRequestedSubPage,
+  } = useSettingsStore();
 
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -79,23 +86,27 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
     (settings.webdav?.type === 'mybooks' || !!settings.webdav?.serverUrl);
 
   // Current reader context, mirroring the conditions the settings panels use
-  // for rows that only render for certain books / view settings.
-  const activeBookKey = useReaderStore((s) => s.bookKeys[0] ?? null);
-  const readerViewSettings = useReaderStore((s) => {
-    const key = s.bookKeys[0];
-    return key ? (s.viewStates[key]?.viewSettings ?? null) : null;
-  });
-  const readerViewLanguage = useReaderStore((s) => {
-    const key = s.bookKeys[0];
-    return key ? (s.viewStates[key]?.view?.language ?? null) : null;
-  });
+  // for rows that only render for certain books / view settings. The panels
+  // are bound to the book the settings dialog opened for; in the library the
+  // dialog uses bookKey '' (global defaults), so ignore stale reader state
+  // left over from the last opened book.
+  const isReaderRoute =
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/reader');
+  const readerBookKey = useReaderStore((s) => s.bookKeys[0] ?? null);
+  const activeBookKey = isReaderRoute ? (readerBookKey ?? settingsDialogBookKey ?? null) : null;
+  const readerViewSettings = useReaderStore((s) =>
+    activeBookKey ? (s.viewStates[activeBookKey]?.viewSettings ?? null) : null,
+  );
+  const readerViewLanguage = useReaderStore((s) =>
+    activeBookKey ? (s.viewStates[activeBookKey]?.view?.language ?? null) : null,
+  );
   const activeBookData = useBookDataStore((s) =>
     activeBookKey ? (s.booksData[getBookHash(activeBookKey)] ?? null) : null,
   );
   const effectiveViewSettings = readerViewSettings ?? settings.globalViewSettings;
   const activeBookLangCode = getBookLangCode(activeBookData?.bookDoc?.metadata?.language);
-  const isCJK =
-    isCJKEnv() || !!readerViewLanguage?.isCJK || ['zh', 'ja', 'ko'].includes(activeBookLangCode);
+  // Mirror the panels exactly: `isCJKEnv() || view?.language.isCJK`.
+  const isCJK = isCJKEnv() || !!readerViewLanguage?.isCJK;
   const mightBeRTL = MIGHT_BE_RTL_LANGS.includes(activeBookLangCode) || isCJKEnv();
   const isVertical = !!effectiveViewSettings?.vertical;
   const isEink = !!effectiveViewSettings?.isEink;
@@ -155,13 +166,23 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
       // and SettingsDialog parses it as a fallback; pass the explicit panel so
       // ids whose second segment is an alias (e.g. `settings.color.*`) still
       // open on the right tab.
-      setRequestedPanel(panel);
-      if (itemId) {
-        setActiveSettingsItemId(itemId);
+      if (isReaderRoute) {
+        setSettingsDialogBookKey(activeBookKey ?? '');
       }
+      setRequestedPanel(panel);
+      setRequestedSubPage(null);
+      setActiveSettingsItemId(itemId ?? null);
       setSettingsDialogOpen(true);
     },
-    [setSettingsDialogOpen, setActiveSettingsItemId, setRequestedPanel],
+    [
+      isReaderRoute,
+      activeBookKey,
+      setSettingsDialogBookKey,
+      setSettingsDialogOpen,
+      setActiveSettingsItemId,
+      setRequestedPanel,
+      setRequestedSubPage,
+    ],
   );
 
   // build command registry

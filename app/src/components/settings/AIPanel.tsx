@@ -484,49 +484,57 @@ const AIPanel: React.FC = () => {
             />
           </div>
           {ollamaModels.length > 0 ? (
-            <>
-              <div
-                className='flex flex-col gap-2 py-3 pe-4'
-                data-setting-id='settings.ai.ollamaModel'
+            <div
+              className='flex flex-col gap-2 py-3 pe-4'
+              data-setting-id='settings.ai.ollamaModel'
+            >
+              <SettingLabel>{_('AI Model')}</SettingLabel>
+              <select
+                className='select select-bordered select-sm bg-base-100 text-base-content w-full'
+                value={ollamaModel}
+                onChange={(e) => setOllamaModel(e.target.value)}
+                disabled={!enabled}
               >
-                <SettingLabel>{_('AI Model')}</SettingLabel>
-                <select
-                  className='select select-bordered select-sm bg-base-100 text-base-content w-full'
-                  value={ollamaModel}
-                  onChange={(e) => setOllamaModel(e.target.value)}
-                  disabled={!enabled}
-                >
-                  {ollamaModels.map((model) => (
-                    <option key={model} value={model}>
-                      {model}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div
-                className='flex flex-col gap-2 py-3 pe-4'
-                data-setting-id='settings.ai.ollamaEmbeddingModel'
-              >
-                <SettingLabel>{_('Embedding Model')}</SettingLabel>
-                <select
-                  className='select select-bordered select-sm bg-base-100 text-base-content w-full'
-                  value={ollamaEmbeddingModel}
-                  onChange={(e) => setOllamaEmbeddingModel(e.target.value)}
-                  disabled={!enabled}
-                >
-                  {ollamaModels.map((model) => (
-                    <option key={model} value={model}>
-                      {model}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </>
+                {ollamaModels.map((model) => (
+                  <option key={model} value={model}>
+                    {model}
+                  </option>
+                ))}
+              </select>
+            </div>
           ) : !fetchingModels ? (
             <SettingsRow
               label={<span className='text-warning text-sm'>{_('No models detected')}</span>}
             />
           ) : null}
+          <div
+            className='flex flex-col gap-2 py-3 pe-4'
+            data-setting-id='settings.ai.ollamaEmbeddingModel'
+          >
+            <SettingLabel>{_('Embedding Model')}</SettingLabel>
+            {ollamaModels.length > 0 ? (
+              <select
+                className='select select-bordered select-sm bg-base-100 text-base-content w-full'
+                value={ollamaEmbeddingModel}
+                onChange={(e) => setOllamaEmbeddingModel(e.target.value)}
+                disabled={!enabled}
+              >
+                {ollamaModels.map((model) => (
+                  <option key={model} value={model}>
+                    {model}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type='text'
+                className='input input-bordered input-sm w-full'
+                value={ollamaEmbeddingModel}
+                onChange={(e) => setOllamaEmbeddingModel(e.target.value)}
+                disabled={!enabled}
+              />
+            )}
+          </div>
         </BoxedList>
       )}
 
@@ -537,6 +545,9 @@ const AIPanel: React.FC = () => {
             'Choose from a selection of high-quality, economical AI models. You can also bring your own model by selecting "Custom Model" below.',
           )}
           className={disabledSection}
+          data-setting-id={
+            selectedModel === CUSTOM_MODEL_VALUE ? undefined : 'settings.ai.customModelId'
+          }
         >
           <div
             className='flex flex-col gap-2 pe-4 py-3'
@@ -580,7 +591,10 @@ const AIPanel: React.FC = () => {
           </div>
 
           {selectedModel === CUSTOM_MODEL_VALUE && (
-            <div className='flex flex-col gap-2 pe-4 py-3'>
+            <div
+              className='flex flex-col gap-2 pe-4 py-3'
+              data-setting-id='settings.ai.customModelId'
+            >
               <SettingLabel>{_('Custom Model ID')}</SettingLabel>
               <div className='flex w-full gap-2'>
                 <input

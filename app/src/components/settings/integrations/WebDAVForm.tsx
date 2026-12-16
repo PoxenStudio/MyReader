@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MdVisibility, MdVisibilityOff, MdCloudSync } from 'react-icons/md';
 import { v4 as uuidv4 } from 'uuid';
 import { useEnv } from '@/context/EnvContext';
@@ -134,8 +134,13 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
 
   // Command-palette deep-link: the custom-server fields only render while the
   // Custom storage type is selected (and only while not connected), so switch
-  // to it when one is targeted.
+  // to it when one is targeted. Only handle each id once: connecting state can
+  // flip while the same id is still pending (e.g. Disconnect right after a
+  // deep-link), and that must not rewrite the stored connect type.
+  const lastHandledDeepLinkRef = useRef<string | null>(null);
   useEffect(() => {
+    if (!activeSettingsItemId || activeSettingsItemId === lastHandledDeepLinkRef.current) return;
+    lastHandledDeepLinkRef.current = activeSettingsItemId;
     if (isConfigured) return;
     if (
       activeSettingsItemId === 'settings.integrations.webdav.serverUrl' ||

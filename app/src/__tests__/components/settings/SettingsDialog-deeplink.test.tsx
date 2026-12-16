@@ -6,8 +6,9 @@
  * - activeSettingsItemId is cleared when the dialog closes/unmounts
  * - requestedPanel is consumed and persisted to lastConfigPanel
  */
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, cleanup, waitFor, fireEvent } from '@testing-library/react';
+import { render, cleanup, waitFor, fireEvent, act } from '@testing-library/react';
 import { useSettingsStore } from '@/store/settingsStore';
 
 vi.mock('@/hooks/useTranslation', () => ({
@@ -111,13 +112,25 @@ vi.mock('@/components/settings/ControlPanel', () => ({
     </div>
   ),
 }));
-vi.mock('@/components/settings/TTSPanel', () => ({
-  default: () => (
-    <div data-testid='panel-TTS'>
-      <div data-setting-id='settings.tts.audioCache' />
-    </div>
-  ),
-}));
+// Target row appears ~150ms after mount so the retry poll (not a single
+// 100ms timeout) is required to find it.
+vi.mock('@/components/settings/TTSPanel', async () => {
+  const React = await vi.importActual<typeof import('react')>('react');
+  return {
+    default: () => {
+      const [ready, setReady] = React.useState(false);
+      React.useEffect(() => {
+        const timer = setTimeout(() => setReady(true), 150);
+        return () => clearTimeout(timer);
+      }, []);
+      return (
+        <div data-testid='panel-TTS'>
+          {ready ? <div data-setting-id='settings.tts.audioCache' /> : null}
+        </div>
+      );
+    },
+  };
+});
 vi.mock('@/components/settings/LangPanel', () => ({
   default: () => (
     <div data-testid='panel-Language'>
@@ -240,28 +253,117 @@ describe('SettingsDialog deep-links', () => {
     expect(useSettingsStore.getState().requestedPanel).toBeNull();
   });
 
-  it('clears one-shot deep-link state on close and on unmount', async () => {
+  it('clears pending deep-link state on close', () => {
     localStorage.setItem('lastConfigPanel', 'Font');
     useSettingsStore.setState({
       activeSettingsItemId: 'settings.font.missingItem',
       requestedPanel: null,
+      requestedSubPage: 'opds',
     });
-    const { getAllByLabelText, unmount } = render(<SettingsDialog bookKey='' />);
+    const { getAllByLabelText } = render(<SettingsDialog bookKey='' />);
 
     // The missing id leaves a pending retry timer; closing must cancel and clear.
     fireEvent.click(getAllByLabelText('Close')[0]!);
     expect(useSettingsStore.getState().isSettingsDialogOpen).toBe(false);
     expect(useSettingsStore.getState().activeSettingsItemId).toBeNull();
     expect(useSettingsStore.getState().requestedPanel).toBeNull();
-    unmount();
+    expect(useSettingsStore.getState().requestedSubPage).toBeNull();
+  });
 
+  it('clears pending deep-link state after the dialog unmounts', async () => {
+    localStorage.setItem('lastConfigPanel', 'Font');
     useSettingsStore.setState({
       activeSettingsItemId: 'settings.font.missingItem',
-      requestedPanel: 'Layout',
+      requestedPanel: null,
     });
-    const second = render(<SettingsDialog bookKey='' />);
-    second.unmount();
-    expect(useSettingsStore.getState().activeSettingsItemId).toBeNull();
-    expect(useSettingsStore.getState().requestedPanel).toBeNull();
+    const { unmount } = render(<SettingsDialog bookKey='' />);
+    unmount();
+
+    // Deferred cleanup runs after StrictMode's simulated unmount window.
+    await waitFor(() => {
+      expect(useSettingsStore.getState().activeSettingsItemId).toBeNull();
+    });
+  });
+
+  it('honors a requestedPanel change while mounted even with a stale item id', async () => {
+    const { findByTestId, queryByTestId } = render(<SettingsDialog bookKey='' />);
+    expect(await findByTestId('panel-Font')).toBeTruthy();
+
+    act(() => {
+      useSettingsStore.setState({
+        requestedPanel: 'Integrations',
+        activeSettingsItemId: 'settings.font.defaultFontSize',
+      });
+    });
+
+    expect(await findByTestId('panel-Integrations')).toBeTruthy();
+    expect(queryByTestId('panel-Font')).toBeNull();
+    await waitFor(() => {
+      expect(useSettingsStore.getState().activeSettingsItemId).toBeNull();
+    });
+  });
+
+  it('opens the Custom Fonts sub-page for the Manage Fonts deep-link', async () => {
+    useSettingsStore.setState({
+      requestedPanel: 'Font',
+      activeSettingsItemId: 'settings.font.fonts',
+      fontPanelView: 'main-fonts',
+    });
+    const { findByTestId } = render(<SettingsDialog bookKey='' />);
+
+    expect(await findByTestId('panel-Font')).toBeTruthy();
+    await waitFor(() => {
+      expect(useSettingsStore.getState().fontPanelView).toBe('custom-fonts');
+      expect(useSettingsStore.getState().activeSettingsItemId).toBeNull();
+    });
+  });
+
+  it('polls for a late-rendered target instead of using a single 100ms timer', async () => {
+    localStorage.setItem('lastConfigPanel', 'Font');
+    useSettingsStore.setState({ activeSettingsItemId: 'settings.tts.audioCache' });
+    render(<SettingsDialog bookKey='' />);
+
+    await waitFor(
+      () => {
+        expect(scrollIntoViewMock).toHaveBeenCalled();
+        expect(useSettingsStore.getState().activeSettingsItemId).toBeNull();
+      },
+      { timeout: 2000 },
+    );
+  });
+
+  it('keeps deep-links and conflict resolution working under StrictMode', async () => {
+    localStorage.setItem('lastConfigPanel', 'Font');
+    useSettingsStore.setState({
+      requestedPanel: 'Theme',
+      activeSettingsItemId: 'settings.color.themeMode',
+    });
+    const first = render(
+      <StrictMode>
+        <SettingsDialog bookKey='' />
+      </StrictMode>,
+    );
+    expect(await first.findByTestId('panel-Theme')).toBeTruthy();
+    await waitFor(() => {
+      expect(scrollIntoViewMock).toHaveBeenCalled();
+      expect(useSettingsStore.getState().activeSettingsItemId).toBeNull();
+    });
+
+    cleanup();
+    scrollIntoViewMock.mockReset();
+    useSettingsStore.setState({
+      requestedPanel: 'Integrations',
+      activeSettingsItemId: 'settings.wordlens.hintSize',
+    });
+    const second = render(
+      <StrictMode>
+        <SettingsDialog bookKey='' />
+      </StrictMode>,
+    );
+    expect(await second.findByTestId('panel-Integrations')).toBeTruthy();
+    expect(second.queryByTestId('panel-Language')).toBeNull();
+    await waitFor(() => {
+      expect(useSettingsStore.getState().activeSettingsItemId).toBeNull();
+    });
   });
 });

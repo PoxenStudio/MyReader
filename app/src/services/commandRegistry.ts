@@ -1906,6 +1906,22 @@ const aiPanelItems = [
     ],
     section: 'Reedy',
   },
+  {
+    id: 'settings.ai.customModelId',
+    labelKey: _('Custom Model ID'),
+    keywords: [
+      'gateway',
+      'custom',
+      'model',
+      'id',
+      'custom model',
+      '自定义模型',
+      '模型 ID',
+      '自定义模型 ID',
+    ],
+    section: 'AI Gateway',
+    isAvailable: isGatewayProvider,
+  },
 ];
 
 // custom panel items
