@@ -163,13 +163,15 @@ Android:
 
 ```bash
 # 初始化 Android 环境（运行一次），需要提前安装Android开发环境，Windows上需要打开发者模式
-rm app/src-tauri/gen/android
-pnpm tauri android init
-# app/src-tauri/gen/android 整个目录被 .gitignore 排除，不会被 git 追踪，
-# 所以每次 init 都会重新生成一份不带下面这行补丁的 build.gradle.kts。
-# tauri-plugin-native-bridge 声明了 foss/googleplay 两个 store 维度的 flavor，
-# 缺这一行 Gradle 会因为无法在两者间选择而构建失败，每次 init 后都要重新执行：
-sed -i '/defaultConfig {/a\        missingDimensionStrategy("store", "foss", "googleplay")' app/src-tauri/gen/android/app/build.gradle.kts
+rm -rf app/src-tauri/gen/android
+pnpm android:init
+# 上面这条 = tauri android init + scripts/prepare-android-project.ts。
+# gen/android 被 .gitignore 排除；目录已存在时 tauri android init 会跳过
+# 已有 build.gradle.kts，所以补丁必须在 init 后由 prepare 注入（幂等）。
+# prepare 会补上 native-bridge 的 foss/googleplay store 维度策略，并为
+# release 放行 usesCleartextTraffic（自建 http 词典服务器与有声书
+# 127.0.0.1 回环流都依赖明文 HTTP）。
+# 注意：android:init / android:prepare 需要 Node >= 22.6（--experimental-strip-types）。
 pnpm tauri icon ../data/icons/icon-manifest.json
 
 pnpm tauri android dev
@@ -181,9 +183,9 @@ pnpm tauri android dev --host <development pc ip>
 # 构建APK
 cd app
 # 打包全架构包(universal)
-pnpm tauri android build
+pnpm android:build
 # 只打包aarch64的包
-pnpm tauri android build -t aarch64
+pnpm android:build -t aarch64
 # 打出签名的apk包
 # 定义环境变量ANDROID_KEY_PASSWORD及ANDROID_KEY_FILE(jks文件路径)
 pnpm build-android-signed -t aarch64

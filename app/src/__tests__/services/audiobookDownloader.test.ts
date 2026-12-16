@@ -7,6 +7,8 @@ import {
   deleteLocalAudiobook,
   getAllLocalAudiobooks,
   getLocalAudiobookStatus,
+  getLocalTrackPath,
+  physicalFilename,
   resolveLocalPlaybackUrl,
 } from '@/services/audiobook/audiobookDownloader';
 
@@ -25,6 +27,7 @@ function fakeAppService(overrides: Partial<AppService> = {}): AppService {
     exists: vi.fn().mockResolvedValue(false),
     deleteDir: vi.fn().mockResolvedValue(undefined),
     readFile: vi.fn().mockResolvedValue(new ArrayBuffer(0)),
+    resolveFilePath: vi.fn(async (path: string) => `/abs/Books/${path}`),
     ...overrides,
   } as unknown as AppService;
 }
@@ -125,6 +128,52 @@ describe('getAllLocalAudiobooks', () => {
       readDirectory: vi.fn().mockRejectedValue(new Error('nope')),
     });
     expect(await getAllLocalAudiobooks(appService)).toEqual([]);
+  });
+});
+
+describe('physicalFilename', () => {
+  it('keeps a literal percent sign instead of dropping the extension', () => {
+    expect(
+      physicalFilename(track({ url: 'https://mybooks.local/api/audio/5/100%_done.mp3' })),
+    ).toBe('100%_done.mp3');
+  });
+
+  it('decodes valid percent-encoded names', () => {
+    expect(
+      physicalFilename(
+        track({
+          url: 'https://mybooks.local/api/audio/5/%E7%AC%AC%E4%B8%80%E7%AB%A0.mp3',
+          filename: '第一章',
+        }),
+      ),
+    ).toBe('第一章.mp3');
+  });
+});
+
+describe('getLocalTrackPath', () => {
+  it('returns the absolute path of an existing download', async () => {
+    const resolveFilePath = vi.fn().mockResolvedValue('C:\\Books\\audiobooks\\5\\0001_ch1.mp3');
+    const appService = fakeAppService({
+      exists: vi.fn().mockResolvedValue(true),
+      resolveFilePath,
+    });
+
+    await expect(getLocalTrackPath(appService, 5, track())).resolves.toBe(
+      'C:\\Books\\audiobooks\\5\\0001_ch1.mp3',
+    );
+    expect(appService.exists).toHaveBeenCalledWith('audiobooks/5/0001_ch1.mp3', 'Books');
+    expect(resolveFilePath).toHaveBeenCalledWith('audiobooks/5/0001_ch1.mp3', 'Books');
+  });
+
+  it('returns null when the file is missing or path resolution fails', async () => {
+    const missing = fakeAppService({ exists: vi.fn().mockResolvedValue(false) });
+    await expect(getLocalTrackPath(missing, 5, track())).resolves.toBeNull();
+
+    const failing = fakeAppService({
+      exists: vi.fn().mockResolvedValue(true),
+      resolveFilePath: vi.fn().mockRejectedValue(new Error('no books dir')),
+    });
+    await expect(getLocalTrackPath(failing, 5, track())).resolves.toBeNull();
   });
 });
 

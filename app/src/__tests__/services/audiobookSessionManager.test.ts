@@ -119,7 +119,7 @@ describe('AudiobookSessionManager', () => {
 
     await manager.openBook(5, { title: 'Dune' });
 
-    expect(fetchRemoteAudioBlobUrlMock).toHaveBeenCalledWith(track().url);
+    expect(fetchRemoteAudioBlobUrlMock).toHaveBeenCalledWith(track().url, expect.anything());
     expect(audio.src).toBe('blob:mock-audio');
   });
 

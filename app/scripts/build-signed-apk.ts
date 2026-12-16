@@ -23,6 +23,7 @@
 import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { patchAndroidProject } from './prepare-android-project.ts';
 
 const password = process.env['ANDROID_KEY_PASSWORD'];
 if (!password) {
@@ -42,7 +43,7 @@ if (!fs.existsSync(keystorePath)) {
 
 const androidDir = path.join(appDir, 'src-tauri', 'gen', 'android');
 if (!fs.existsSync(androidDir)) {
-  console.error(`${androidDir} not found — run \`pnpm tauri android init\` first (see README.md).`);
+  console.error(`${androidDir} not found — run \`pnpm android:init\` first (see README.md).`);
   process.exit(1);
 }
 
@@ -115,29 +116,12 @@ if (!gradleContent.includes('signingConfigs')) {
   );
 }
 
-if (!gradleContent.includes('missingDimensionStrategy')) {
-  console.error(`Wiring foss/googleplay store dimension strategy into ${gradleFilePath}`);
-  gradleContent = gradleContent.replace(
-    /(defaultConfig \{\r?\n)/,
-    '$1        missingDimensionStrategy("store", "foss", "googleplay")\n',
-  );
-}
-
-// `tauri android init` puts `usesCleartextTraffic = "false"` in defaultConfig
-// (debug overrides it to true), so release builds refuse every plain-HTTP
-// request. Self-hosted dictionary/LAN servers are http by default, and that
-// single flag silently kills their images, stylesheets and pronunciation
-// audio in the Android app — the web build has no such restriction. Flip it
-// for release too; the app only ever talks to servers the user configured.
-if (gradleContent.includes('manifestPlaceholders["usesCleartextTraffic"] = "false"')) {
-  console.error('Enabling cleartext traffic for release (http dictionary servers)');
-  gradleContent = gradleContent.replace(
-    'manifestPlaceholders["usesCleartextTraffic"] = "false"',
-    'manifestPlaceholders["usesCleartextTraffic"] = "true"',
-  );
-}
-
 fs.writeFileSync(gradleFilePath, gradleContent);
+
+// Shared with CI and `pnpm android:prepare`: store flavor strategy + cleartext
+// for LAN servers and the 127.0.0.1 audiobook stream server. Kept in one place
+// so a fresh `tauri android init` cannot silently regress one build path.
+patchAndroidProject(androidDir);
 
 const extraArgs = process.argv.slice(2);
 console.error(`Running: pnpm tauri android build ${extraArgs.join(' ')}`.trimEnd());

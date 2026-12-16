@@ -22,6 +22,7 @@ use tauri_plugin_fs::FsExt;
 
 #[cfg(desktop)]
 use tauri::{Listener, Url};
+mod audiobook_stream;
 mod clip_url;
 mod dir_scanner;
 mod epub_parser;
@@ -479,6 +480,7 @@ pub fn run() {
         tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir { file_name: None });
 
     let builder = tauri::Builder::default()
+        .manage(audiobook_stream::StreamState::default())
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -521,6 +523,9 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             macos::system_dictionary::show_lookup_popover,
             clip_url::clip_url,
+            audiobook_stream::audiobook_stream_start,
+            audiobook_stream::audiobook_stream_update_auth,
+            audiobook_stream::audiobook_stream_stop,
             #[cfg(desktop)]
             spawn_fresh_browser::spawn_fresh_browser,
             nightly_update::verify_update_signature,

@@ -78,6 +78,14 @@
         </array>
       </dict>
     </array>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+      <!-- Audiobook streaming uses a loopback HTTP server. ATS normally
+           exempts IP literals, but allow local networking explicitly so the
+           WKWebView media stack can always reach 127.0.0.1. -->
+      <key>NSAllowsLocalNetworking</key>
+      <true/>
+    </dict>
     <key>UIApplicationSceneManifest</key>
     <dict>
       <key>UIApplicationSupportsMultipleScenes</key>

@@ -21,6 +21,21 @@ export type LoginStatus = 'logged_out' | 'guest' | 'logged_in';
 
 const GUEST_TOKEN = 'guest';
 
+// Dropping the loopback audiobook server is part of changing identity: it
+// replays the session cookie it was started with, so a stale server would let
+// the next account inherit the previous one's MyBooks permissions.
+const stopAudiobookStreamForAuthChange = () => {
+  // End the current playback session too: otherwise a downloaded chapter
+  // keeps playing after logout and its progress is saved under the next
+  // account's storage key.
+  void import('@/services/audiobook/audiobookSessionManager')
+    .then(({ audiobookSessionManager }) => audiobookSessionManager.stop())
+    .catch(() => {});
+  void import('@/services/audiobook/audiobookStream')
+    .then(({ stopAudiobookStream }) => stopAudiobookStream())
+    .catch(() => {});
+};
+
 const createGuestUser = (): User => {
   const now = new Date().toISOString();
   return {
@@ -145,6 +160,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // every render and the memo would always invalidate.
   const login = useCallback((newToken: string, newUser: User, newHost?: string) => {
     console.log('Logging in');
+    stopAudiobookStreamForAuthChange();
     setToken(newToken);
     setUser(newUser);
     setIsGuest(false);
@@ -164,6 +180,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const loginAsGuest = useCallback((newHost: string) => {
     console.log('Logging in as guest');
+    stopAudiobookStreamForAuthChange();
     const guestUser = createGuestUser();
     setToken(GUEST_TOKEN);
     setUser(guestUser);
@@ -181,6 +198,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const logout = useCallback(async () => {
     console.log('Logging out');
+    stopAudiobookStreamForAuthChange();
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     localStorage.removeItem('mybooks_user_info');
