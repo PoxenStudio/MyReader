@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MdVisibility, MdVisibilityOff, MdCloudSync } from 'react-icons/md';
 import { v4 as uuidv4 } from 'uuid';
 import { useEnv } from '@/context/EnvContext';
@@ -104,9 +104,15 @@ const formatSyncError = (_: TranslationFunc, e: unknown): string => {
  *   stored root, and a Disconnect button. The browse pane is its own
  *   component to keep this file legible — see its docstring.
  */
+const isCustomWebDAVFieldDeepLink = (itemId: string | null): boolean =>
+  itemId === 'settings.integrations.webdav.serverUrl' ||
+  itemId === 'settings.integrations.webdav.username' ||
+  itemId === 'settings.integrations.webdav.password' ||
+  itemId === 'settings.integrations.webdav.rootDirectory';
+
 const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
   const _ = useTranslation();
-  const { settings, setSettings, saveSettings } = useSettingsStore();
+  const { settings, setSettings, saveSettings, activeSettingsItemId } = useSettingsStore();
   const { envConfig } = useEnv();
 
   const stored = settings.webdav;
@@ -127,10 +133,28 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
   const myBooksCreds = useMemo(() => getMyBooksWebDAVCredentials(), []);
 
   // Which storage backend the (unconfigured) form is set up for.
-  // Default to 'mybooks' when the user is already signed in to MyReader.
+  // Default to 'mybooks' when the user is already signed in to MyReader, unless
+  // a palette deep-link targets a Custom-only field: initialize directly to
+  // Custom so the MyReader auto connection probe does not fire for nothing.
   const [connectType, setConnectType] = useState<WebDAVConnectionType>(
-    stored?.type ?? (myBooksCreds ? 'mybooks' : 'custom'),
+    !isConfigured && isCustomWebDAVFieldDeepLink(activeSettingsItemId)
+      ? 'custom'
+      : (stored?.type ?? (myBooksCreds ? 'mybooks' : 'custom')),
   );
+
+  // Command-palette deep-link: the custom-server fields only render while the
+  // Custom storage type is selected (and only while not connected), so switch
+  // to it when one is targeted. Only handle each id once: connecting state can
+  // flip while the same id is still pending (e.g. Disconnect right after a
+  // deep-link), and that must not rewrite the stored connect type.
+  const lastHandledDeepLinkRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeSettingsItemId || activeSettingsItemId === lastHandledDeepLinkRef.current) return;
+    lastHandledDeepLinkRef.current = activeSettingsItemId;
+    if (!isConfigured && isCustomWebDAVFieldDeepLink(activeSettingsItemId)) {
+      setConnectType('custom');
+    }
+  }, [activeSettingsItemId, isConfigured]);
   const [connectionStatus, setConnectionStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [connectionError, setConnectionError] = useState('');
 
@@ -672,7 +696,10 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
           {/* Sync controls — sub-category toggles, conflict strategy,
               and a manual "Sync now" button. */}
           <BoxedList>
-            <SettingsRow label={_('Sync Strategy')}>
+            <SettingsRow
+              label={_('Sync Strategy')}
+              data-setting-id='settings.integrations.webdav.syncStrategy'
+            >
               <SettingsSelect
                 value={stored.strategy ?? 'silent'}
                 onChange={handleStrategyChange}
@@ -749,7 +776,10 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
       ) : (
         <div className='space-y-5'>
           <BoxedList>
-            <SettingsRow label={_('Storage')}>
+            <SettingsRow
+              label={_('Storage')}
+              data-setting-id='settings.integrations.webdav.storage'
+            >
               <SettingsSelect
                 value={connectType}
                 onChange={(e) => setConnectType(e.target.value as WebDAVConnectionType)}
@@ -832,7 +862,10 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
               </>
             ) : (
               <>
-                <div className='space-y-1.5'>
+                <div
+                  className='space-y-1.5'
+                  data-setting-id='settings.integrations.webdav.serverUrl'
+                >
                   <SectionTitle as='label' htmlFor='webdav-server-url' className='block'>
                     {_('Server URL')}
                   </SectionTitle>
@@ -847,7 +880,10 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
                   />
                 </div>
 
-                <div className='space-y-1.5'>
+                <div
+                  className='space-y-1.5'
+                  data-setting-id='settings.integrations.webdav.username'
+                >
                   <SectionTitle as='label' htmlFor='webdav-username' className='block'>
                     {_('Username')}
                   </SectionTitle>
@@ -863,7 +899,10 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
                   />
                 </div>
 
-                <div className='space-y-1.5'>
+                <div
+                  className='space-y-1.5'
+                  data-setting-id='settings.integrations.webdav.password'
+                >
                   <SectionTitle as='label' htmlFor='webdav-password' className='block'>
                     {_('Password')}
                   </SectionTitle>
@@ -900,7 +939,10 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
                   </div>
                 </div>
 
-                <div className='space-y-1.5'>
+                <div
+                  className='space-y-1.5'
+                  data-setting-id='settings.integrations.webdav.rootDirectory'
+                >
                   <SectionTitle as='label' htmlFor='webdav-root' className='block'>
                     {_('Root Directory')}
                   </SectionTitle>

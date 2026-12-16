@@ -139,7 +139,7 @@ const TTSPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset }
         data-setting-id='settings.tts.ttsHighlightStyle'
       />
 
-      <BoxedList title={_('Media Info')} data-setting-id='settings.tts.mediaMetadata'>
+      <BoxedList title={_('Media Info')}>
         <SettingsRow label={_('Player Style')} data-setting-id='settings.tts.playerStyle'>
           <SettingsSelect
             value={ttsPlayerStyle}
@@ -151,7 +151,7 @@ const TTSPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset }
             ]}
           />
         </SettingsRow>
-        <SettingsRow label={_('Update Frequency')}>
+        <SettingsRow label={_('Update Frequency')} data-setting-id='settings.tts.mediaMetadata'>
           <SettingsSelect
             value={ttsMediaMetadata}
             onChange={handleMediaMetadataChange}
@@ -175,7 +175,7 @@ const TTSPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset }
           }
           data-setting-id='settings.tts.audioCacheEnabled'
         />
-        <SettingsRow label={_('Storage Limit')}>
+        <SettingsRow label={_('Storage Limit')} data-setting-id='settings.tts.storageLimit'>
           <SettingsSelect
             value={String(ttsCacheConfig.budgetMB)}
             onChange={(event) =>

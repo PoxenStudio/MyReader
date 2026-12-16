@@ -9,9 +9,14 @@ import { SettingLabel } from '../primitives';
 interface ThemeModeSelectorProps {
   themeMode: 'auto' | 'light' | 'dark';
   onThemeModeChange: (mode: 'auto' | 'light' | 'dark') => void;
+  'data-setting-id'?: string;
 }
 
-const ThemeModeSelector: React.FC<ThemeModeSelectorProps> = ({ themeMode, onThemeModeChange }) => {
+const ThemeModeSelector: React.FC<ThemeModeSelectorProps> = ({
+  themeMode,
+  onThemeModeChange,
+  'data-setting-id': dataSettingId,
+}) => {
   const _ = useTranslation();
   const { spinDirection, shaking, toggle, toggleWithShake, deactivate } = useAtmosphereStore();
 
@@ -71,7 +76,7 @@ const ThemeModeSelector: React.FC<ThemeModeSelectorProps> = ({ themeMode, onThem
   ];
 
   return (
-    <div className='flex items-center justify-between px-4'>
+    <div className='flex items-center justify-between px-4' data-setting-id={dataSettingId}>
       <SettingLabel>{_('Theme Mode')}</SettingLabel>
       {/* Segmented control: three adjacent, equally sized radio segments share
           a single track. No `gap` between them, so there is no dead space to

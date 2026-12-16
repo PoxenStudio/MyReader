@@ -182,12 +182,14 @@ const PageTurnerSettings: React.FC<PageTurnerSettingsProps> = ({ bookKey, onRegi
             label={_('Use Volume Keys')}
             checked={volumeKeysToFlip}
             onChange={() => setVolumeKeysToFlip(!volumeKeysToFlip)}
+            data-setting-id='settings.control.pageTurner.volumeKeys'
           />
         )}
         <SettingsSwitchRow
           label={_('Custom Page Turner')}
           checked={config.enabled}
           onChange={() => persist({ ...config, enabled: !config.enabled })}
+          data-setting-id='settings.control.pageTurner.enabled'
         />
         {renderSlot('pagePrev', _('Previous Page'))}
         {renderSlot('pageNext', _('Next Page'))}

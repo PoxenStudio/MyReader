@@ -32,7 +32,7 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
   const { envConfig, appService } = useEnv();
   const { getView, getViewSettings, recreateViewer } = useReaderStore();
   const { getBookData } = useBookDataStore();
-  const { settings } = useSettingsStore();
+  const { settings, activeSettingsItemId, setActiveSettingsItemId } = useSettingsStore();
   const { applyEinkMode } = useEinkMode();
   const bookData = getBookData(bookKey);
   const viewSettings = getViewSettings(bookKey) || settings.globalViewSettings;
@@ -57,6 +57,14 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
   );
   const [copyToNotebook, setCopyToNotebook] = useState(viewSettings.copyToNotebook);
   const [showToolbarCustomizer, setShowToolbarCustomizer] = useState(false);
+
+  // Command-palette deep-link into the annotation toolbar customizer sub-page.
+  useEffect(() => {
+    if (activeSettingsItemId === 'settings.control.customizeToolbar') {
+      setShowToolbarCustomizer(true);
+      setActiveSettingsItemId(null);
+    }
+  }, [activeSettingsItemId, setActiveSettingsItemId]);
   const [animated, setAnimated] = useState(viewSettings.animated);
   const [pageTurnStyle, setPageTurnStyle] = useState(viewSettings.pageTurnStyle || 'push');
   const [isEink, setIsEink] = useState(viewSettings.isEink);
@@ -318,12 +326,13 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
 
   return (
     <div className='my-4 w-full space-y-6'>
-      <BoxedList title={_('Scroll')} data-setting-id='settings.control.scrolledMode'>
+      <BoxedList title={_('Scroll')}>
         <SettingsSwitchRow
           label={_('Scrolled Mode')}
           checked={isScrolledMode}
           disabled={bookData?.isFixedLayout}
           onChange={() => setScrolledMode(!isScrolledMode)}
+          data-setting-id='settings.control.scrolledMode'
         />
         <SettingsSwitchRow
           label={_('Single Section Scroll')}
@@ -351,11 +360,12 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
         />
       </BoxedList>
 
-      <BoxedList title={_('Pagination')} data-setting-id='settings.control.clickToPaginate'>
+      <BoxedList title={_('Pagination')}>
         <SettingsSwitchRow
           label={appService?.isMobileApp ? _('Tap to Paginate') : _('Click to Paginate')}
           checked={!isDisableClick}
           onChange={() => setIsDisableClick(!isDisableClick)}
+          data-setting-id='settings.control.clickToPaginate'
         />
         <SettingsSwitchRow
           label={_('Swipe to Paginate')}
@@ -398,14 +408,12 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
         }}
       />
 
-      <BoxedList
-        title={_('Annotation Tools')}
-        data-setting-id='settings.control.enableQuickActions'
-      >
+      <BoxedList title={_('Annotation Tools')}>
         <SettingsSwitchRow
           label={_('Enable Quick Actions')}
           checked={enableAnnotationQuickActions}
           onChange={() => setEnableAnnotationQuickActions(!enableAnnotationQuickActions)}
+          data-setting-id='settings.control.enableQuickActions'
         />
         <SettingsRow label={_('Quick Action')} data-setting-id='settings.control.quickAction'>
           <SettingsSelect
@@ -429,11 +437,12 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
         />
       </BoxedList>
 
-      <BoxedList title={_('Animation')} data-setting-id='settings.control.pagingAnimation'>
+      <BoxedList title={_('Animation')}>
         <SettingsSwitchRow
           label={_('Paging Animation')}
           checked={animated}
           onChange={() => setAnimated(!animated)}
+          data-setting-id='settings.control.pagingAnimation'
         />
         <SettingsRow label={_('Animation Style')} data-setting-id='settings.control.pageTurnStyle'>
           <SettingsSelect
@@ -473,6 +482,7 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
             label={_('System Screen Brightness')}
             checked={autoScreenBrightness}
             onChange={() => setAutoScreenBrightness(!autoScreenBrightness)}
+            data-setting-id='settings.control.systemScreenBrightness'
           />
         )}
         {appService?.hasScreenBrightness && (
@@ -494,22 +504,24 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
       </BoxedList>
 
       {appService?.hasUpdater && (
-        <BoxedList title={_('Update')} data-setting-id='settings.control.checkUpdates'>
+        <BoxedList title={_('Update')}>
           <SettingsSwitchRow
             label={_('Check Updates on Start')}
             checked={isAutoCheckUpdates}
             onChange={toggleAutoCheckUpdates}
+            data-setting-id='settings.control.checkUpdates'
           />
         </BoxedList>
       )}
 
-      <BoxedList title={_('Security')} data-setting-id='settings.control.allowJavascript'>
+      <BoxedList title={_('Security')}>
         <SettingsSwitchRow
           label={_('Allow JavaScript')}
           description={_('Enable only if you trust the file.')}
           checked={allowScript}
           disabled={bookData?.book?.format !== 'EPUB'}
           onChange={() => setAllowScript(!allowScript)}
+          data-setting-id='settings.control.allowJavascript'
         />
       </BoxedList>
     </div>

@@ -119,13 +119,14 @@ const NasDeviceForm: React.FC<NasDeviceFormProps> = ({ onBack }) => {
             label={_('Support remote NAS device access')}
             checked={!!stored?.enabled}
             onChange={handleToggleEnabled}
+            data-setting-id='settings.integrations.nas.enabled'
           />
         </BoxedList>
 
         {stored?.enabled && (
           <>
             <BoxedList>
-              <SettingsRow label={_('Vendor')}>
+              <SettingsRow label={_('Vendor')} data-setting-id='settings.integrations.nas.vendor'>
                 <SettingsSelect
                   value={vendor}
                   onChange={(e) => setVendor(e.target.value as NasVendorType)}
@@ -139,7 +140,10 @@ const NasDeviceForm: React.FC<NasDeviceFormProps> = ({ onBack }) => {
                   ]}
                 />
               </SettingsRow>
-              <SettingsRow label={_('NAS Address')}>
+              <SettingsRow
+                label={_('NAS Address')}
+                data-setting-id='settings.integrations.nas.address'
+              >
                 <SettingsInput
                   type='url'
                   placeholder='https://nas.example.com'
@@ -148,7 +152,10 @@ const NasDeviceForm: React.FC<NasDeviceFormProps> = ({ onBack }) => {
                   onChange={(e) => setLoginUrl(e.target.value)}
                 />
               </SettingsRow>
-              <SettingsRow label={_('Session Expiry (minutes)')}>
+              <SettingsRow
+                label={_('Session Expiry (minutes)')}
+                data-setting-id='settings.integrations.nas.sessionExpiry'
+              >
                 <SettingsInput
                   type='number'
                   min={NAS_MIN_EXPIRY_MINUTES}
@@ -160,6 +167,7 @@ const NasDeviceForm: React.FC<NasDeviceFormProps> = ({ onBack }) => {
                 label={_('Auto-open login when expired')}
                 checked={autoPromptOnExpiry}
                 onChange={() => setAutoPromptOnExpiry((v) => !v)}
+                data-setting-id='settings.integrations.nas.autoOpenOnExpiry'
               />
             </BoxedList>
 

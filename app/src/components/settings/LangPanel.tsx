@@ -84,8 +84,21 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
     if (activeSettingsItemId === 'settings.language.dictionaries.manage') {
       setShowCustomDictionaries(true);
       setActiveSettingsItemId(null);
+    } else if (activeSettingsItemId?.startsWith('settings.language.dictionaries.')) {
+      // Deep-link to a specific dictionary setting (e.g. font size): open the
+      // sub-page and leave the id set so SettingsDialog scrolls to the row.
+      setShowCustomDictionaries(true);
     }
   }, [activeSettingsItemId, setActiveSettingsItemId]);
+
+  // Deep-link into the Word Lens sub-page for any `settings.wordlens.*` item.
+  // Do NOT clear the id here: SettingsDialog's scroll fallback needs it to
+  // find the target row once the sub-page renders.
+  useEffect(() => {
+    if (activeSettingsItemId?.startsWith('settings.wordlens.')) {
+      setShowWordLens(true);
+    }
+  }, [activeSettingsItemId]);
 
   const resetToDefaults = useResetViewSettings();
 
@@ -388,6 +401,7 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
           label={_('Show Source Text')}
           checked={showTranslateSource}
           onChange={() => setShowTranslateSource(!showTranslateSource)}
+          data-setting-id='settings.language.showTranslateSource'
         />
         <SettingsRow label={_('TTS Text')} data-setting-id='settings.language.ttsTextTranslation'>
           <SettingsSelect
@@ -434,7 +448,7 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
           title={_('Convert Simplified and Traditional Chinese')}
           data-setting-id='settings.language.chineseConversion'
         >
-          <SettingsRow label={_('Convert Mode')}>
+          <SettingsRow label={_('Convert Mode')} data-setting-id='settings.language.convertMode'>
             <SettingsSelect
               value={getConvertModeOption().value}
               onChange={handleSelectConvertMode}

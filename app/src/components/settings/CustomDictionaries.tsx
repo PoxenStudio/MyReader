@@ -897,7 +897,10 @@ const CustomDictionaries: React.FC<CustomDictionariesProps> = ({ onBack }) => {
           'Sets the text size of dictionary results, independent of the reading view.',
         )}
       >
-        <SettingsRow label={_('Font Size')}>
+        <SettingsRow
+          label={_('Font Size')}
+          data-setting-id='settings.language.dictionaries.fontSize'
+        >
           <SettingsSelect
             value={String(settings.fontScale ?? 1)}
             onChange={handleFontScaleChange}
