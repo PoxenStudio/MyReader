@@ -95,8 +95,29 @@ M1、M3 与 DS-1..DS-13 的解析层、样式守卫层实现与方案一致，�
 - S-8：`noteId` 去重需在联调 `/api/sync` 时实证一次。
 - S-10/S-11/S-12：范围外或体验优化项，记录备查。
 
+## 第 4 轮复评（提交 12102b8，Web 实测修复代码）
+
+结论：通过，无阻塞项。3 项修复（路径规范化、`files.*`/头像包根兜底、`progress?.page`）实现正确，单测与 Web 实测均覆盖。
+
+### 核验
+
+- `normalizeArchivePath`：对解码后的路径按段归约，`..` 越过 ZIP 根即判非法；`%2e%2e` 等编码形式先解码再归约，无法逃出归档。`isSafeExtensionRelativePath` 不再单独拦截 `..`，但唯一消费方 `normalizeArchivePath` 已做越界拦截，安全边界成立。
+- 头像缓存键由绝对路径改为原始 `avatarPath`，`AnnotationNotes`、`Annotator`、`EpubBottleDialog` 三处读取与 `ensureAvatarUrl` 写入口径一致，空串结果也会缓存，避免失败重试。
+- `progress?.page || 0` 修复了 Web 首屏 `progress` 为 `null` 时 `onShowAnnotation` 抛 `TypeError` 的路径，与现场证据一致。
+
+### 非阻塞建议
+
+| 编号 | 建议 |
+| --- | --- |
+| S-13 | `discoverExtensionCandidates` 中 manifest href 先试包根相对、再试 OPF 相对，与 EPUB 规范（href 相对 OPF）及 `files.*` 顺序不一致；样例因 `../` 在包根归约失败而无影响。建议改为 OPF 相对优先、包根兜底，并补一条带 `../` 的发现用例。 |
+| S-14 | 发现兜底 `resolveCandidatePath(bookDoc, 'mybooks/extension.json')` 只产生 OPF 相对路径；若无 meta/manifest 且 OPF 在子目录、扩展在包根仍会漏发现。建议第四级兜底复用 `resolveExtensionPathCandidates`。 |
+| S-15 | 方案 DS-1 写的是「按 opf 相对路径读文件」，现改为双基路径兜底，属行为偏离；04-impl §11 已记录，建议同步更新设计文档 §2.3/§3.2 的路径规则，避免后续实现按旧口径回退。 |
+| S-16 | `normalizeSocial` 对个人头像仍只用 `isSafeExtensionRelativePath` 校验，会放行带 `..` 的写法；读取时能拦截越界，但建议解析阶段直接规范化为归档内路径，减少无效缓存与告警。 |
+| S-17 | `loadExtensionResource` / `resolveAvatarUrl` 的候选失败 catch 未记录具体错误，仅在全部失败后输出一条汇总日志；排查损坏归档时建议保留每次失败原因。 |
+
 ## 复核记录
 
 - 第 1 轮：需修改。2 个 P0（R-1 入口 key 语义错位、R-2 首屏补扫缺失），9 条非阻塞建议。M1/M3 与对应 DS 一致，无需返工。
 - 第 2 轮：需修改。R-1、R-2 已核销；新增 1 个 P1（R-3 `AnnotationNotes` 改动导致既有测试回归）。修复后即可进入测试阶段。
 - 第 3 轮：通过。R-3 已核销，无新增阻塞项，可移交测试专家做测试方案与验收。
+- 第 4 轮（Web 实测修复代码）：通过。路径解析、包根兜底、`progress?.page` 修复正确，无阻塞项；5 条非阻塞建议（S-13..S-17）。

@@ -93,7 +93,7 @@ flowchart TD
 
 | 编号 | 条目 | 落点 |
 | --- | --- | --- |
-| DS-1 | 扩展发现与解析（OPF 四条发现顺序、路径安全、JSON 校验、按 opf 相对路径读文件） | `services/epubExtension.ts` |
+| DS-1 | 扩展发现与解析（OPF 四条发现顺序、归档内路径规范化、JSON 校验、资源按 OPF 相对优先/包根相对兜底读取） | `services/epubExtension.ts` |
 | DS-2 | 扩展状态缓存与失效（按 `bookHash`，含头像 URL 回收） | `store/epubExtensionStore.ts` |
 | DS-3 | 章节批注扫描与本地 CFI 生成（按 `mbk-anno--id-*` 分组） | `Annotator.tsx` |
 | DS-4 | 批注合并、`noteId` 去重、只读标记、`own=1` 拉取 | `Annotator.tsx`、`AnnotationNotes.tsx`、`useNativeSync.ts` |
@@ -168,9 +168,9 @@ export interface BookNote {
 | 函数 | 入参 | 返回 | 失败行为 |
 | --- | --- | --- | --- |
 | `loadExtension(bookDoc, bookHash)` | `BookDoc`、书 hash | `Promise<EpubExtension \| null>` | 任何解析失败返回 `null` 并打日志，不抛异常（需求 §10.1） |
-| `loadExtensionResource(bookDoc, relPath)` | OPF 相对路径 | `Promise<string \| null>` | 路径非法或不存在返回 `null` |
+| `loadExtensionResource(bookDoc, relPath)` | 相对路径（先按 OPF 目录解析，再按归档根解析） | `Promise<string \| null>` | 路径越出归档根或均不存在返回 `null` |
 | `buildSectionNotes(doc, sectionHref, social)` | 章节 Document、章节路径、`social` 元数据 | `BookNote[]` | 单条失败只跳过该条（需求 §10.5） |
-| `resolveAvatarUrl(bookHash, bookDoc, avatarPath)` | 书 hash、`bookDoc`、头像相对路径 | `Promise<string>` | 失败返回空串，UI 用昵称首字占位 |
+| `resolveAvatarUrl(bookHash, bookDoc, avatarPath)` | 书 hash、`bookDoc`、头像相对路径（双基路径解析） | `Promise<string>` | 失败返回空串，UI 用昵称首字占位 |
 | `getExtensionGuardStyles()` | 无 | `string` | 纯常量拼接，无失败分支 |
 
 ### 3.3 错误与诊断码
@@ -182,7 +182,7 @@ export interface BookNote {
 | `extension.version_unsupported` | 主版本大于 1 | 忽略扩展，日志 |
 | `social.missing` | `extension` 有但 `files.social` 文件缺失 | 正文样式仍显示，卡片无内容（需求 A28） |
 | `social.invalid_item` | 单条瓶子或档案字段非法 | 跳过该条，计数日志 |
-| `extension.path_unsafe` | 路径含 `..`、绝对路径、协议头 | 拒绝该路径，日志 |
+| `extension.path_unsafe` | 绝对路径、协议头，或 `..` 归约后越出归档根 | 拒绝该路径，日志 |
 
 ## 4. 数据模型与存储
 
@@ -390,8 +390,8 @@ Dialog（标题：漂流瓶）
 
 头像在 EPUB 内，是 zip 条目：
 
-1. 由 `social.profiles[].avatar` 拿到 OPF 相对路径。
-2. 用 `bookDoc.loadBlob(绝对路径)` 取字节（`packages/foliate-js/epub.js:1269-1272`）。
+1. 由 `social.profiles[].avatar` 拿到相对路径（归档内规范化，越出归档根视为缺失）。
+2. 候选路径先按 OPF 目录解析，再按归档根解析；用 `bookDoc.loadBlob(绝对路径)` 取字节（`packages/foliate-js/epub.js:1269-1272`）。
 3. `URL.createObjectURL` 生成 `blob:` URL，按 `bookHash + 路径` 缓存。
 4. 失败或文件缺失时返回空串，UI 用昵称首字占位（需求 A7）。
 

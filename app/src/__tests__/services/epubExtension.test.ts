@@ -197,6 +197,41 @@ describe('extension discovery', () => {
     expect(resolveExtensionPath(doc, '%2e%2e/mybooks/a.png')).toBe('mybooks/a.png');
   });
 
+  it('prefers OPF-relative manifest paths and falls back to archive root', async () => {
+    const both = makeBookDoc({
+      texts: {
+        'OEBPS/mybooks/ext.json': VALID_EXTENSION,
+        'mybooks/ext.json': JSON.stringify({
+          schema: EPUB_EXTENSION_SCHEMA,
+          version: '1.0',
+          files: {},
+          variant: { label: 'root' },
+        }),
+      },
+      manifest: [
+        { id: 'mybooks-extension', href: 'mybooks/ext.json', mediaType: EPUB_EXTENSION_MEDIA_TYPE },
+      ],
+    });
+    expect((await loadExtension(both.doc, 'h'))?.variant?.label).toBe('共读漂流版');
+
+    const parentRelative = makeBookDoc({
+      texts: { 'mybooks/ext.json': VALID_EXTENSION },
+      manifest: [
+        {
+          id: 'mybooks-extension',
+          href: '../mybooks/ext.json',
+          mediaType: EPUB_EXTENSION_MEDIA_TYPE,
+        },
+      ],
+    });
+    expect(await loadExtension(parentRelative.doc, 'h')).not.toBeNull();
+  });
+
+  it('discovers the default extension at the archive root when OPF sits in a subdirectory', async () => {
+    const { doc } = makeBookDoc({ texts: { 'mybooks/extension.json': VALID_EXTENSION } });
+    expect(await loadExtension(doc, 'h')).not.toBeNull();
+  });
+
   it('falls back to the archive root when package-relative files are absent', async () => {
     const { doc, loadText } = makeBookDoc({
       texts: { 'mybooks/social.json': '{}' },
@@ -226,6 +261,8 @@ describe('normalizeSocial', () => {
         { id: 'p-2', nickname: '' },
         { id: 'p-1', nickname: 'dup' },
         { id: 'p-3', avatar: 'https://evil.example/a.png' },
+        { id: 'p-4', avatar: '../escape.png' },
+        { id: 'p-5', avatar: 'mybooks/../avatars/b.png' },
         'bad',
       ],
       annotations: [
@@ -246,10 +283,12 @@ describe('normalizeSocial', () => {
         { id: 'bt-4', author: 'p-1', message: 'hi', createdAt: 'not-a-date' },
       ],
     });
-    expect(social.profiles).toHaveLength(3);
+    expect(social.profiles).toHaveLength(5);
     expect(social.profiles.find((p) => p.id === 'p-1')?.nickname).toBe('阿澈');
     expect(social.profiles.find((p) => p.id === 'p-2')?.nickname).toBe('匿名读者');
     expect(social.profiles.find((p) => p.id === 'p-3')?.avatar).toBeUndefined();
+    expect(social.profiles.find((p) => p.id === 'p-4')?.avatar).toBeUndefined();
+    expect(social.profiles.find((p) => p.id === 'p-5')?.avatar).toBe('avatars/b.png');
     expect(social.annotations).toHaveLength(1);
     expect(social.annotations[0]?.color).toBe('#ff8800');
     expect(social.bottles).toHaveLength(1);

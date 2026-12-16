@@ -140,8 +140,8 @@ export async function loadExtensionResource(
     try {
       const text = await bookDoc.loadText(absPath);
       if (text !== null && text !== undefined) return text;
-    } catch {
-      // try the next base
+    } catch (error) {
+      console.warn(`[epub-ext] read failed path=${absPath}`, error);
     }
   }
   console.warn(`[epub-ext] read failed paths=${candidates.join(',')}`);
@@ -164,8 +164,8 @@ export async function resolveAvatarUrl(
     try {
       const blob = await bookDoc.loadBlob(absPath);
       if (blob) return URL.createObjectURL(blob);
-    } catch {
-      // try the next base
+    } catch (error) {
+      console.warn(`[epub-ext] avatar read failed hash=${bookHash} path=${absPath}`, error);
     }
   }
   console.warn(`[epub-ext] avatar miss hash=${bookHash} paths=${candidates.join(',')}`);
@@ -208,15 +208,15 @@ const discoverExtensionCandidates = (bookDoc: BookDoc): string[] => {
           (item) => item.id === 'mybooks-extension' || item.href?.endsWith('extension.json'),
         ) ?? manifestItems[0];
       if (preferred?.href) {
-        const rootRelative = normalizeArchivePath(preferred.href, '');
-        if (rootRelative) candidates.push(rootRelative);
-        const opfRelative = resolveCandidatePath(bookDoc, preferred.href);
-        if (opfRelative) candidates.push(opfRelative);
+        for (const resolved of resolveExtensionPathCandidates(bookDoc, preferred.href)) {
+          candidates.push(resolved);
+        }
       }
     }
   }
-  const fallback = resolveCandidatePath(bookDoc, 'mybooks/extension.json');
-  if (fallback) candidates.push(fallback);
+  for (const resolved of resolveExtensionPathCandidates(bookDoc, 'mybooks/extension.json')) {
+    candidates.push(resolved);
+  }
   return candidates.filter((path, index) => candidates.indexOf(path) === index);
 };
 
@@ -340,10 +340,9 @@ export function normalizeSocial(raw: unknown, bookHash = ''): EpubSocial {
     if (profileIds.has(id)) continue;
     const nickname =
       typeof item.nickname === 'string' && item.nickname.trim() ? item.nickname.trim() : '匿名读者';
-    const avatar =
-      typeof item.avatar === 'string' && isSafeExtensionRelativePath(item.avatar)
-        ? item.avatar
-        : undefined;
+    const normalizedAvatar =
+      typeof item.avatar === 'string' ? normalizeArchivePath(item.avatar, '') : null;
+    const avatar = normalizedAvatar ?? undefined;
     profileIds.add(id);
     profiles.push({ id, nickname, avatar });
   }

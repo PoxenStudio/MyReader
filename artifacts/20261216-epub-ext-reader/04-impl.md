@@ -200,3 +200,15 @@ pnpm exec dotenv -e .env -e .env.test.local -- vitest run \
 2. `files.social` / 头像路径增加「OPF 相对优先、包根相对兜底」，兼容生成器把 `files.*` 写成包根路径的情况；头像缓存键统一为原始 `avatarPath`。
 3. Web 端首次点击批注时 `progress` 尚为 `null`，`onShowAnnotation` 读 `progress.page` 抛 `TypeError`，导致卡片不弹出；改为 `progress?.page || 0`。
 
+## 12. 第 4 轮非阻塞建议处理
+
+| 编号 | 处理 | 变更 |
+| --- | --- | --- |
+| S-13 | 已修 | manifest 发现改为 OPF 相对优先、包根兜底，与 EPUB 规范及 `files.*` 顺序一致；新增同路径双文件优先级与 `../` 用例 |
+| S-14 | 已修 | 发现兜底 `mybooks/extension.json` 复用 `resolveExtensionPathCandidates`，覆盖 OPF 在子目录、扩展在包根的情况；补用例 |
+| S-15 | 已修 | 设计文档 DS-1、§3.2、§3.3、§8.3 更新为双基路径解析与归档根越界判定口径 |
+| S-16 | 已修 | `normalizeSocial` 解析阶段用 `normalizeArchivePath(avatar, '')` 归一化，越出归档根返回 `undefined`；补用例 |
+| S-17 | 已修 | `loadExtensionResource` / `resolveAvatarUrl` 候选读取失败时记录路径与错误对象，最终仍输出汇总日志 |
+
+验证：`tsgo --noEmit`、`biome check` 通过；`epubExtension.test.ts` 17 条、`epubExtensionStore.test.ts` 4 条全部通过。
+
