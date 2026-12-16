@@ -106,7 +106,7 @@ const formatSyncError = (_: TranslationFunc, e: unknown): string => {
  */
 const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
   const _ = useTranslation();
-  const { settings, setSettings, saveSettings } = useSettingsStore();
+  const { settings, setSettings, saveSettings, activeSettingsItemId } = useSettingsStore();
   const { envConfig } = useEnv();
 
   const stored = settings.webdav;
@@ -131,6 +131,18 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
   const [connectType, setConnectType] = useState<WebDAVConnectionType>(
     stored?.type ?? (myBooksCreds ? 'mybooks' : 'custom'),
   );
+
+  // Command-palette deep-link: the custom-server fields only render while the
+  // Custom storage type is selected, so switch to it when one is targeted.
+  useEffect(() => {
+    if (
+      activeSettingsItemId === 'settings.integrations.webdav.serverUrl' ||
+      activeSettingsItemId === 'settings.integrations.webdav.username' ||
+      activeSettingsItemId === 'settings.integrations.webdav.rootDirectory'
+    ) {
+      setConnectType('custom');
+    }
+  }, [activeSettingsItemId]);
   const [connectionStatus, setConnectionStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [connectionError, setConnectionError] = useState('');
 
@@ -672,7 +684,10 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
           {/* Sync controls — sub-category toggles, conflict strategy,
               and a manual "Sync now" button. */}
           <BoxedList>
-            <SettingsRow label={_('Sync Strategy')}>
+            <SettingsRow
+              label={_('Sync Strategy')}
+              data-setting-id='settings.integrations.webdav.syncStrategy'
+            >
               <SettingsSelect
                 value={stored.strategy ?? 'silent'}
                 onChange={handleStrategyChange}
@@ -749,7 +764,10 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
       ) : (
         <div className='space-y-5'>
           <BoxedList>
-            <SettingsRow label={_('Storage')}>
+            <SettingsRow
+              label={_('Storage')}
+              data-setting-id='settings.integrations.webdav.storage'
+            >
               <SettingsSelect
                 value={connectType}
                 onChange={(e) => setConnectType(e.target.value as WebDAVConnectionType)}
@@ -832,7 +850,10 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
               </>
             ) : (
               <>
-                <div className='space-y-1.5'>
+                <div
+                  className='space-y-1.5'
+                  data-setting-id='settings.integrations.webdav.serverUrl'
+                >
                   <SectionTitle as='label' htmlFor='webdav-server-url' className='block'>
                     {_('Server URL')}
                   </SectionTitle>
@@ -847,7 +868,10 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
                   />
                 </div>
 
-                <div className='space-y-1.5'>
+                <div
+                  className='space-y-1.5'
+                  data-setting-id='settings.integrations.webdav.username'
+                >
                   <SectionTitle as='label' htmlFor='webdav-username' className='block'>
                     {_('Username')}
                   </SectionTitle>
@@ -900,7 +924,10 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
                   </div>
                 </div>
 
-                <div className='space-y-1.5'>
+                <div
+                  className='space-y-1.5'
+                  data-setting-id='settings.integrations.webdav.rootDirectory'
+                >
                   <SectionTitle as='label' htmlFor='webdav-root' className='block'>
                     {_('Root Directory')}
                   </SectionTitle>

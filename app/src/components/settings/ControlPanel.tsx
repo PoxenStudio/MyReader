@@ -473,6 +473,7 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
             label={_('System Screen Brightness')}
             checked={autoScreenBrightness}
             onChange={() => setAutoScreenBrightness(!autoScreenBrightness)}
+            data-setting-id='settings.control.systemScreenBrightness'
           />
         )}
         {appService?.hasScreenBrightness && (
@@ -494,11 +495,12 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
       </BoxedList>
 
       {appService?.hasUpdater && (
-        <BoxedList title={_('Update')} data-setting-id='settings.control.checkUpdates'>
+        <BoxedList title={_('Update')}>
           <SettingsSwitchRow
             label={_('Check Updates on Start')}
             checked={isAutoCheckUpdates}
             onChange={toggleAutoCheckUpdates}
+            data-setting-id='settings.control.checkUpdates'
           />
         </BoxedList>
       )}

@@ -209,6 +209,8 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
         font: 'Font',
         layout: 'Layout',
         theme: 'Theme',
+        color: 'Theme',
+        wordlens: 'Language',
         control: 'Control',
         tts: 'TTS',
         language: 'Language',

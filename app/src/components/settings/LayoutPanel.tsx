@@ -609,6 +609,7 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
           }
           max={144}
           step={4}
+          data-setting-id='settings.layout.marginTop'
         />
         <NumberInput
           label={_('Bottom Margin (px)')}
@@ -621,6 +622,7 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
           }
           max={144}
           step={4}
+          data-setting-id='settings.layout.marginBottom'
         />
         <NumberInput
           label={_('Left Margin (px)')}
@@ -629,6 +631,7 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
           min={0}
           max={144}
           step={4}
+          data-setting-id='settings.layout.marginLeft'
         />
         <NumberInput
           label={_('Right Margin (px)')}
@@ -637,6 +640,7 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
           min={0}
           max={144}
           step={4}
+          data-setting-id='settings.layout.marginRight'
         />
         <NumberInput
           label={_('Column Gap (%)')}
@@ -700,6 +704,7 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
               setShowRemainingTime(false);
             }
           }}
+          data-setting-id='settings.layout.showRemainingTime'
         />
         <SettingsSwitchRow
           label={_('Show Remaining Pages')}
@@ -713,12 +718,14 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
               setShowRemainingPages(false);
             }
           }}
+          data-setting-id='settings.layout.showRemainingPages'
         />
         <SettingsSwitchRow
           label={_('Show Reading Progress')}
           checked={showProgressInfo}
           disabled={!showFooter}
           onChange={() => setShowProgressInfo(!showProgressInfo)}
+          data-setting-id='settings.layout.showReadingProgress'
         />
         <SettingsRow
           label={_('Reading Progress Style')}
@@ -759,6 +766,7 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
           checked={showCurrentTime}
           disabled={!showFooter}
           onChange={() => setShowCurrentTime(!showCurrentTime)}
+          data-setting-id='settings.layout.showCurrentTime'
         />
         {showCurrentTime && (
           <SettingsSwitchRow
@@ -766,6 +774,7 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
             checked={use24HourClock}
             disabled={!showFooter}
             onChange={() => setUse24HourClock(!use24HourClock)}
+            data-setting-id='settings.layout.use24HourClock'
           />
         )}
         <SettingsSwitchRow
@@ -773,18 +782,20 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
           checked={showCurrentBatteryStatus}
           disabled={!showFooter}
           onChange={() => setShowCurrentBatteryStatus(!showCurrentBatteryStatus)}
+          data-setting-id='settings.layout.showCurrentBatteryStatus'
         />
         <SettingsSwitchRow
           label={_('Show Battery Percentage')}
           checked={showBatteryPercentage}
           disabled={!showFooter || !showCurrentBatteryStatus}
           onChange={() => setShowBatteryPercentage(!showBatteryPercentage)}
+          data-setting-id='settings.layout.showBatteryPercentage'
         />
       </BoxedList>
 
       {appService?.hasOrientationLock && (
         <BoxedList title={_('Screen')}>
-          <SettingsRow label={_('Orientation')}>
+          <SettingsRow label={_('Orientation')} data-setting-id='settings.layout.orientation'>
             <div className='flex gap-4'>
               <div className='lg:tooltip lg:tooltip-bottom' data-tip={_('Auto')}>
                 <button

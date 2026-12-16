@@ -53,12 +53,25 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
   const _ = useTranslation();
   const { envConfig, appService } = useEnv();
   const { themeMode, setThemeMode } = useThemeStore();
-  const { settings, setSettingsDialogOpen, setActiveSettingsItemId } = useSettingsStore();
+  const { settings, setSettingsDialogOpen, setActiveSettingsItemId, setRequestedPanel } =
+    useSettingsStore();
 
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
 
-  const isDesktop = isTauriAppPlatform() && !appService?.isMobile;
+  const isTauriApp = isTauriAppPlatform();
+  const isDesktop = isTauriApp && !appService?.isMobile;
+  const isMobileApp = !!appService?.isMobileApp;
+  const isAndroidApp = !!appService?.isAndroidApp;
+  const isIOSApp = !!appService?.isIOSApp;
+  const isWebPlatform = appService?.appPlatform === 'web';
+  const hasScreenBrightness = !!appService?.hasScreenBrightness;
+  const hasOrientationLock = !!appService?.hasOrientationLock;
+  const hasUpdater = !!appService?.hasUpdater;
+  const nasEnabled = !!settings.nas?.enabled;
+  const webdavConfigured =
+    !!settings.webdav?.enabled &&
+    (settings.webdav?.type === 'mybooks' || !!settings.webdav?.serverUrl);
 
   // action handlers
   const toggleTheme = useCallback(() => {
@@ -105,15 +118,18 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
   }, [envConfig, settings.telemetryEnabled]);
 
   const openSettingsPanel = useCallback(
-    (_panel: SettingsPanelType, itemId?: string) => {
-      // panel is encoded in itemId (e.g., 'settings.font.defaultFontSize')
-      // SettingsDialog will parse this to determine which panel to show
+    (panel: SettingsPanelType, itemId?: string) => {
+      // The item id encodes the panel (e.g., 'settings.font.defaultFontSize')
+      // and SettingsDialog parses it as a fallback; pass the explicit panel so
+      // ids whose second segment is an alias (e.g. `settings.color.*`) still
+      // open on the right tab.
+      setRequestedPanel(panel);
       if (itemId) {
         setActiveSettingsItemId(itemId);
       }
       setSettingsDialogOpen(true);
     },
-    [setSettingsDialogOpen, setActiveSettingsItemId],
+    [setSettingsDialogOpen, setActiveSettingsItemId, setRequestedPanel],
   );
 
   // build command registry
@@ -132,6 +148,16 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
         showAbout,
         toggleTelemetry,
         isDesktop,
+        isMobileApp,
+        isAndroidApp,
+        isIOSApp,
+        isWebPlatform,
+        hasScreenBrightness,
+        hasOrientationLock,
+        hasUpdater,
+        isTauriApp,
+        nasEnabled,
+        webdavConfigured,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -147,6 +173,16 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
       showAbout,
       toggleTelemetry,
       isDesktop,
+      isMobileApp,
+      isAndroidApp,
+      isIOSApp,
+      isWebPlatform,
+      hasScreenBrightness,
+      hasOrientationLock,
+      hasUpdater,
+      isTauriApp,
+      nasEnabled,
+      webdavConfigured,
     ],
   );
 

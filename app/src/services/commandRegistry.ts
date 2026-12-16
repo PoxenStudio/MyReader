@@ -37,6 +37,40 @@ export interface CommandSearchResult {
 
 type TranslationFunc = (key: string) => string;
 
+// Availability predicates for settings whose rows only render in a specific
+// context (mobile app, updater build, NAS enabled, ...). Keeping them here next
+// to the index entries mirrors the conditions in the settings panels.
+function isAndroidOrWebPlatform(o: CommandRegistryOptions): boolean {
+  return !!o.isAndroidApp || !!o.isWebPlatform;
+}
+function isMobileAppOnly(o: CommandRegistryOptions): boolean {
+  return !!o.isMobileApp;
+}
+function hasScreenBrightnessMode(o: CommandRegistryOptions): boolean {
+  return !!o.hasScreenBrightness;
+}
+function hasOrientationLockOnly(o: CommandRegistryOptions): boolean {
+  return !!o.hasOrientationLock;
+}
+function hasUpdaterOnly(o: CommandRegistryOptions): boolean {
+  return !!o.hasUpdater;
+}
+function isAndroidAppOnly(o: CommandRegistryOptions): boolean {
+  return !!o.isAndroidApp;
+}
+function isTauriNonIOS(o: CommandRegistryOptions): boolean {
+  return !!o.isTauriApp && !o.isIOSApp;
+}
+function isNasSubpageAvailable(o: CommandRegistryOptions): boolean {
+  return isTauriNonIOS(o) && !!o.nasEnabled;
+}
+function isWebDAVConfigured(o: CommandRegistryOptions): boolean {
+  return !!o.webdavConfigured;
+}
+function isWebDAVNotConfigured(o: CommandRegistryOptions): boolean {
+  return !o.webdavConfigured;
+}
+
 // selector for fzf - combines all searchable text
 const getSearchableText = (item: CommandItem): string => {
   return [
@@ -214,6 +248,12 @@ const fontPanelItems = [
     keywords: ['font', 'monospace', 'mono', 'code', 'fixed', 'width'],
     section: 'Font Face',
   },
+  {
+    id: 'settings.font.fonts',
+    labelKey: _('Manage Fonts'),
+    keywords: ['font', 'fonts', 'custom', 'manage', 'family', '字体', '自定义字体', '管理字体'],
+    section: 'Custom Fonts',
+  },
 ];
 
 // layout panel items
@@ -329,8 +369,122 @@ const layoutPanelItems = [
   {
     id: 'settings.layout.progressDisplay',
     labelKey: _('Reading Progress Style'),
-    keywords: ['progress', 'display', 'page', 'number', 'percentage'],
+    keywords: [
+      'progress',
+      'display',
+      'page',
+      'number',
+      'percentage',
+      '阅读进度',
+      '进度样式',
+      '页码',
+    ],
     section: 'Header & Footer',
+  },
+  {
+    id: 'settings.layout.marginTop',
+    labelKey: _('Top Margin (px)'),
+    keywords: ['margin', 'top', 'page', 'edge', '上边距', '页边距', '边距'],
+    section: 'Page',
+  },
+  {
+    id: 'settings.layout.marginBottom',
+    labelKey: _('Bottom Margin (px)'),
+    keywords: ['margin', 'bottom', 'page', 'edge', '下边距', '页边距', '边距'],
+    section: 'Page',
+  },
+  {
+    id: 'settings.layout.marginLeft',
+    labelKey: _('Left Margin (px)'),
+    keywords: ['margin', 'left', 'page', 'edge', '左边距', '页边距', '边距'],
+    section: 'Page',
+  },
+  {
+    id: 'settings.layout.marginRight',
+    labelKey: _('Right Margin (px)'),
+    keywords: ['margin', 'right', 'page', 'edge', '右边距', '页边距', '边距'],
+    section: 'Page',
+  },
+  {
+    id: 'settings.layout.showRemainingTime',
+    labelKey: _('Show Remaining Time'),
+    keywords: ['footer', 'remaining', 'time', 'show', 'bar', '剩余时间', '页脚', '显示剩余时间'],
+    section: 'Header & Footer',
+  },
+  {
+    id: 'settings.layout.showRemainingPages',
+    labelKey: _('Show Remaining Pages'),
+    keywords: ['footer', 'remaining', 'pages', 'show', 'bar', '剩余页数', '页脚', '显示剩余页数'],
+    section: 'Header & Footer',
+  },
+  {
+    id: 'settings.layout.showReadingProgress',
+    labelKey: _('Show Reading Progress'),
+    keywords: ['footer', 'progress', 'show', 'reading', 'bar', '阅读进度', '页脚', '显示阅读进度'],
+    section: 'Header & Footer',
+  },
+  {
+    id: 'settings.layout.referencePageCount',
+    labelKey: _('Reference Page Count'),
+    keywords: ['reference', 'page', 'count', 'progress', 'pages', '参考总页数', '参考页数', '进度'],
+    section: 'Header & Footer',
+  },
+  {
+    id: 'settings.layout.showStickyProgressBar',
+    labelKey: _('Show Progress Bar'),
+    keywords: ['progress', 'bar', 'sticky', 'show', 'footer', '进度条', '显示进度条'],
+    section: 'Header & Footer',
+  },
+  {
+    id: 'settings.layout.showCurrentTime',
+    labelKey: _('Show Current Time'),
+    keywords: ['clock', 'time', 'current', 'show', 'footer', '当前时间', '显示当前时间', '时钟'],
+    section: 'Header & Footer',
+  },
+  {
+    id: 'settings.layout.use24HourClock',
+    labelKey: _('Use 24 Hour Clock'),
+    keywords: ['clock', '24', 'hour', 'time', 'format', '24小时', '24 小时制', '时间格式'],
+    section: 'Header & Footer',
+  },
+  {
+    id: 'settings.layout.showCurrentBatteryStatus',
+    labelKey: _('Show Current Battery Status'),
+    keywords: ['battery', 'status', 'current', 'show', 'footer', '电量', '电池', '显示当前电量'],
+    section: 'Header & Footer',
+  },
+  {
+    id: 'settings.layout.showBatteryPercentage',
+    labelKey: _('Show Battery Percentage'),
+    keywords: [
+      'battery',
+      'percentage',
+      'show',
+      'footer',
+      '显示电量百分比',
+      '电量百分比',
+      '电池百分比',
+      '百分比',
+    ],
+    section: 'Header & Footer',
+  },
+  {
+    id: 'settings.layout.orientation',
+    labelKey: _('Orientation'),
+    keywords: [
+      'orientation',
+      'screen',
+      'portrait',
+      'landscape',
+      'auto',
+      'rotate',
+      '屏幕方向',
+      '横屏',
+      '竖屏',
+      '旋转',
+    ],
+    section: 'Screen',
+    isAvailable: hasOrientationLockOnly,
   },
 ];
 
@@ -369,26 +523,8 @@ const colorPanelItems = [
   {
     id: 'settings.color.highlightColors',
     labelKey: _('Highlight Colors'),
-    keywords: ['highlight', 'color', 'annotation', 'marker'],
+    keywords: ['highlight', 'color', 'annotation', 'marker', '高亮', '高亮颜色', '标注'],
     section: 'Highlight',
-  },
-  {
-    id: 'settings.tts.ttsHighlightStyle',
-    labelKey: _('TTS Highlighting'),
-    keywords: ['tts', 'highlight', 'style', 'speech', 'read', 'aloud'],
-    section: 'Highlight',
-  },
-  {
-    id: 'settings.tts.mediaMetadata',
-    labelKey: _('TTS Media Info Update Frequency'),
-    keywords: ['tts', 'media', 'metadata', 'bluetooth', 'notification', 'chapter', 'paragraph'],
-    section: 'TTS',
-  },
-  {
-    id: 'settings.tts.playerStyle',
-    labelKey: _('TTS Player Style'),
-    keywords: ['tts', 'player', 'mini', 'style', 'cover', 'full', 'minimal'],
-    section: 'TTS',
   },
   {
     id: 'settings.color.readingRuler',
@@ -399,8 +535,93 @@ const colorPanelItems = [
   {
     id: 'settings.color.codeHighlighting',
     labelKey: _('Code Highlighting'),
-    keywords: ['code', 'highlighting', 'syntax', 'programming'],
+    keywords: ['code', 'highlighting', 'syntax', 'programming', '代码', '代码高亮', '语法高亮'],
     section: 'Code',
+  },
+];
+
+// tts panel items
+const ttsPanelItems = [
+  {
+    id: 'settings.tts.ttsHighlightStyle',
+    labelKey: _('TTS Highlighting'),
+    keywords: ['tts', 'highlight', 'style', 'speech', 'read', 'aloud', '高亮', '朗读高亮', '语音'],
+    section: 'Highlight',
+  },
+  {
+    id: 'settings.tts.mediaMetadata',
+    labelKey: _('TTS Media Info Update Frequency'),
+    keywords: [
+      'tts',
+      'media',
+      'metadata',
+      'update',
+      'frequency',
+      'bluetooth',
+      'notification',
+      'chapter',
+      'paragraph',
+      '媒体信息',
+      '更新频率',
+      '通知',
+    ],
+    section: 'Media Info',
+  },
+  {
+    id: 'settings.tts.playerStyle',
+    labelKey: _('TTS Player Style'),
+    keywords: [
+      'tts',
+      'player',
+      'mini',
+      'style',
+      'cover',
+      'full',
+      'minimal',
+      '播放器',
+      '样式',
+      '迷你',
+    ],
+    section: 'Media Info',
+  },
+  {
+    id: 'settings.tts.audioCache',
+    labelKey: _('Audio Cache'),
+    keywords: ['tts', 'audio', 'cache', 'storage', '音频缓存', '语音缓存', '缓存'],
+    section: 'Audio Cache',
+  },
+  {
+    id: 'settings.tts.audioCacheEnabled',
+    labelKey: _('Cache Synthesized Audio'),
+    keywords: [
+      'tts',
+      'cache',
+      'audio',
+      'synthesized',
+      'enable',
+      '音频缓存',
+      '缓存合成语音',
+      '缓存语音',
+      '缓存',
+    ],
+    section: 'Audio Cache',
+  },
+  {
+    id: 'settings.tts.storageLimit',
+    labelKey: _('Storage Limit'),
+    keywords: [
+      'tts',
+      'cache',
+      'storage',
+      'limit',
+      'size',
+      'mb',
+      '音频缓存',
+      '存储上限',
+      '缓存大小',
+      '容量',
+    ],
+    section: 'Audio Cache',
   },
 ];
 
@@ -481,14 +702,16 @@ const controlPanelItems = [
   {
     id: 'settings.control.einkMode',
     labelKey: _('E-Ink Mode'),
-    keywords: ['eink', 'e-ink', 'kindle', 'e-reader', 'epaper'],
+    keywords: ['eink', 'e-ink', 'kindle', 'e-reader', 'epaper', '墨水屏', '电子墨水', '电纸书'],
     section: 'Device',
+    isAvailable: isAndroidOrWebPlatform,
   },
   {
     id: 'settings.control.colorEinkMode',
     labelKey: _('Color E-Ink Mode'),
-    keywords: ['color', 'eink', 'e-ink', 'kaleido'],
+    keywords: ['color', 'eink', 'e-ink', 'kaleido', '彩色墨水屏', '彩色电子墨水', '墨水屏'],
     section: 'Device',
+    isAvailable: isAndroidOrWebPlatform,
   },
   {
     id: 'settings.control.screenWakeLock',
@@ -499,8 +722,187 @@ const controlPanelItems = [
   {
     id: 'settings.control.allowJavascript',
     labelKey: _('Allow JavaScript'),
-    keywords: ['javascript', 'js', 'script', 'security', 'allow'],
+    keywords: ['javascript', 'js', 'script', 'security', 'allow', '脚本', '安全', '允许'],
     section: 'Security',
+  },
+  {
+    id: 'settings.control.scroll.hideScrollbar',
+    labelKey: _('Hide Scrollbar'),
+    keywords: ['scrollbar', 'hide', 'scroll', 'bar', '隐藏滚动条', '滚动条'],
+    section: 'Scroll',
+  },
+  {
+    id: 'settings.control.swipeToPaginate',
+    labelKey: _('Swipe to Paginate'),
+    keywords: ['swipe', 'paginate', 'page', 'turn', 'gesture', '滑动翻页', '翻页', '手势'],
+    section: 'Pagination',
+  },
+  {
+    id: 'settings.control.customizeToolbar',
+    labelKey: _('Customize Toolbar'),
+    keywords: ['toolbar', 'customize', 'buttons', 'annotation', '自定义工具栏', '工具栏', '按钮'],
+    section: 'Annotation Tools',
+  },
+  {
+    id: 'settings.control.pageTurnStyle',
+    labelKey: _('Animation Style'),
+    keywords: [
+      'animation',
+      'style',
+      'page',
+      'turn',
+      'slide',
+      'curl',
+      'push',
+      'fade',
+      '动画样式',
+      '翻页动画',
+    ],
+    section: 'Animation',
+  },
+  {
+    id: 'settings.control.systemScreenBrightness',
+    labelKey: _('System Screen Brightness'),
+    keywords: [
+      'brightness',
+      'screen',
+      'system',
+      'auto',
+      'follow',
+      'display',
+      '亮度',
+      '屏幕亮度',
+      '系统亮度',
+      '跟随系统',
+      '自动亮度',
+    ],
+    section: 'Device',
+    isAvailable: isMobileAppOnly,
+  },
+  {
+    id: 'settings.control.swipeBrightnessGesture',
+    labelKey: _('Swipe for Brightness'),
+    keywords: [
+      'brightness',
+      'swipe',
+      'gesture',
+      'screen',
+      'edge',
+      'slide',
+      '亮度',
+      '滑动调节亮度',
+      '手势',
+    ],
+    section: 'Device',
+    isAvailable: hasScreenBrightnessMode,
+  },
+  {
+    id: 'settings.control.checkUpdates',
+    labelKey: _('Check Updates on Start'),
+    keywords: ['update', 'updates', 'start', 'check', 'version', '更新', '检查更新', '启动'],
+    section: 'Update',
+    isAvailable: hasUpdaterOnly,
+  },
+  {
+    id: 'settings.control.pageTurner',
+    labelKey: _('Page Turner'),
+    keywords: [
+      'page turner',
+      'remote',
+      'controller',
+      'keyboard',
+      'key',
+      '翻页器',
+      '遥控器',
+      '按键',
+    ],
+    section: 'Page Turner',
+  },
+  {
+    id: 'settings.control.pageTurner.volumeKeys',
+    labelKey: _('Use Volume Keys'),
+    keywords: ['volume', 'keys', 'page', 'turn', 'page turner', '翻页器', '音量键', '音量', '翻页'],
+    section: 'Page Turner',
+    isAvailable: isMobileAppOnly,
+  },
+  {
+    id: 'settings.control.pageTurner.enabled',
+    labelKey: _('Custom Page Turner'),
+    keywords: ['page turner', 'custom', 'enable', 'key', 'bind', '自定义翻页器', '翻页器', '启用'],
+    section: 'Page Turner',
+  },
+  {
+    id: 'settings.control.pageTurner.pagePrev',
+    labelKey: _('Previous Page'),
+    keywords: [
+      'page turner',
+      'previous',
+      'page',
+      'key',
+      'bind',
+      '翻页器',
+      '上一页',
+      '翻页',
+      '按键',
+    ],
+    section: 'Page Turner',
+  },
+  {
+    id: 'settings.control.pageTurner.pageNext',
+    labelKey: _('Next Page'),
+    keywords: ['page turner', 'next', 'page', 'key', 'bind', '翻页器', '下一页', '翻页', '按键'],
+    section: 'Page Turner',
+  },
+  {
+    id: 'settings.control.pageTurner.sectionPrev',
+    labelKey: _('Previous Section'),
+    keywords: [
+      'page turner',
+      'previous',
+      'section',
+      'chapter',
+      'key',
+      'bind',
+      '翻页器',
+      '上一章',
+      '章节',
+      '按键',
+    ],
+    section: 'Page Turner',
+  },
+  {
+    id: 'settings.control.pageTurner.sectionNext',
+    labelKey: _('Next Section'),
+    keywords: [
+      'page turner',
+      'next',
+      'section',
+      'chapter',
+      'key',
+      'bind',
+      '翻页器',
+      '下一章',
+      '章节',
+      '按键',
+    ],
+    section: 'Page Turner',
+  },
+  {
+    id: 'settings.control.pageTurner.refresh',
+    labelKey: _('Refresh Page'),
+    keywords: [
+      'page turner',
+      'refresh',
+      'e-ink',
+      'eink',
+      'refresh page',
+      '翻页器',
+      '刷新页面',
+      '刷新',
+      '墨水屏',
+    ],
+    section: 'Page Turner',
+    isAvailable: isAndroidAppOnly,
   },
 ];
 
@@ -545,8 +947,286 @@ const languagePanelItems = [
   {
     id: 'settings.language.chineseConversion',
     labelKey: _('Convert Simplified and Traditional Chinese'),
-    keywords: ['chinese', 'conversion', 'simplified', 'traditional', 'cjk'],
+    keywords: [
+      'chinese',
+      'conversion',
+      'simplified',
+      'traditional',
+      'cjk',
+      '简繁转换',
+      '繁简转换',
+      '中文',
+    ],
     section: 'Chinese',
+  },
+  {
+    id: 'settings.language.dictionaries.manage',
+    labelKey: _('Manage Dictionaries'),
+    keywords: ['dictionary', 'dictionaries', 'manage', 'custom', '词典', '字典', '管理词典'],
+    section: 'Dictionaries',
+  },
+  {
+    id: 'settings.language.syncDictionaries',
+    labelKey: _('Sync Dictionary Settings'),
+    keywords: ['dictionary', 'dictionaries', 'sync', 'server', '词典', '同步词典设置', '同步'],
+    section: 'Dictionaries',
+  },
+  {
+    id: 'settings.language.showTranslateSource',
+    labelKey: _('Show Source Text'),
+    keywords: ['translation', 'source', 'show', 'original', 'text', '翻译', '原文', '显示原文'],
+    section: 'Translation',
+  },
+  {
+    id: 'settings.language.convertMode',
+    labelKey: _('Convert Mode'),
+    keywords: [
+      'convert',
+      'mode',
+      'chinese',
+      'simplified',
+      'traditional',
+      '转换模式',
+      '简繁',
+      '繁简',
+    ],
+    section: 'Chinese',
+  },
+];
+
+// word lens sub-page items (rendered inside the Language panel)
+const wordLensPanelItems = [
+  {
+    id: 'settings.wordlens.main',
+    labelKey: _('Word Lens'),
+    keywords: [
+      'word lens',
+      'vocabulary',
+      'gloss',
+      'dictionary',
+      'hint',
+      '单词透镜',
+      '透镜',
+      '词汇',
+    ],
+    section: 'Word Lens',
+  },
+  {
+    id: 'settings.wordlens.enabled',
+    labelKey: _('Enable Word Lens'),
+    keywords: ['word lens', 'enable', 'vocabulary', 'gloss', 'hint', '启用单词透镜', '单词透镜'],
+    section: 'Word Lens',
+  },
+  {
+    id: 'settings.wordlens.level',
+    labelKey: _('Level'),
+    keywords: [
+      'level',
+      'cefr',
+      'difficulty',
+      'vocabulary',
+      'word lens',
+      '单词透镜',
+      '级别',
+      '难度',
+      '词汇量',
+    ],
+    section: 'Word Lens',
+  },
+  {
+    id: 'settings.wordlens.hintLanguage',
+    labelKey: _('Language'),
+    keywords: [
+      'language',
+      'hint',
+      'translation',
+      'word lens',
+      '单词透镜',
+      '语言',
+      '提示语言',
+      '翻译语言',
+    ],
+    section: 'Word Lens',
+  },
+  {
+    id: 'settings.wordlens.hintSize',
+    labelKey: _('Hint size'),
+    keywords: [
+      'hint',
+      'size',
+      'gloss',
+      'font',
+      'word lens',
+      '单词透镜',
+      '提示大小',
+      '字号',
+      '注释大小',
+    ],
+    section: 'Word Lens',
+  },
+  {
+    id: 'settings.wordlens.hintColor',
+    labelKey: _('Hint color'),
+    keywords: ['hint', 'color', 'gloss', 'word lens', '单词透镜', '提示颜色', '颜色', '注释颜色'],
+    section: 'Word Lens',
+  },
+  {
+    id: 'settings.wordlens.dataPack',
+    labelKey: _('Data pack'),
+    keywords: [
+      'data',
+      'pack',
+      'download',
+      'offline',
+      'word lens',
+      '单词透镜',
+      '数据包',
+      '下载',
+      '离线',
+    ],
+    section: 'Word Lens',
+  },
+  {
+    id: 'settings.wordlens.autoDownload',
+    labelKey: _('Auto-download'),
+    keywords: ['auto', 'download', 'data', 'pack', 'word lens', '单词透镜', '自动下载', '数据包'],
+    section: 'Word Lens',
+  },
+  {
+    id: 'settings.wordlens.wordwise',
+    labelKey: _('Show book Word Wise'),
+    keywords: [
+      'word wise',
+      'wordwise',
+      'hint',
+      'show',
+      'book',
+      'display',
+      '单词透镜',
+      '单词提示',
+      '提示',
+      '显示',
+    ],
+    section: 'Word Lens',
+  },
+  {
+    id: 'settings.wordlens.lineheight',
+    labelKey: _('Adjust line spacing'),
+    keywords: [
+      'line',
+      'spacing',
+      'height',
+      'adjust',
+      'gloss',
+      'hint',
+      '单词透镜',
+      '行距',
+      '行间距',
+      '调整行距',
+    ],
+    section: 'Word Lens',
+  },
+];
+
+// integrations panel items (list rows open sub-pages; field ids deep-link in)
+const integrationsPanelItems = [
+  {
+    id: 'settings.integrations.nas',
+    labelKey: _('NAS Device'),
+    keywords: ['nas', 'remote', 'login', 'device', 'storage', 'nas 设备', '远程登录', 'NAS'],
+    section: 'Remote Login',
+    isAvailable: isTauriNonIOS,
+  },
+  {
+    id: 'settings.integrations.sync',
+    labelKey: _('WebDAV'),
+    keywords: ['webdav', 'sync', 'cloud', 'reading', 'remote', '同步', '云同步', '阅读同步'],
+    section: 'Reading Sync',
+  },
+  {
+    id: 'settings.integrations.catalogs',
+    labelKey: _('OPDS Catalogs'),
+    keywords: ['opds', 'catalog', 'catalogs', 'source', 'book', '目录', '书源', '内容源', '订阅'],
+    section: 'Content Sources',
+  },
+  {
+    id: 'settings.integrations.nas.enabled',
+    labelKey: _('Support remote NAS device access'),
+    keywords: ['nas', 'remote', 'enable', 'support', 'nas 设备', '远程访问', '启用'],
+    section: 'NAS Device',
+    isAvailable: isNasSubpageAvailable,
+  },
+  {
+    id: 'settings.integrations.nas.vendor',
+    labelKey: _('Vendor'),
+    keywords: ['nas', 'vendor', 'fnos', 'ugreen', 'synology', 'zspace', '厂商', '品牌'],
+    section: 'NAS Device',
+    isAvailable: isNasSubpageAvailable,
+  },
+  {
+    id: 'settings.integrations.nas.address',
+    labelKey: _('NAS Address'),
+    keywords: ['nas', 'address', 'url', 'host', 'nas 地址', '地址', '服务器'],
+    section: 'NAS Device',
+    isAvailable: isNasSubpageAvailable,
+  },
+  {
+    id: 'settings.integrations.nas.sessionExpiry',
+    labelKey: _('Session Expiry (minutes)'),
+    keywords: ['nas', 'session', 'expiry', 'minutes', 'timeout', '会话过期时间', '过期', '会话'],
+    section: 'NAS Device',
+    isAvailable: isNasSubpageAvailable,
+  },
+  {
+    id: 'settings.integrations.nas.autoOpenOnExpiry',
+    labelKey: _('Auto-open login when expired'),
+    keywords: ['nas', 'auto', 'login', 'expired', 'session', '过期时自动弹出登录窗口', '自动登录'],
+    section: 'NAS Device',
+    isAvailable: isNasSubpageAvailable,
+  },
+  {
+    id: 'settings.integrations.webdav.syncStrategy',
+    labelKey: _('Sync Strategy'),
+    keywords: [
+      'webdav',
+      'sync',
+      'strategy',
+      'conflict',
+      'latest',
+      'sync strategy',
+      '同步策略',
+      '冲突',
+    ],
+    section: 'WebDAV',
+    isAvailable: isWebDAVConfigured,
+  },
+  {
+    id: 'settings.integrations.webdav.storage',
+    labelKey: _('Storage'),
+    keywords: ['webdav', 'storage', 'cloud', 'space', 'myreader', '云同步空间', '存储', '空间'],
+    section: 'WebDAV',
+    isAvailable: isWebDAVNotConfigured,
+  },
+  {
+    id: 'settings.integrations.webdav.serverUrl',
+    labelKey: _('Server URL'),
+    keywords: ['webdav', 'server', 'url', 'endpoint', 'host', '服务器地址', '服务器 URL', '地址'],
+    section: 'WebDAV',
+    isAvailable: isWebDAVNotConfigured,
+  },
+  {
+    id: 'settings.integrations.webdav.username',
+    labelKey: _('Username'),
+    keywords: ['webdav', 'username', 'user', 'account', '用户名', '账号'],
+    section: 'WebDAV',
+    isAvailable: isWebDAVNotConfigured,
+  },
+  {
+    id: 'settings.integrations.webdav.rootDirectory',
+    labelKey: _('Root Directory'),
+    keywords: ['webdav', 'root', 'directory', 'path', 'folder', '根目录', '目录', '路径'],
+    section: 'WebDAV',
+    isAvailable: isWebDAVNotConfigured,
   },
 ];
 
@@ -605,6 +1285,24 @@ const aiPanelItems = [
     labelKey: _('OpenRouter Model'),
     keywords: ['openrouter', 'model', 'claude', 'gpt', 'llama', 'deepseek'],
     section: 'OpenRouter',
+  },
+  {
+    id: 'settings.ai.reedyRetrieval',
+    labelKey: _('Reedy Retrieval (Beta)'),
+    keywords: ['reedy', 'retrieval', 'rag', 'vector', 'search', 'beta', '检索', '向量', '搜索'],
+    section: 'Reedy',
+  },
+  {
+    id: 'settings.ai.reedyAgentRuntime',
+    labelKey: _('Use agent runtime (experimental)'),
+    keywords: ['agent', 'runtime', 'reedy', 'experimental', '推理', '智能体', '代理', '运行时'],
+    section: 'Reedy',
+  },
+  {
+    id: 'settings.ai.testConnection',
+    labelKey: _('Test Connection'),
+    keywords: ['test', 'connection', 'connect', 'ai', 'provider', '测试连接', '连接', '测试'],
+    section: 'Connection',
   },
 ];
 
@@ -685,6 +1383,19 @@ export interface CommandRegistryOptions {
   showAbout: () => void;
   toggleTelemetry: () => void;
   isDesktop: boolean;
+  // Optional platform/state flags mirroring the conditions under which the
+  // settings panels render a row. Omitted flags are treated as false, so
+  // context-gated entries stay hidden unless the host opts in.
+  isMobileApp?: boolean;
+  isAndroidApp?: boolean;
+  isIOSApp?: boolean;
+  isWebPlatform?: boolean;
+  hasScreenBrightness?: boolean;
+  hasOrientationLock?: boolean;
+  hasUpdater?: boolean;
+  isTauriApp?: boolean;
+  nasEnabled?: boolean;
+  webdavConfigured?: boolean;
   // TODO: add reader-specific actions when reader is open (tts, bookmark, etc.)
 }
 
@@ -694,7 +1405,13 @@ export const buildCommandRegistry = (options: CommandRegistryOptions): CommandIt
 
   // helper to create settings item
   const createSettingsItem = (
-    def: { id: string; labelKey: string; keywords: string[]; section?: string },
+    def: {
+      id: string;
+      labelKey: string;
+      keywords: string[];
+      section?: string;
+      isAvailable?: (opts: CommandRegistryOptions) => boolean;
+    },
     panel: SettingsPanelType,
     panelLabel?: string,
   ): CommandItem => ({
@@ -708,6 +1425,7 @@ export const buildCommandRegistry = (options: CommandRegistryOptions): CommandIt
     section: def.section,
     icon: panelIcons[panel],
     action: () => openSettingsPanel(panel, def.id),
+    isAvailable: def.isAvailable ? () => def.isAvailable!(options) : undefined,
   });
 
   // add font panel items
@@ -725,6 +1443,11 @@ export const buildCommandRegistry = (options: CommandRegistryOptions): CommandIt
     items.push(createSettingsItem(def, 'Theme'));
   }
 
+  // add tts panel items
+  for (const def of ttsPanelItems) {
+    items.push(createSettingsItem(def, 'TTS'));
+  }
+
   // add control panel items
   for (const def of controlPanelItems) {
     items.push(createSettingsItem(def, 'Control', 'Behavior'));
@@ -733,6 +1456,16 @@ export const buildCommandRegistry = (options: CommandRegistryOptions): CommandIt
   // add language panel items
   for (const def of languagePanelItems) {
     items.push(createSettingsItem(def, 'Language'));
+  }
+
+  // add word lens sub-page items (rendered inside the Language panel)
+  for (const def of wordLensPanelItems) {
+    items.push(createSettingsItem(def, 'Language'));
+  }
+
+  // add integrations panel items
+  for (const def of integrationsPanelItems) {
+    items.push(createSettingsItem(def, 'Integrations'));
   }
 
   // add ai panel items (only in dev, as of now atleast)
