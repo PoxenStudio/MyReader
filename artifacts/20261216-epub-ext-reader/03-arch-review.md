@@ -72,7 +72,31 @@ M1、M3 与 DS-1..DS-13 的解析层、样式守卫层实现与方案一致，�
 | S-11 | 长按只绑定在 `a > span.mbk-anno` 上，非链接片段依赖点击；需求 §10.2 允许「点击或长按」，当前满足，若后续要统一手感可扩展到所有 `span.mbk-anno`。 |
 | S-12 | 扫描 effect 依赖 `progress?.location`，滚动模式下每次位置变化都会遍历已渲染章节；`sectionNotes.has()` 命中后不再写 store，成本可接受。可在 `social.annotations` 为空时提前返回，省掉没有批注的派生书的遍历。 |
 
+## 第 3 轮复评（提交 2100cb9）
+
+结论：通过。
+
+### 上轮阻塞项核销
+
+| 编号 | 状态 | 核验 |
+| --- | --- | --- |
+| R-3 | 已修复 | `annotation-notes-author.test.tsx` 的 `bookDataStore` mock 补上 `getBookData: () => undefined`，未改产品取数逻辑；该文件 2 条用例恢复通过，`src/__tests__/components` 475/478 通过，剩余 3 条为与本次无关的既有失败（10 星断言、login-dialog scheme、TTS 倍速） |
+
+### 复核要点
+
+- `progress.location` 为 `BookProgress` 必填字符串（`app/src/types/book.ts:492-493`），补扫 effect 的依赖合法；依赖只取 `extensionEntry?.status` 字符串与 `scanExtensionSection`，`setSectionNotes` 更新 entry 不会造成 effect 自激循环。
+- `getBookData`/`getView` 均为 store 稳定方法引用，`scanExtensionSection` 的 `useCallback` 依赖稳定。
+- `BookDetailView`、`EpubBottleDialog` 的 hash 口径共用同一 store 取数方式；无 `extensionBookKey` 时入口不渲染，满足「仅阅读器内」约束。
+- 整体实现与方案 DS-1..DS-13 对齐，单测与组件测试覆盖 M1-M4 关键路径。
+
+### 遗留（非阻塞，移交测试阶段）
+
+- S-9：e-ink 开关、移动端入口/对话框、长按手感需实机验证。
+- S-8：`noteId` 去重需在联调 `/api/sync` 时实证一次。
+- S-10/S-11/S-12：范围外或体验优化项，记录备查。
+
 ## 复核记录
 
 - 第 1 轮：需修改。2 个 P0（R-1 入口 key 语义错位、R-2 首屏补扫缺失），9 条非阻塞建议。M1/M3 与对应 DS 一致，无需返工。
 - 第 2 轮：需修改。R-1、R-2 已核销；新增 1 个 P1（R-3 `AnnotationNotes` 改动导致既有测试回归）。修复后即可进入测试阶段。
+- 第 3 轮：通过。R-3 已核销，无新增阻塞项，可移交测试专家做测试方案与验收。
