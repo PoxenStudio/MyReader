@@ -57,6 +57,14 @@ rsync -a public/ "$DIST_DIR/app/public/"
 mkdir -p "$DIST_DIR/app/.next/static"
 rsync -a .next/static/ "$DIST_DIR/app/.next/static/"
 
+# jieba/simplecc 的胶水代码里有 new URL(...)，打包器会把 wasm 再复制一份进
+# static/media；运行时 init() 走的是 /vendor/ 下的同一份，这两份永远不会被请求。
+echo "Removing duplicated wasm assets emitted into static/media..."
+if [ -d "$DIST_DIR/app/.next/static/media" ]; then
+  find "$DIST_DIR/app/.next/static/media" -name 'jieba_rs_wasm_bg.*.wasm' -delete
+  find "$DIST_DIR/app/.next/static/media" -name 'simplecc_wasm_bg.*.wasm' -delete
+fi
+
 echo "Removing unused sharp package and native binaries..."
 find "$DIST_DIR/node_modules/.pnpm" -maxdepth 1 -type d \( -name 'sharp@*' -o -name '@img+sharp*' \) -exec rm -rf {} +
 
