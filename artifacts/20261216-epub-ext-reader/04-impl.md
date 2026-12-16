@@ -32,6 +32,7 @@
 | `app/src/__tests__/services/epubExtension.test.ts` | 发现顺序、非法 JSON/版本、缺 social、路径安全、social 归一化、头像解析、合并去重、章内扫描与跨段合并、章末脚注兜底、自定义色 |
 | `app/src/__tests__/utils/style-extension-guard.test.ts` | 守卫层位于 `userStylesheet` 之后、特异性与 `!important` 规则、footnote class 合并、sanitizer 保留 `mbk-*` 类名 |
 | `app/src/__tests__/store/epubExtensionStore.test.ts` | 加载去重、missing 不重试、章节缓存、头像缓存与回收 |
+| `app/src/__tests__/components/BookDetailView-bottle-entry.test.tsx` | 漂流瓶入口在有瓶子时显示计数并可点击，无瓶子、loading、书架（无 `extensionBookKey`）时隐藏 |
 
 ### 修改
 
@@ -61,7 +62,7 @@
 | FR-2 不被书内/用户样式替换 | DS-5、DS-6、DS-13 | `style.ts` `getExtensionGuardStyles`/`getStyles`；`footnote.ts` | 单测：守卫层顺序与规则、class 合并、sanitizer 保留类名 |
 | FR-3 卡片头像/昵称/留言/时间，只读 | DS-4、DS-10 | `AnnotationNotes.tsx`、`epubExtension.ts`、`epubExtensionStore.ts` | 单测：头像 blob 直通与缓存、social 归一化；手工待验 A5 |
 | FR-4 `noteId` 去重、`own=1` | DS-2、DS-4 | `mergeBooknotes`；`Annotator.tsx`；`useNativeSync.ts` | 单测：`mergeBooknotes` 去重；`own=1` 需手工联调 `/api/sync` |
-| FR-5 评价下方漂流瓶入口 | DS-8 | `BookDetailView.tsx`、`BookDetailModal.tsx`、`ReaderContent.tsx` | 单测未覆盖 UI 条件，逻辑为 `extensionBookKey && ready && bottleCount > 0`；手工待验 |
+| FR-5 评价下方漂流瓶入口 | DS-8 | `BookDetailView.tsx`、`BookDetailModal.tsx`、`ReaderContent.tsx` | 组件测试：`BookDetailView-bottle-entry.test.tsx` 覆盖四种可见性；对话框渲染仍待手工 |
 | FR-6 对话框四项信息 | DS-9、DS-10 | `EpubBottleDialog.tsx` | 单测：social 归一化；手工待验 A5、A7 |
 | FR-7 缺失/损坏降级 | DS-1、DS-2、DS-11 | `epubExtension.ts`、`epubExtensionStore.ts` | 单测：缺 social、坏 JSON、unsupported version、missing 状态不重试 |
 | FR-8 仅阅读器内入口 | DS-8 | `ReaderContent.tsx` 传入 `extensionBookKey`，书架不传 | 手工待验 |
@@ -154,6 +155,31 @@ pnpm exec dotenv -e .env -e .env.test.local -- vitest run \
 
 ## 9. 发现但未处理
 
-- 全量单测中存在与本次改动无关的既有失败（`goodreads.test.ts`、`TTSMiniPlayer.test.tsx` 等），未顺手处理。
-- 未新增自动化 UI 测试覆盖入口按钮条件与对话框渲染，需在后续测试阶段补 E2E 或组件测试。
+- 全量单测中存在与本次改动无关的既有失败（`goodreads.test.ts`、`TTSMiniPlayer.test.tsx`、`BookDetailView-upload-download-buttons.test.tsx` 的 10 星断言与 5 星组件不一致等），未顺手处理。
 - 方案范围外的功能（正文漂流瓶图标、侧栏面板、未定位批注列表、派生版本下载、投瓶入口）按约定未实现。
+
+## 10. 评审修复（第 1 轮 G2）
+
+依据 `artifacts/20261216-epub-ext-reader/03-arch-review.md`：
+
+| 编号 | 处理 | 变更 |
+| --- | --- | --- |
+| R-1（P0） | 已修 | `BookDetailView` 改为先由 `useBookDataStore().getBookData(extensionBookKey)` 取 `book.hash` 再查扩展 store，与 `EpubBottleDialog` 的 key 口径统一；新增 `BookDetailView-bottle-entry.test.tsx` 覆盖有瓶子/无瓶子/loading/书架无 key 四种情况 |
+| R-2（P0） | 已修 | `Annotator` 抽出 `scanExtensionSection(index, doc)`；`onCreateOverlay` 与新增 effect（`extensionEntry.status === 'ready'` 时遍历 `renderer.getContents()`，并在 `progress.location` 变化时补扫）共用，解决扩展加载晚于首屏 overlay 导致本章节无批注的问题 |
+| S-1 | 已记录 | `getExtensionGuardStyles()` 保留在 `utils/style.ts`，理由：纯常量拼接、无 bookDoc 依赖，放 style 层与 `getStyles` 同文件更内聚；方案 §3.2 的落点按此为准 |
+| S-2 | 已修 | 「快照」标记优先用 `extension.variant.label`，缺省回退 i18n `Snapshot` |
+| S-3 | 已修 | 删除未使用的 `disposeBook`，`reset` 承担全书目回收；`getOpfDir` 收回为模块内私有 |
+| S-4 | 已修 | `social.json` 校验 `schema`，不匹配按 `social.invalid_json` 跳过，扩展本身仍加载 |
+| S-5 | 已修 | 扩展批注卡片缺头像时改为昵称首字占位，与漂流瓶列表一致 |
+| S-6 | 已修 | `mergedBooknotesRef` 改为在 `useEffect` 中同步 |
+| S-7 | 不处理 | 每章节扫描触发一次全局重算属既有 `annotationIndex` 机制，实测章节内条目在数十量级，暂不做结构共享；若后续出现大量章节滚动卡顿再优化 |
+| S-8 | 待确认 | 去重依赖 `BookNote.id === meta.noteId`，需联调 `/api/sync` 确认同步侧 `id` 就是 `reading_records.id`；已在手工验证清单第 7 项 |
+| S-9 | 待验证 | e-ink 与移动端入口、对话框仍需实机确认，见 §6 手工步骤 |
+
+修复后验证：
+
+- `pnpm exec tsgo --noEmit`：通过。
+- `pnpm exec biome check`（改动文件）：通过。
+- 新增/更新测试：`BookDetailView-bottle-entry.test.tsx` 4 条、`epubExtension.test.ts` 13 条（新增 schema 不匹配用例）、`epubExtensionStore.test.ts` 4 条、`style-extension-guard.test.ts` 6 条全部通过。
+- `src/__tests__/app/reader` 与既有详情页测试：除上述与本次无关的 10 星断言外通过。
+

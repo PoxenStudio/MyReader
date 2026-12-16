@@ -16,6 +16,7 @@ import { BookMetadata } from '@/libs/document';
 import { useTranslation } from '@/hooks/useTranslation';
 import { isTauriAppPlatform } from '@/services/environment';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useBookDataStore } from '@/store/bookDataStore';
 import { useMyBooksBookReviewAllowed } from '@/store/mybooksStatusStore';
 import { useEpubExtensionStore } from '@/store/epubExtensionStore';
 import { useEnv } from '@/context/EnvContext';
@@ -70,16 +71,20 @@ const BookDetailView: React.FC<BookDetailViewProps> = ({
   const reviewAllowed = useMyBooksBookReviewAllowed();
   const { user } = useAuth();
   const [localPendingReadingSeconds, setLocalPendingReadingSeconds] = useState(0);
+  const getBookData = useBookDataStore((state) => state.getBookData);
+  const extensionBookHash = extensionBookKey
+    ? getBookData(extensionBookKey)?.book?.hash
+    : undefined;
   const extensionEntry = useEpubExtensionStore((state) =>
-    extensionBookKey ? state.entries[extensionBookKey] : undefined,
+    extensionBookHash ? state.entries[extensionBookHash] : undefined,
   );
   const bottleCount = extensionEntry?.status === 'ready' ? extensionEntry.bottles.length : 0;
 
   useEffect(() => {
-    if (extensionBookKey && bottleCount > 0) {
-      console.log(`[epub-ext] bottle entry render hash=${extensionBookKey} count=${bottleCount}`);
+    if (extensionBookHash && bottleCount > 0) {
+      console.log(`[epub-ext] bottle entry render hash=${extensionBookHash} count=${bottleCount}`);
     }
-  }, [extensionBookKey, bottleCount]);
+  }, [extensionBookHash, bottleCount]);
 
   useEffect(() => {
     // Sums the local "active reading" timer's not-yet-synced seconds (see

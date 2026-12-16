@@ -51,6 +51,8 @@ const AnnotationNotes: React.FC<AnnotationNotesProps> = ({
     bookHash ? state.entries[bookHash] : undefined,
   );
 
+  const snapshotLabel = extensionEntry?.extension?.variant?.label || _('Snapshot');
+
   const isOwnNote = (note: BookNote) =>
     note.origin === 'extension' ? false : isOwnBooknoteId(note.userId, currentUserId);
 
@@ -190,12 +192,18 @@ const AnnotationNotes: React.FC<AnnotationNotesProps> = ({
                     <span className='flex shrink-0 items-center gap-1 truncate text-sm text-white/50 sm:text-xs'>
                       {(note.author.avatar || note.origin === 'extension') && (
                         <span className='h-4 w-4 shrink-0'>
-                          <UserAvatar
-                            url={getNoteAvatarUrl(note)}
-                            size={16}
-                            DefaultIcon={PiUserCircle}
-                            fillContainer
-                          />
+                          {getNoteAvatarUrl(note) ? (
+                            <UserAvatar
+                              url={getNoteAvatarUrl(note)}
+                              size={16}
+                              DefaultIcon={PiUserCircle}
+                              fillContainer
+                            />
+                          ) : (
+                            <span className='flex h-4 w-4 items-center justify-center rounded-full bg-white/20 text-[10px] leading-none'>
+                              {(note.author.nickname ?? '').trim().charAt(0) || '?'}
+                            </span>
+                          )}
                         </span>
                       )}
                       {note.author.nickname && (
@@ -208,7 +216,7 @@ const AnnotationNotes: React.FC<AnnotationNotesProps> = ({
                     {dayjs(note.createdAt).fromNow()}
                     {note.origin === 'extension' && (
                       <span className='rounded border border-white/20 px-1.5 py-0.5 text-[10px] leading-none'>
-                        {_('Snapshot')}
+                        {snapshotLabel}
                       </span>
                     )}
                   </span>

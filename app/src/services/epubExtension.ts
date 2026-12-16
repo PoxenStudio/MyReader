@@ -72,7 +72,7 @@ const PROTOCOL_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export const getOpfDir = (opfPath: string): string => {
+const getOpfDir = (opfPath: string): string => {
   const idx = opfPath.lastIndexOf('/');
   return idx >= 0 ? opfPath.slice(0, idx + 1) : '';
 };
@@ -264,6 +264,10 @@ interface RawSocial {
   bottles?: unknown;
 }
 
+interface RawSocialSchema {
+  schema?: unknown;
+}
+
 interface RawBottle {
   id?: unknown;
   author?: unknown;
@@ -452,7 +456,12 @@ export async function loadExtension(
       console.warn(`[epub-ext] skip hash=${bookHash} reason=social.missing`);
     } else {
       try {
-        extension.social = normalizeSocial(JSON.parse(socialText), bookHash);
+        const parsed = JSON.parse(socialText);
+        if (!isRecord(parsed) || (parsed as RawSocialSchema).schema !== EPUB_SOCIAL_SCHEMA) {
+          console.warn(`[epub-ext] skip hash=${bookHash} reason=social.invalid_json`);
+        } else {
+          extension.social = normalizeSocial(parsed, bookHash);
+        }
       } catch (error) {
         console.warn(`[epub-ext] skip hash=${bookHash} reason=social.invalid_json`, error);
       }

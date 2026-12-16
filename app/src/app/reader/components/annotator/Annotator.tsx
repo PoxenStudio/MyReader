@@ -176,7 +176,9 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
     [config.booknotes, extensionNotes],
   );
   const mergedBooknotesRef = useRef<BookNote[]>(mergedBooknotes);
-  mergedBooknotesRef.current = mergedBooknotes;
+  useEffect(() => {
+    mergedBooknotesRef.current = mergedBooknotes;
+  }, [mergedBooknotes]);
 
   useEffect(() => {
     if (myNexusEnabled && bookId) {
@@ -519,6 +521,48 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
     detail.doc?.addEventListener('contextmenu', handleContextmenu);
   };
 
+  const scanExtensionSection = useCallback(
+    (index: number, doc: Document) => {
+      const currentView = getView(bookKey);
+      const currentBookData = getBookData(bookKey);
+      const currentBookDoc = currentBookData?.bookDoc;
+      const currentBookHash = currentBookData?.book?.hash;
+      if (!currentView || !currentBookDoc || !currentBookHash) return;
+      const entry = useEpubExtensionStore.getState().entries[currentBookHash];
+      if (entry?.status !== 'ready' || !entry.extension) return;
+      const sectionHref = currentBookDoc.sections?.[index]?.id ?? `section-${index}`;
+      if (entry.sectionNotes.has(sectionHref)) return;
+      try {
+        const sectionNotes = buildSectionNotes(doc, sectionHref, entry.extension.social, {
+          getCfi: (range) => currentView.getCFI(index, range),
+          profileById: entry.profileById,
+          annotationById: entry.annotationById,
+          resolveAvatar: (avatarPath) => {
+            const absPath = resolveExtensionPath(currentBookDoc, avatarPath);
+            return absPath ? (entry.avatarUrls.get(absPath) ?? '') : '';
+          },
+        });
+        useEpubExtensionStore
+          .getState()
+          .setSectionNotes(currentBookHash, sectionHref, sectionNotes);
+      } catch (err) {
+        console.warn('[epub-ext] build section notes failed', err);
+      }
+    },
+    [bookKey, getBookData, getView],
+  );
+
+  useEffect(() => {
+    if (extensionEntry?.status !== 'ready') return;
+    const currentView = getView(bookKey);
+    const contents = currentView?.renderer?.getContents?.() ?? [];
+    for (const content of contents) {
+      if (content.index == null || !content.doc) continue;
+      scanExtensionSection(content.index, content.doc);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [extensionEntry?.status, bookHash, progress?.location, scanExtensionSection]);
+
   const onCreateOverlay = (event: Event) => {
     const detail = (event as CustomEvent).detail;
     // Resolve the live (doc, overlayer) pair for this section so we can
@@ -527,37 +571,8 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
       | { doc?: Document; index?: number }
       | undefined;
     const sectionDoc = sectionContent?.doc;
-    const bookDoc = getBookData(bookKey)?.bookDoc;
     const currentBookHash = getBookData(bookKey)?.book?.hash;
-    if (sectionDoc && bookDoc && currentBookHash && view) {
-      const entry = useEpubExtensionStore.getState().entries[currentBookHash];
-      if (entry?.status === 'ready' && entry.extension) {
-        const sectionHref = bookDoc.sections?.[detail.index]?.id ?? `section-${detail.index}`;
-        if (!entry.sectionNotes.has(sectionHref)) {
-          try {
-            const sectionNotes = buildSectionNotes(
-              sectionDoc,
-              sectionHref,
-              entry.extension.social,
-              {
-                getCfi: (range) => view.getCFI(detail.index, range),
-                profileById: entry.profileById,
-                annotationById: entry.annotationById,
-                resolveAvatar: (avatarPath) => {
-                  const absPath = resolveExtensionPath(bookDoc, avatarPath);
-                  return absPath ? (entry.avatarUrls.get(absPath) ?? '') : '';
-                },
-              },
-            );
-            useEpubExtensionStore
-              .getState()
-              .setSectionNotes(currentBookHash, sectionHref, sectionNotes);
-          } catch (err) {
-            console.warn('[epub-ext] build section notes failed', err);
-          }
-        }
-      }
-    }
+    if (sectionDoc && currentBookHash) scanExtensionSection(detail.index, sectionDoc);
 
     const latestEntry = currentBookHash
       ? useEpubExtensionStore.getState().entries[currentBookHash]

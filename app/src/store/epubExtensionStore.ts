@@ -37,7 +37,6 @@ interface EpubExtensionState {
   ensureLoaded: (bookHash: string, bookDoc: BookDoc) => Promise<EpubExtensionEntry>;
   setSectionNotes: (bookHash: string, sectionHref: string, notes: BookNote[]) => void;
   ensureAvatarUrl: (bookHash: string, bookDoc: BookDoc, avatarPath: string) => Promise<string>;
-  disposeBook: (bookHash: string) => void;
   reset: () => void;
 }
 
@@ -161,17 +160,6 @@ export const useEpubExtensionStore = create<EpubExtensionState>((set, get) => ({
       });
     avatarPromises.set(key, promise);
     return promise;
-  },
-
-  disposeBook: (bookHash) => {
-    set((state) => {
-      const entry = state.entries[bookHash];
-      if (!entry) return state;
-      revokeEntryAvatars(entry);
-      const entries = { ...state.entries };
-      delete entries[bookHash];
-      return { entries };
-    });
   },
 
   reset: () => {

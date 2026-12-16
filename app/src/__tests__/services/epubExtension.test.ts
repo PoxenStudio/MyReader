@@ -173,6 +173,23 @@ describe('extension discovery', () => {
     expect(extension?.social).toBeUndefined();
   });
 
+  it('ignores social.json whose schema does not match', async () => {
+    const { doc } = makeBookDoc({
+      texts: {
+        'OEBPS/mybooks/extension.json': VALID_EXTENSION,
+        'OEBPS/mybooks/social.json': JSON.stringify({
+          schema: 'https://evil.example/ns#social',
+          profiles: [{ id: 'p-1', nickname: '阿澈' }],
+          annotations: [],
+          bottles: [],
+        }),
+      },
+    });
+    const extension = await loadExtension(doc, 'h');
+    expect(extension).not.toBeNull();
+    expect(extension?.social).toBeUndefined();
+  });
+
   it('rejects unsafe paths', async () => {
     const { doc, loadText } = makeBookDoc({ texts: {} });
     expect(resolveExtensionPath(doc, '../secret.json')).toBeNull();

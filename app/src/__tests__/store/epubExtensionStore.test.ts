@@ -105,7 +105,7 @@ describe('epubExtensionStore', () => {
     expect(entry?.sectionNotes.has('OEBPS/Text/ch1.xhtml')).toBe(true);
   });
 
-  it('caches avatar blob URLs and revokes them on dispose', async () => {
+  it('caches avatar blob URLs and revokes them on reset', async () => {
     const createObjectURL = vi.fn(() => 'blob:mock-1');
     const revokeObjectURL = vi.fn();
     vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL });
@@ -124,7 +124,7 @@ describe('epubExtensionStore', () => {
     expect(cached).toBe('blob:mock-1');
     expect(loadBlob).toHaveBeenCalledTimes(1);
 
-    useEpubExtensionStore.getState().disposeBook('hash-1');
+    useEpubExtensionStore.getState().reset();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-1');
     expect(useEpubExtensionStore.getState().entries['hash-1']).toBeUndefined();
   });
