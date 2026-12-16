@@ -175,6 +175,7 @@ pnpm exec dotenv -e .env -e .env.test.local -- vitest run \
 | S-7 | 不处理 | 每章节扫描触发一次全局重算属既有 `annotationIndex` 机制，实测章节内条目在数十量级，暂不做结构共享；若后续出现大量章节滚动卡顿再优化 |
 | S-8 | 待确认 | 去重依赖 `BookNote.id === meta.noteId`，需联调 `/api/sync` 确认同步侧 `id` 就是 `reading_records.id`；已在手工验证清单第 7 项 |
 | S-9 | 待验证 | e-ink 与移动端入口、对话框仍需实机确认，见 §6 手工步骤 |
+| R-3（P1，第 2 轮） | 已修 | `annotation-notes-author.test.tsx` 的 `bookDataStore` mock 补 `getBookData`，消除 `AnnotationNotes` 新增取数导致的 `TypeError` 回归；未改产品取数逻辑 |
 
 修复后验证：
 

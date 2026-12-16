@@ -10,6 +10,7 @@ vi.mock('@/store/bookDataStore', () => ({
   useBookDataStore: () => ({
     getConfig: () => ({ viewSettings: {} }),
     setConfig: vi.fn(),
+    getBookData: () => undefined,
   }),
 }));
 

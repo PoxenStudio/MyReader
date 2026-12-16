@@ -33,6 +33,46 @@ M1、M3 与 DS-1..DS-13 的解析层、样式守卫层实现与方案一致，�
 | S-8 | 去重按 `config.booknotes[].id === meta.noteId` 实现。需要确认 `/api/sync` 落库时 `BookNote.id` 是否就是 `reading_records.id`；若服务端返回的 id 与 `noteId` 不同（例如被规范化成 cfi 或加前缀），A29 的去重会失效。请在 04-impl 写明依据或补一条联调验证项。 | 方案 §7.2；`app/src/services/epubExtension.ts:572-579`；`useNativeSync.ts:829-837` |
 | S-9 | 入口与对话框的 e-ink、移动端实机效果仍未验证（04-impl 已列待验）。入口行没有 `eink-bordered`，靠 `hover:bg-base-200` 与文字区分，与既有 `metadata-others` 行一致，可接受；但「快照」徽标用 `border-white/20`，在 e-ink 浅底卡片上对比度需要看一眼。 | `BookDetailView.tsx:341-357`；`AnnotationNotes.tsx:209-213` |
 
+## 第 2 轮复评（提交 f565186）
+
+结论：需修改（仅 1 项回归）。R-1、R-2 已按第 1 轮要求修复，M1-M4 与 DS-1..DS-13 对齐。
+
+### 上轮阻塞项核销
+
+| 编号 | 状态 | 核验 |
+| --- | --- | --- |
+| R-1 | 已修复 | `BookDetailView.tsx:74-80` 先用 `getBookData(extensionBookKey)?.book?.hash` 求 hash 再查 store，与 `EpubBottleDialog` 的 bookKey 口径统一；新增 4 条组件测试覆盖有瓶子、无瓶子、loading、无 key |
+| R-2 | 已修复 | `Annotator.tsx:524-553` 抽出 `scanExtensionSection`，`:555-564` 的 effect 在 `status === 'ready'` 与 `progress.location` 变化时遍历 `renderer.getContents()` 补扫；绘制 effect 依赖 `[progress, annotationIndex]`，补扫写入后可正常触发重绘 |
+
+### 本轮阻塞项
+
+| 编号 | 严重度 | 问题 | 依据 | 修改要求 |
+| --- | --- | --- | --- | --- |
+| R-3 | P1 | 类别：其他（既有测试回归）。`AnnotationNotes` 新增 `useBookDataStore().getBookData(bookKey)` 调用，但既有回归测试 `annotation-notes-author.test.tsx` 的 `bookDataStore` mock 只提供 `getConfig/setConfig`，渲染即抛 `TypeError: getBookData is not a function`，该文件 2 条用例失败。产品运行不受影响，但 CI 变红。 | `app/src/app/reader/components/annotator/AnnotationNotes.tsx:47`；`app/src/__tests__/components/annotation-notes-author.test.tsx`（`@/store/bookDataStore` mock） | 在该测试的 `bookDataStore` mock 中补 `getBookData: () => undefined`（或返回带 `book.hash` 的对象），不要为迁就测试改产品取数逻辑；改完重跑该文件与 `src/__tests__/components` 确认只剩已知的既有失败。 |
+
+### 上轮非阻塞项核销
+
+| 编号 | 状态 | 说明 |
+| --- | --- | --- |
+| S-1 | 已记录 | `getExtensionGuardStyles` 留在 `utils/style.ts` 的理由成立（纯常量、无 bookDoc 依赖），方案落点差异已写入 04-impl §10 |
+| S-2 | 已修 | 卡片标记优先 `variant.label`，缺省回退 `Snapshot` |
+| S-3 | 已修 | 删除未使用的 `disposeBook`，`getOpfDir` 收回模块内私有 |
+| S-4 | 已修 | `social.json` 校验 `schema`，不匹配按 `social.invalid_json` 跳过，不影响正文标记 |
+| S-5 | 已修 | 卡片缺头像改昵称首字，与瓶对话框一致 |
+| S-6 | 已修 | `mergedBooknotesRef` 改在 `useEffect` 中同步 |
+| S-7 | 接受 | 维持现状，后续按实测决定是否做结构共享 |
+| S-8 | 口径成立 | `useNativeSync.ts:1003-1036` 用服务端 `remote.id` 作为 `BookNote.id`，需求 §12.3 规定 `noteId` 即该记录 id、批注 id 由 `noteId` 推导，`id === noteId` 去重成立；仍建议联调实证一次 |
+| S-9 | 待实机 | e-ink 与移动端入口、对话框、长按手感仍需实机确认 |
+
+### 本轮新增非阻塞
+
+| 编号 | 建议 |
+| --- | --- |
+| S-10 | 需求 §10.5 的 `social.json` 24MB / 条目上限截断与 `reader.minVersion` 提示未实现。属方案范围外，建议在方案里显式写为后续项，避免被当成遗漏。 |
+| S-11 | 长按只绑定在 `a > span.mbk-anno` 上，非链接片段依赖点击；需求 §10.2 允许「点击或长按」，当前满足，若后续要统一手感可扩展到所有 `span.mbk-anno`。 |
+| S-12 | 扫描 effect 依赖 `progress?.location`，滚动模式下每次位置变化都会遍历已渲染章节；`sectionNotes.has()` 命中后不再写 store，成本可接受。可在 `social.annotations` 为空时提前返回，省掉没有批注的派生书的遍历。 |
+
 ## 复核记录
 
 - 第 1 轮：需修改。2 个 P0（R-1 入口 key 语义错位、R-2 首屏补扫缺失），9 条非阻塞建议。M1/M3 与对应 DS 一致，无需返工。
+- 第 2 轮：需修改。R-1、R-2 已核销；新增 1 个 P1（R-3 `AnnotationNotes` 改动导致既有测试回归）。修复后即可进入测试阶段。
