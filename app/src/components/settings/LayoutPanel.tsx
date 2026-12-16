@@ -680,11 +680,12 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
         />
       </BoxedList>
 
-      <BoxedList title={_('Header & Footer')} data-setting-id='settings.layout.showHeader'>
+      <BoxedList title={_('Header & Footer')}>
         <SettingsSwitchRow
           label={_('Show Header')}
           checked={showHeader}
           onChange={() => setShowHeader(!showHeader)}
+          data-setting-id='settings.layout.showHeader'
         />
         <SettingsSwitchRow
           label={_('Show Footer')}

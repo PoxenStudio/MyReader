@@ -170,6 +170,39 @@ describe('CommandPaletteProvider settings deep-links', () => {
     expect(useSettingsStore.getState().settingsDialogBookKey).toBe('bk');
   });
 
+  it('uses the dialog book in multi-book views and preserves it on actions', () => {
+    mockState.reader.bookKeys = ['a', 'b'];
+    mockState.reader.viewStates = {
+      a: { viewSettings: { vertical: false }, view: { language: { isCJK: false } } },
+      b: { viewSettings: { vertical: true }, view: { language: { isCJK: true } } },
+    };
+    window.history.pushState({}, '', '/reader');
+    useSettingsStore.setState({ settingsDialogBookKey: 'b' });
+    renderProvider();
+
+    const inDialogBook = (id: string) => capturedItems.find((i) => i.id === id)!;
+    expect(inDialogBook('settings.layout.borderFrame').isAvailable!()).toBe(true);
+    expect(inDialogBook('settings.font.cjkFont').isAvailable!()).toBe(true);
+
+    act(() => inDialogBook('settings.color.themeMode').action());
+    expect(useSettingsStore.getState().settingsDialogBookKey).toBe('b');
+
+    cleanup();
+    useSettingsStore.setState({
+      settingsDialogBookKey: 'ghost',
+      activeSettingsItemId: null,
+      requestedPanel: null,
+      isSettingsDialogOpen: false,
+    });
+    renderProvider();
+    const staleFallback = (id: string) => capturedItems.find((i) => i.id === id)!;
+    expect(staleFallback('settings.layout.borderFrame').isAvailable!()).toBe(false);
+    expect(staleFallback('settings.font.cjkFont').isAvailable!()).toBe(false);
+
+    act(() => staleFallback('settings.color.themeMode').action());
+    expect(useSettingsStore.getState().settingsDialogBookKey).toBe('a');
+  });
+
   it('ignores reader view state when the active view is missing', () => {
     mockState.reader.bookKeys = ['ghost'];
     mockState.reader.viewStates = {};

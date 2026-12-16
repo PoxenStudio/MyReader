@@ -43,10 +43,12 @@ vi.mock('@/utils/event', () => ({
   eventDispatcher: { dispatch: vi.fn() },
 }));
 
+const checkConnectionMock = vi.hoisted(() => vi.fn().mockResolvedValue({ success: true }));
+
 vi.mock('@/services/webdav/WebDAVClient', () => ({
   buildBasicAuthHeader: vi.fn(),
   buildRequestUrl: vi.fn(),
-  checkConnection: vi.fn().mockResolvedValue({ success: true }),
+  checkConnection: checkConnectionMock,
   normalizeRootPath: (p: string) => p,
   WebDAVRequestError: class extends Error {},
 }));
@@ -129,9 +131,11 @@ describe('WebDAVForm deep-links', () => {
     await waitFor(() => {
       expect(container.querySelector('#webdav-server-url')).toBeTruthy();
     });
-    // The targeted field exists, and the config form switched to Custom.
+    // The targeted field exists, and the config form switched to Custom
+    // without running the MyReader auto connection probe.
     expect(getByText('Server URL')).toBeTruthy();
     expect(container.querySelector(`[data-setting-id="${id}"]`)).toBeTruthy();
+    expect(checkConnectionMock).not.toHaveBeenCalled();
   });
 
   it('does not rewrite the stored connect type after disconnecting a deep-linked form', async () => {

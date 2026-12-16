@@ -293,6 +293,16 @@ describe('settings search index coverage', () => {
     }
   });
 
+  it('has a zh-CN and zh-TW translation for every settings section', () => {
+    const items = buildCommandRegistry(desktopOptions()).filter(
+      (i) => i.category === 'settings' && i.section,
+    );
+    for (const item of items) {
+      expect(zhCN[item.section!], `zh-CN section ${item.section}`).toBeTruthy();
+      expect(zhTW[item.section!], `zh-TW section ${item.section}`).toBeTruthy();
+    }
+  });
+
   it('gives every settings item at least one Chinese keyword for discovery', () => {
     const items = buildCommandRegistry(desktopOptions()).filter((i) => i.category === 'settings');
     const missingCjk = items.filter(

@@ -92,28 +92,40 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
   // left over from the last opened book.
   const isReaderRoute =
     typeof window !== 'undefined' && window.location.pathname.startsWith('/reader');
-  const readerBookKey = useReaderStore((s) => s.bookKeys[0] ?? null);
-  const activeBookKey = isReaderRoute ? (readerBookKey ?? settingsDialogBookKey ?? null) : null;
+  const readerBookKeys = useReaderStore((s) => s.bookKeys);
+  // Prefer the book the settings dialog was explicitly opened for (multi-book
+  // reader) when it is still open; otherwise use the primary book.
+  const dialogBookKey =
+    settingsDialogBookKey && readerBookKeys.includes(settingsDialogBookKey)
+      ? settingsDialogBookKey
+      : null;
+  const activeBookKey = isReaderRoute ? (dialogBookKey ?? readerBookKeys[0] ?? null) : null;
   const readerViewSettings = useReaderStore((s) =>
     activeBookKey ? (s.viewStates[activeBookKey]?.viewSettings ?? null) : null,
   );
   const readerViewLanguage = useReaderStore((s) =>
     activeBookKey ? (s.viewStates[activeBookKey]?.view?.language ?? null) : null,
   );
-  const activeBookData = useBookDataStore((s) =>
-    activeBookKey ? (s.booksData[getBookHash(activeBookKey)] ?? null) : null,
-  );
+  const activeBookLangCode = useBookDataStore((s) => {
+    if (!activeBookKey) return '';
+    const data = s.booksData[getBookHash(activeBookKey)];
+    return getBookLangCode(data?.bookDoc?.metadata?.language);
+  });
+  const activeBookHasPageList = useBookDataStore((s) => {
+    if (!activeBookKey) return false;
+    const data = s.booksData[getBookHash(activeBookKey)];
+    return !!data?.bookDoc?.pageList?.length;
+  });
   const effectiveViewSettings = readerViewSettings ?? settings.globalViewSettings;
-  const activeBookLangCode = getBookLangCode(activeBookData?.bookDoc?.metadata?.language);
+  const uiCJK = typeof window !== 'undefined' && isCJKEnv();
   // Mirror the panels exactly: `isCJKEnv() || view?.language.isCJK`.
-  const isCJK = isCJKEnv() || !!readerViewLanguage?.isCJK;
-  const mightBeRTL = MIGHT_BE_RTL_LANGS.includes(activeBookLangCode) || isCJKEnv();
+  const isCJK = uiCJK || !!readerViewLanguage?.isCJK;
+  const mightBeRTL = MIGHT_BE_RTL_LANGS.includes(activeBookLangCode) || uiCJK;
   const isVertical = !!effectiveViewSettings?.vertical;
   const isEink = !!effectiveViewSettings?.isEink;
   const showCurrentTime = !!effectiveViewSettings?.showCurrentTime;
   const referenceProgressEnabled =
-    (effectiveViewSettings?.progressStyle ?? 'fraction') === 'reference' &&
-    !activeBookData?.bookDoc?.pageList?.length;
+    (effectiveViewSettings?.progressStyle ?? 'fraction') === 'reference' && !activeBookHasPageList;
   const aiProvider = settings.aiSettings?.provider;
 
   // action handlers
@@ -166,8 +178,10 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
       // and SettingsDialog parses it as a fallback; pass the explicit panel so
       // ids whose second segment is an alias (e.g. `settings.color.*`) still
       // open on the right tab.
-      if (isReaderRoute) {
-        setSettingsDialogBookKey(activeBookKey ?? '');
+      // Preserve an explicit dialog book (multi-book reader); otherwise bind
+      // the dialog to the primary open book or clear it on the library route.
+      if (isReaderRoute && !dialogBookKey) {
+        setSettingsDialogBookKey(readerBookKeys[0] ?? '');
       }
       setRequestedPanel(panel);
       setRequestedSubPage(null);
@@ -176,7 +190,8 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
     },
     [
       isReaderRoute,
-      activeBookKey,
+      dialogBookKey,
+      readerBookKeys,
       setSettingsDialogBookKey,
       setSettingsDialogOpen,
       setActiveSettingsItemId,

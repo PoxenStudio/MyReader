@@ -56,6 +56,10 @@ type TabConfig = {
   disabled?: boolean;
 };
 
+// Number of mounted SettingsDialog instances; used to ignore deferred
+// unmount cleanups after a remount (StrictMode) or an immediate reopen.
+let mountedSettingsDialogCount = 0;
+
 const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
   const _ = useTranslation();
   const { appService } = useEnv();
@@ -167,25 +171,31 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
 
   // Clear one-shot deep-link state when the dialog really goes away. The
   // cleanup is deferred because React StrictMode runs setup->cleanup->setup on
-  // mount in dev; the remount sets mountedRef back to true before the timer
-  // fires, so simulated unmounts do not wipe a pending deep-link.
-  const mountedRef = useRef(false);
+  // mount in dev, and because a close may be followed by an immediate reopen;
+  // in both cases a mounted dialog owns the store state by the time the timer
+  // fires, so it is skipped.
   useEffect(() => {
-    mountedRef.current = true;
+    mountedSettingsDialogCount += 1;
     return () => {
-      mountedRef.current = false;
-      // Snapshot the one-shot values this dialog owned; only clear them on the
-      // deferred tick if a newly opened dialog hasn't already replaced them.
+      mountedSettingsDialogCount -= 1;
       const state = useSettingsStore.getState();
       const itemId = state.activeSettingsItemId;
       const panel = state.requestedPanel;
       const subPage = state.requestedSubPage;
+      // handleClose already cleared everything; avoid redundant store writes.
+      if (itemId === null && panel === null && subPage === null) return;
       setTimeout(() => {
-        if (mountedRef.current) return;
+        if (mountedSettingsDialogCount > 0) return;
         const current = useSettingsStore.getState();
-        if (current.activeSettingsItemId === itemId) current.setActiveSettingsItemId(null);
-        if (current.requestedPanel === panel) current.setRequestedPanel(null);
-        if (current.requestedSubPage === subPage) current.setRequestedSubPage(null);
+        if (itemId !== null && current.activeSettingsItemId === itemId) {
+          current.setActiveSettingsItemId(null);
+        }
+        if (panel !== null && current.requestedPanel === panel) {
+          current.setRequestedPanel(null);
+        }
+        if (subPage !== null && current.requestedSubPage === subPage) {
+          current.setRequestedSubPage(null);
+        }
       }, 0);
     };
   }, []);

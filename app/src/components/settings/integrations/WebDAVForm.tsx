@@ -104,6 +104,12 @@ const formatSyncError = (_: TranslationFunc, e: unknown): string => {
  *   stored root, and a Disconnect button. The browse pane is its own
  *   component to keep this file legible — see its docstring.
  */
+const isCustomWebDAVFieldDeepLink = (itemId: string | null): boolean =>
+  itemId === 'settings.integrations.webdav.serverUrl' ||
+  itemId === 'settings.integrations.webdav.username' ||
+  itemId === 'settings.integrations.webdav.password' ||
+  itemId === 'settings.integrations.webdav.rootDirectory';
+
 const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
   const _ = useTranslation();
   const { settings, setSettings, saveSettings, activeSettingsItemId } = useSettingsStore();
@@ -127,9 +133,13 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
   const myBooksCreds = useMemo(() => getMyBooksWebDAVCredentials(), []);
 
   // Which storage backend the (unconfigured) form is set up for.
-  // Default to 'mybooks' when the user is already signed in to MyReader.
+  // Default to 'mybooks' when the user is already signed in to MyReader, unless
+  // a palette deep-link targets a Custom-only field: initialize directly to
+  // Custom so the MyReader auto connection probe does not fire for nothing.
   const [connectType, setConnectType] = useState<WebDAVConnectionType>(
-    stored?.type ?? (myBooksCreds ? 'mybooks' : 'custom'),
+    !isConfigured && isCustomWebDAVFieldDeepLink(activeSettingsItemId)
+      ? 'custom'
+      : (stored?.type ?? (myBooksCreds ? 'mybooks' : 'custom')),
   );
 
   // Command-palette deep-link: the custom-server fields only render while the
@@ -141,13 +151,7 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
   useEffect(() => {
     if (!activeSettingsItemId || activeSettingsItemId === lastHandledDeepLinkRef.current) return;
     lastHandledDeepLinkRef.current = activeSettingsItemId;
-    if (isConfigured) return;
-    if (
-      activeSettingsItemId === 'settings.integrations.webdav.serverUrl' ||
-      activeSettingsItemId === 'settings.integrations.webdav.username' ||
-      activeSettingsItemId === 'settings.integrations.webdav.password' ||
-      activeSettingsItemId === 'settings.integrations.webdav.rootDirectory'
-    ) {
+    if (!isConfigured && isCustomWebDAVFieldDeepLink(activeSettingsItemId)) {
       setConnectType('custom');
     }
   }, [activeSettingsItemId, isConfigured]);
