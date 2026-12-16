@@ -19,7 +19,7 @@ import { useMyNexusAvailability, useMyNexusEnabled, useMyNexusStore } from '@/st
 import { useSidebarStore } from '@/store/sidebarStore';
 import { useCustomDictionaryStore } from '@/store/customDictionaryStore';
 import { useEpubExtensionStore } from '@/store/epubExtensionStore';
-import { buildSectionNotes, mergeBooknotes, resolveExtensionPath } from '@/services/epubExtension';
+import { buildSectionNotes, mergeBooknotes } from '@/services/epubExtension';
 import { isSystemDictionaryEnabled } from '@/services/dictionaries/registry';
 import { invokeSystemDictionary } from '@/services/dictionaries/systemDictionary';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -537,10 +537,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
           getCfi: (range) => currentView.getCFI(index, range),
           profileById: entry.profileById,
           annotationById: entry.annotationById,
-          resolveAvatar: (avatarPath) => {
-            const absPath = resolveExtensionPath(currentBookDoc, avatarPath);
-            return absPath ? (entry.avatarUrls.get(absPath) ?? '') : '';
-          },
+          resolveAvatar: (avatarPath) => entry.avatarUrls.get(avatarPath) ?? '',
         });
         useEpubExtensionStore
           .getState()
@@ -693,7 +690,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
       cfi,
       index,
       range,
-      page: annotation.page || progress.page,
+      page: annotation.page || progress?.page || 0,
     };
     if (isExtensionNote && !isNote) {
       if (!note || !note.trim()) return;

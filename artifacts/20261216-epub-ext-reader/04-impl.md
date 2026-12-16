@@ -184,3 +184,19 @@ pnpm exec dotenv -e .env -e .env.test.local -- vitest run \
 - 新增/更新测试：`BookDetailView-bottle-entry.test.tsx` 4 条、`epubExtension.test.ts` 13 条（新增 schema 不匹配用例）、`epubExtensionStore.test.ts` 4 条、`style-extension-guard.test.ts` 6 条全部通过。
 - `src/__tests__/app/reader` 与既有详情页测试：除上述与本次无关的 10 星断言外通过。
 
+## 11. Web 实机验证（2026-12-16，sample-variant.epub）
+
+使用 `pnpm dev-web` + Playwright 导入 `webserver/test/epub_variants/output/sample-variant.epub` 验证：
+
+- 扩展加载：`annotations=6 bottles=2`；ch1 扫描 4 条、ch2 扫描 1 条，`skipped=0`。
+- 正文：黄色高亮、蓝色下划线、绿色波浪线、黄色气泡均显示；守卫层生效，未被书籍 `anno.css` 改写。
+- 点击高亮：弹出批注卡片，显示昵称「阿澈」、批注正文、日期与「本地派生测试版」快照标记，无编辑入口。
+- 书籍详情：评价下方出现「漂流瓶 2」；对话框展示 2 条留言、昵称、地区、日期，头像缺失时显示昵称首字。
+- 书架详情不传 `extensionBookKey`，不显示入口。
+
+验证中发现并修复：
+
+1. manifest href 与 `files.*` 路径被错误地要求相对 OPF 且禁止 `..`。实际样例 OPF 位于 `OEBPS/`、扩展位于包根 `mybooks/`，manifest 为 `../mybooks/...`。改为先规范化解析 OPF 相对路径（允许不越出 ZIP 根的 `..`），manifest 条目同时尝试包根相对。
+2. `files.social` / 头像路径增加「OPF 相对优先、包根相对兜底」，兼容生成器把 `files.*` 写成包根路径的情况；头像缓存键统一为原始 `avatarPath`。
+3. Web 端首次点击批注时 `progress` 尚为 `null`，`onShowAnnotation` 读 `progress.page` 抛 `TypeError`，导致卡片不弹出；改为 `progress?.page || 0`。
+

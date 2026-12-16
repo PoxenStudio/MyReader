@@ -8,7 +8,6 @@ import {
   EpubProfile,
   loadExtension,
   resolveAvatarUrl,
-  resolveExtensionPath,
 } from '@/services/epubExtension';
 
 export type EpubExtensionStatus = 'idle' | 'loading' | 'ready' | 'missing' | 'error';
@@ -124,15 +123,10 @@ export const useEpubExtensionStore = create<EpubExtensionState>((set, get) => ({
   ensureAvatarUrl: async (bookHash, bookDoc, avatarPath) => {
     if (!avatarPath) return '';
     if (avatarPath.startsWith('blob:') || avatarPath.startsWith('data:')) return avatarPath;
-    const absPath = resolveExtensionPath(bookDoc, avatarPath);
-    if (!absPath) {
-      console.warn(`[epub-ext] avatar miss hash=${bookHash} path=${avatarPath}`);
-      return '';
-    }
     const entry = get().entries[bookHash];
-    const cached = entry?.avatarUrls.get(absPath);
+    const cached = entry?.avatarUrls.get(avatarPath);
     if (cached !== undefined) return cached;
-    const key = `${bookHash}:${absPath}`;
+    const key = `${bookHash}:${avatarPath}`;
     const inflight = avatarPromises.get(key);
     if (inflight) return inflight;
     const promise = resolveAvatarUrl(bookHash, bookDoc, avatarPath)
@@ -143,9 +137,9 @@ export const useEpubExtensionStore = create<EpubExtensionState>((set, get) => ({
             if (url.startsWith('blob:')) URL.revokeObjectURL(url);
             return state;
           }
-          if (current.avatarUrls.get(absPath) === url) return state;
+          if (current.avatarUrls.get(avatarPath) === url) return state;
           const avatarUrls = new Map(current.avatarUrls);
-          avatarUrls.set(absPath, url);
+          avatarUrls.set(avatarPath, url);
           return {
             entries: {
               ...state.entries,

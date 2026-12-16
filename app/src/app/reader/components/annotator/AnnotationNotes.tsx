@@ -12,7 +12,6 @@ import { useEpubExtensionStore } from '@/store/epubExtensionStore';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
 import { useTranslation } from '@/hooks/useTranslation';
 import { getMyBooksAvatarUrl } from '@/services/mybooksService';
-import { resolveExtensionPath } from '@/services/epubExtension';
 import UserAvatar from '@/components/UserAvatar';
 
 interface AnnotationNotesProps {
@@ -63,9 +62,7 @@ const AnnotationNotes: React.FC<AnnotationNotesProps> = ({
       ? extensionEntry?.profileById.get(meta.author)?.avatar
       : undefined;
     if (avatarPath && bookDoc) {
-      const absPath = resolveExtensionPath(bookDoc, avatarPath);
-      if (!absPath) return '';
-      return extensionEntry?.avatarUrls.get(absPath) ?? '';
+      return extensionEntry?.avatarUrls.get(avatarPath) ?? '';
     }
     const avatar = note.author?.avatar ?? '';
     if (avatar.startsWith('blob:') || avatar.startsWith('data:')) return avatar;
@@ -82,8 +79,7 @@ const AnnotationNotes: React.FC<AnnotationNotesProps> = ({
         ? extensionEntry.profileById.get(meta.author)?.avatar
         : undefined;
       if (!avatarPath) continue;
-      const absPath = resolveExtensionPath(bookDoc, avatarPath);
-      if (absPath && !extensionEntry.avatarUrls.has(absPath)) missing.add(avatarPath);
+      if (!extensionEntry.avatarUrls.has(avatarPath)) missing.add(avatarPath);
     }
     for (const avatarPath of missing) {
       void useEpubExtensionStore.getState().ensureAvatarUrl(bookHash, bookDoc, avatarPath);

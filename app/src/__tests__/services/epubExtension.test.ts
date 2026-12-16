@@ -190,14 +190,30 @@ describe('extension discovery', () => {
     expect(extension?.social).toBeUndefined();
   });
 
+  it('resolves parent-relative OPF references inside the archive', async () => {
+    const { doc } = makeBookDoc({ texts: {} });
+    expect(resolveExtensionPath(doc, '../mybooks/social.json')).toBe('mybooks/social.json');
+    expect(resolveExtensionPath(doc, '../../etc/passwd')).toBeNull();
+    expect(resolveExtensionPath(doc, '%2e%2e/mybooks/a.png')).toBe('mybooks/a.png');
+  });
+
+  it('falls back to the archive root when package-relative files are absent', async () => {
+    const { doc, loadText } = makeBookDoc({
+      texts: { 'mybooks/social.json': '{}' },
+    });
+    await expect(loadExtensionResource(doc, 'mybooks/social.json')).resolves.toBe('{}');
+    expect(loadText).toHaveBeenNthCalledWith(1, 'OEBPS/mybooks/social.json');
+    expect(loadText).toHaveBeenNthCalledWith(2, 'mybooks/social.json');
+  });
+
   it('rejects unsafe paths', async () => {
     const { doc, loadText } = makeBookDoc({ texts: {} });
-    expect(resolveExtensionPath(doc, '../secret.json')).toBeNull();
+    expect(resolveExtensionPath(doc, '../../secret.json')).toBeNull();
     expect(resolveExtensionPath(doc, '/etc/passwd')).toBeNull();
     expect(resolveExtensionPath(doc, 'https://evil.example/a.json')).toBeNull();
-    expect(resolveExtensionPath(doc, '%2e%2e/secret.json')).toBeNull();
+    expect(resolveExtensionPath(doc, '../../../secret.json')).toBeNull();
     expect(resolveExtensionPath(doc, 'mybooks/%61vatar.png')).toBe('OEBPS/mybooks/avatar.png');
-    expect(await loadExtensionResource(doc, '../secret.json')).toBeNull();
+    expect(await loadExtensionResource(doc, '../../secret.json')).toBeNull();
     expect(loadText).not.toHaveBeenCalled();
   });
 });

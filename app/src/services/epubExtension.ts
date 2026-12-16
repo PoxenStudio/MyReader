@@ -87,46 +87,65 @@ export const isSafeExtensionRelativePath = (relPath: string): boolean => {
   }
   if (!decoded || decoded.startsWith('/') || decoded.startsWith('\\')) return false;
   if (decoded.includes('\\') || PROTOCOL_RE.test(decoded)) return false;
-  const segments = decoded.split('/');
-  if (segments.some((segment) => segment === '..')) return false;
-  return segments.some((segment) => segment !== '' && segment !== '.');
+  return decoded.split('/').some((segment) => segment !== '' && segment !== '.');
+};
+
+const normalizeArchivePath = (rawPath: string, baseDir: string): string | null => {
+  if (!isSafeExtensionRelativePath(rawPath)) return null;
+  const segments = `${baseDir}${decodeURIComponent(rawPath)}`.split('/');
+  const resolved: string[] = [];
+  for (const segment of segments) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..') {
+      if (resolved.length === 0) return null;
+      resolved.pop();
+    } else {
+      resolved.push(segment);
+    }
+  }
+  return resolved.length > 0 ? resolved.join('/') : null;
 };
 
 export const resolveExtensionPath = (
   bookDoc: Pick<BookDoc, 'opfPath'>,
   relPath: string,
 ): string | null => {
-  if (!isSafeExtensionRelativePath(relPath)) return null;
-  const opfPath = bookDoc.opfPath;
-  if (!opfPath) return null;
-  const decoded = decodeURIComponent(relPath);
-  const clean = decoded
-    .split('/')
-    .filter((segment) => segment !== '' && segment !== '.')
-    .join('/');
-  if (!clean) return null;
-  return `${getOpfDir(opfPath)}${clean}`;
+  if (!bookDoc.opfPath) return null;
+  return normalizeArchivePath(relPath, getOpfDir(bookDoc.opfPath));
+};
+
+export const resolveExtensionPathCandidates = (
+  bookDoc: Pick<BookDoc, 'opfPath'>,
+  relPath: string,
+): string[] => {
+  const opfRelative = resolveExtensionPath(bookDoc, relPath);
+  const rootRelative = normalizeArchivePath(relPath, '');
+  return Array.from(new Set([opfRelative, rootRelative].filter((p): p is string => !!p)));
 };
 
 export async function loadExtensionResource(
   bookDoc: BookDoc,
   relPath: string,
 ): Promise<string | null> {
-  const absPath = resolveExtensionPath(bookDoc, relPath);
-  if (!absPath) {
+  const candidates = resolveExtensionPathCandidates(bookDoc, relPath);
+  if (candidates.length === 0) {
     console.warn(`[epub-ext] skip path=${relPath} reason=extension.path_unsafe`);
     return null;
   }
   if (!bookDoc.loadText) {
-    console.warn(`[epub-ext] skip path=${absPath} reason=extension.load_unavailable`);
+    console.warn(`[epub-ext] skip path=${relPath} reason=extension.load_unavailable`);
     return null;
   }
-  try {
-    return await bookDoc.loadText(absPath);
-  } catch (error) {
-    console.warn(`[epub-ext] read failed path=${absPath}`, error);
-    return null;
+  for (const absPath of candidates) {
+    try {
+      const text = await bookDoc.loadText(absPath);
+      if (text !== null && text !== undefined) return text;
+    } catch {
+      // try the next base
+    }
   }
+  console.warn(`[epub-ext] read failed paths=${candidates.join(',')}`);
+  return null;
 }
 
 export async function resolveAvatarUrl(
@@ -136,26 +155,21 @@ export async function resolveAvatarUrl(
 ): Promise<string> {
   if (!avatarPath) return '';
   if (avatarPath.startsWith('blob:') || avatarPath.startsWith('data:')) return avatarPath;
-  const absPath = resolveExtensionPath(bookDoc, avatarPath);
-  if (!absPath) {
+  const candidates = resolveExtensionPathCandidates(bookDoc, avatarPath);
+  if (candidates.length === 0 || !bookDoc.loadBlob) {
     console.warn(`[epub-ext] avatar miss hash=${bookHash} path=${avatarPath}`);
     return '';
   }
-  if (!bookDoc.loadBlob) {
-    console.warn(`[epub-ext] avatar miss hash=${bookHash} path=${absPath}`);
-    return '';
-  }
-  try {
-    const blob = await bookDoc.loadBlob(absPath);
-    if (!blob) {
-      console.warn(`[epub-ext] avatar miss hash=${bookHash} path=${absPath}`);
-      return '';
+  for (const absPath of candidates) {
+    try {
+      const blob = await bookDoc.loadBlob(absPath);
+      if (blob) return URL.createObjectURL(blob);
+    } catch {
+      // try the next base
     }
-    return URL.createObjectURL(blob);
-  } catch (error) {
-    console.warn(`[epub-ext] avatar miss hash=${bookHash} path=${absPath}`, error);
-    return '';
   }
+  console.warn(`[epub-ext] avatar miss hash=${bookHash} paths=${candidates.join(',')}`);
+  return '';
 }
 
 const resolveCandidatePath = (bookDoc: BookDoc, rawPath: string): string | null => {
@@ -194,8 +208,10 @@ const discoverExtensionCandidates = (bookDoc: BookDoc): string[] => {
           (item) => item.id === 'mybooks-extension' || item.href?.endsWith('extension.json'),
         ) ?? manifestItems[0];
       if (preferred?.href) {
-        const resolved = resolveCandidatePath(bookDoc, preferred.href);
-        if (resolved) candidates.push(resolved);
+        const rootRelative = normalizeArchivePath(preferred.href, '');
+        if (rootRelative) candidates.push(rootRelative);
+        const opfRelative = resolveCandidatePath(bookDoc, preferred.href);
+        if (opfRelative) candidates.push(opfRelative);
       }
     }
   }

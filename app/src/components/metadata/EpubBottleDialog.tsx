@@ -3,7 +3,6 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useEpubExtensionStore } from '@/store/epubExtensionStore';
 import { BookDoc } from '@/libs/document';
-import { resolveExtensionPath } from '@/services/epubExtension';
 import { formatDate } from '@/utils/book';
 import Dialog from '@/components/Dialog';
 
@@ -20,9 +19,8 @@ const BottleAvatar: React.FC<{
   nickname: string;
 }> = ({ bookHash, bookDoc, avatarPath, nickname }) => {
   const [failed, setFailed] = useState(false);
-  const absPath = avatarPath ? resolveExtensionPath(bookDoc, avatarPath) : null;
   const avatarUrl = useEpubExtensionStore((state) =>
-    absPath ? (state.entries[bookHash]?.avatarUrls.get(absPath) ?? '') : '',
+    avatarPath ? (state.entries[bookHash]?.avatarUrls.get(avatarPath) ?? '') : '',
   );
 
   useEffect(() => {
