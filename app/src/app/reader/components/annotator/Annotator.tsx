@@ -18,6 +18,8 @@ import { useNotebookStore } from '@/store/notebookStore';
 import { useMyNexusAvailability, useMyNexusEnabled, useMyNexusStore } from '@/store/myNexusStore';
 import { useSidebarStore } from '@/store/sidebarStore';
 import { useCustomDictionaryStore } from '@/store/customDictionaryStore';
+import { useEpubExtensionStore } from '@/store/epubExtensionStore';
+import { buildSectionNotes, mergeBooknotes, resolveExtensionPath } from '@/services/epubExtension';
 import { isSystemDictionaryEnabled } from '@/services/dictionaries/registry';
 import { invokeSystemDictionary } from '@/services/dictionaries/systemDictionary';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -150,8 +152,31 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
   const primaryLang = bookData.book?.primaryLanguage || 'en';
   const myNexusEnabled = useMyNexusEnabled();
   const bookId = bookData.book?.bookId;
+  const bookHash = bookData.book?.hash;
   const myNexusAvailable = useMyNexusAvailability(bookId);
   const canUseAi = myNexusEnabled && myNexusAvailable;
+
+  useEffect(() => {
+    if (!bookHash || !bookData.bookDoc) return;
+    void useEpubExtensionStore.getState().ensureLoaded(bookHash, bookData.bookDoc);
+  }, [bookHash, bookData.bookDoc]);
+
+  const extensionEntry = useEpubExtensionStore((state) =>
+    bookHash ? state.entries[bookHash] : undefined,
+  );
+  const extensionSectionNotes = extensionEntry?.sectionNotes;
+  const extensionNotes = useMemo(() => {
+    if (!extensionSectionNotes || extensionSectionNotes.size === 0) return [] as BookNote[];
+    const all: BookNote[] = [];
+    for (const notes of extensionSectionNotes.values()) all.push(...notes);
+    return all;
+  }, [extensionSectionNotes]);
+  const mergedBooknotes = useMemo(
+    () => mergeBooknotes(config.booknotes ?? [], extensionNotes),
+    [config.booknotes, extensionNotes],
+  );
+  const mergedBooknotesRef = useRef<BookNote[]>(mergedBooknotes);
+  mergedBooknotesRef.current = mergedBooknotes;
 
   useEffect(() => {
     if (myNexusEnabled && bookId) {
@@ -496,15 +521,57 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
 
   const onCreateOverlay = (event: Event) => {
     const detail = (event as CustomEvent).detail;
-    const { booknotes = [] } = getConfig(bookKey)!;
     // Resolve the live (doc, overlayer) pair for this section so we can
     // fan out global annotations across every text-occurrence in it.
     const sectionContent = view?.renderer?.getContents().find((c) => c.index === detail.index) as
       | { doc?: Document; index?: number }
       | undefined;
     const sectionDoc = sectionContent?.doc;
+    const bookDoc = getBookData(bookKey)?.bookDoc;
+    const currentBookHash = getBookData(bookKey)?.book?.hash;
+    if (sectionDoc && bookDoc && currentBookHash && view) {
+      const entry = useEpubExtensionStore.getState().entries[currentBookHash];
+      if (entry?.status === 'ready' && entry.extension) {
+        const sectionHref = bookDoc.sections?.[detail.index]?.id ?? `section-${detail.index}`;
+        if (!entry.sectionNotes.has(sectionHref)) {
+          try {
+            const sectionNotes = buildSectionNotes(
+              sectionDoc,
+              sectionHref,
+              entry.extension.social,
+              {
+                getCfi: (range) => view.getCFI(detail.index, range),
+                profileById: entry.profileById,
+                annotationById: entry.annotationById,
+                resolveAvatar: (avatarPath) => {
+                  const absPath = resolveExtensionPath(bookDoc, avatarPath);
+                  return absPath ? (entry.avatarUrls.get(absPath) ?? '') : '';
+                },
+              },
+            );
+            useEpubExtensionStore
+              .getState()
+              .setSectionNotes(currentBookHash, sectionHref, sectionNotes);
+          } catch (err) {
+            console.warn('[epub-ext] build section notes failed', err);
+          }
+        }
+      }
+    }
 
-    const activeAnnotations = booknotes.filter((b) => b.type === 'annotation' && !b.deletedAt);
+    const latestEntry = currentBookHash
+      ? useEpubExtensionStore.getState().entries[currentBookHash]
+      : undefined;
+    const latestExtensionNotes: BookNote[] = [];
+    if (latestEntry) {
+      for (const notes of latestEntry.sectionNotes.values()) latestExtensionNotes.push(...notes);
+    }
+    const { booknotes = [] } = getConfig(bookKey)!;
+    const booknotesWithExtensions = mergeBooknotes(booknotes, latestExtensionNotes);
+
+    const activeAnnotations = booknotesWithExtensions.filter(
+      (b) => b.type === 'annotation' && !b.deletedAt,
+    );
 
     // 1. Draw native overlays only for notes whose anchor (cfi) lives
     //    inside this section — same as before.
@@ -584,7 +651,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
   const onShowAnnotation = (event: Event) => {
     const detail = (event as CustomEvent).detail;
     const { value, index, range } = detail;
-    const { booknotes = [] } = getConfig(bookKey)!;
+    const booknotes = mergedBooknotesRef.current;
     const isNote = value.startsWith(NOTE_PREFIX);
     const rawValue = isNote ? value.replace(NOTE_PREFIX, '') : value;
     // A click on a fan-out copy of a global annotation reports a
@@ -601,6 +668,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
     if (!annotation) return;
 
     const { style, color, text, note } = annotation;
+    const isExtensionNote = annotation.origin === 'extension';
     const selection = {
       key: bookKey,
       annotated: true,
@@ -612,6 +680,15 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
       range,
       page: annotation.page || progress.page,
     };
+    if (isExtensionNote && !isNote) {
+      if (!note || !note.trim()) return;
+      setShowAnnotationNotes(true);
+      setHighlightOptionsVisible(false);
+      setEditingAnnotation(null);
+      setSelection(selection);
+      handleUpToPopup();
+      return;
+    }
     if (isNote) {
       setShowAnnotationNotes(true);
       setHighlightOptionsVisible(false);
@@ -625,7 +702,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
         setSelectedStyle(style);
         setSelectedColor(color);
       }
-      if (style && range) {
+      if (style && range && !isExtensionNote) {
         setEditingAnnotation(annotation);
       }
     }
@@ -734,6 +811,53 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
     eventDispatcher.on('wordlens-dictionary', handleWordLensDictionary);
     return () => {
       eventDispatcher.off('wordlens-dictionary', handleWordLensDictionary);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookKey]);
+
+  useEffect(() => {
+    const handleExtensionLongPress = (event: CustomEvent) => {
+      const detail = event.detail as { bookKey?: string; annotationId?: string };
+      if (detail?.bookKey !== bookKey || !detail.annotationId) return;
+      const note = mergedBooknotesRef.current.find(
+        (item) => item.origin === 'extension' && item.sourceKey === detail.annotationId,
+      );
+      if (!note) return;
+      const currentView = getView(bookKey);
+      if (!currentView) return;
+      let index = getIndexFromCfi(note.cfi) ?? 0;
+      let range: Range | null = null;
+      try {
+        const resolved = currentView.resolveCFI(note.cfi);
+        index = resolved.index;
+        const content = currentView.renderer
+          .getContents()
+          .find((item) => item.index === resolved.index);
+        if (content?.doc) {
+          range = resolved.anchor(content.doc);
+        }
+      } catch (error) {
+        console.warn('[epub-ext] long press resolve failed', error);
+      }
+      if (!range) return;
+      setShowAnnotPopup(false);
+      setShowAnnotationNotes(true);
+      setHighlightOptionsVisible(false);
+      setEditingAnnotation(null);
+      setSelection({
+        key: bookKey,
+        annotated: true,
+        text: note.text ?? '',
+        cfi: note.cfi,
+        index,
+        range,
+        page: getBookProgress(bookKey)?.page ?? 0,
+      });
+      handleUpToPopup();
+    };
+    eventDispatcher.on('mbk-anno-longpress', handleExtensionLongPress);
+    return () => {
+      eventDispatcher.off('mbk-anno-longpress', handleExtensionLongPress);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookKey]);
@@ -1072,10 +1196,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
   // array so we don't re-walk N items each turn just to find the same few
   // global ones. The index is recomputed only when `booknotes` itself
   // changes (add/remove/edit) — not on every page turn.
-  const annotationIndex = useMemo(
-    () => buildAnnotationIndex(config.booknotes ?? []),
-    [config.booknotes],
-  );
+  const annotationIndex = useMemo(() => buildAnnotationIndex(mergedBooknotes), [mergedBooknotes]);
 
   useEffect(() => {
     if (!progress) return;
@@ -1111,14 +1232,14 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
   }, [progress, annotationIndex]);
 
   useEffect(() => {
-    if (!config.booknotes || !selection?.cfi || !showAnnotationNotes) return;
-    const annotations = config.booknotes.filter(
+    if (!mergedBooknotes.length || !selection?.cfi || !showAnnotationNotes) return;
+    const annotations = mergedBooknotes.filter(
       (booknote) =>
         booknote.type === 'annotation' && !booknote.deletedAt && booknote.cfi === selection.cfi,
     );
     const notes = annotations.filter((item) => item.note && item.note.trim().length > 0);
     setAnnotationNotes(notes);
-  }, [selection?.cfi, showAnnotationNotes, config.booknotes]);
+  }, [selection?.cfi, showAnnotationNotes, mergedBooknotes]);
 
   const handleShowAnnotPopup = () => {
     if (!appService?.isMobile) {

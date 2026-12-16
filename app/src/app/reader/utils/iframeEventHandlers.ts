@@ -4,7 +4,41 @@ import { findGlossWord } from '@/app/reader/utils/wordlensRuby';
 
 let lastClickTime = 0;
 let longHoldTimeout: ReturnType<typeof setTimeout> | null = null;
+let mbkLongPressTimeout: ReturnType<typeof setTimeout> | null = null;
 let isMouseDown = false;
+
+const MBK_ANNO_ID_CLASS_RE = /(?:^|\s)mbk-anno--id-([a-z0-9-]{1,40})(?:\s|$)/;
+
+const cancelMbkLongPress = () => {
+  if (mbkLongPressTimeout) {
+    clearTimeout(mbkLongPressTimeout);
+    mbkLongPressTimeout = null;
+  }
+};
+
+const scheduleMbkLongPress = (bookKey: string, target: EventTarget | null) => {
+  cancelMbkLongPress();
+  const el = target as Element | null;
+  if (!el || typeof el.closest !== 'function') return;
+  const span = el.closest('span.mbk-anno');
+  if (!span || !span.closest('a')) return;
+  const match = MBK_ANNO_ID_CLASS_RE.exec(span.getAttribute('class') ?? '');
+  if (!match?.[1]) return;
+  const annotationId = match[1];
+  const doc = span.ownerDocument;
+  mbkLongPressTimeout = setTimeout(() => {
+    mbkLongPressTimeout = null;
+    longHoldTimeout = null;
+    const swallowClick = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      doc.removeEventListener('click', swallowClick, true);
+    };
+    doc.addEventListener('click', swallowClick, true);
+    setTimeout(() => doc.removeEventListener('click', swallowClick, true), 1000);
+    void eventDispatcher.dispatch('mbk-anno-longpress', { bookKey, annotationId });
+  }, LONG_HOLD_THRESHOLD);
+};
 const touchGestures = new Map<string, { startX: number; startY: number; moved: boolean }>();
 const suppressedSwipeClicks = new Map<string, { until: number; endX: number; endY: number }>();
 const SYNTHESIZED_CLICK_SWIPE_DISTANCE_PX = 15;
@@ -134,6 +168,7 @@ export const handleMousedown = (bookKey: string, event: MouseEvent) => {
   longHoldTimeout = setTimeout(() => {
     longHoldTimeout = null;
   }, LONG_HOLD_THRESHOLD);
+  scheduleMbkLongPress(bookKey, event.target);
 
   if (event.button === 1 && autoscrollArmedBooks.has(bookKey)) {
     event.preventDefault();
@@ -181,6 +216,7 @@ export const handleMousemove = (bookKey: string, event: MouseEvent) => {
 
 export const handleMouseup = (bookKey: string, event: MouseEvent) => {
   isMouseDown = false;
+  cancelMbkLongPress();
   // we will handle mouse back and forward buttons ourselves
   if ([3, 4].includes(event.button)) {
     event.preventDefault();
@@ -401,6 +437,7 @@ const handleTouchEv = (bookKey: string, event: TouchEvent, type: string) => {
     }
     return touches;
   };
+  if (type === 'iframe-touchmove') cancelMbkLongPress();
   const targetTouches = serializeTouches(event.touches);
   const changedTouches = serializeTouches(event.changedTouches);
   if (type === 'iframe-touchstart') {
@@ -416,6 +453,7 @@ const handleTouchEv = (bookKey: string, event: TouchEvent, type: string) => {
       if (distance >= SYNTHESIZED_CLICK_SWIPE_DISTANCE_PX) gesture.moved = true;
     }
   } else if (type === 'iframe-touchend' || type === 'iframe-touchcancel') {
+    cancelMbkLongPress();
     const gesture = touchGestures.get(bookKey);
     // Very fast flicks can go from touchstart straight to touchend without a
     // touchmove event. Include the released finger when deciding whether the
@@ -452,6 +490,7 @@ const handleTouchEv = (bookKey: string, event: TouchEvent, type: string) => {
 };
 
 export const handleTouchStart = (bookKey: string, event: TouchEvent) => {
+  scheduleMbkLongPress(bookKey, event.target);
   handleTouchEv(bookKey, event, 'iframe-touchstart');
 };
 

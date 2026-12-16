@@ -17,6 +17,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { isTauriAppPlatform } from '@/services/environment';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useMyBooksBookReviewAllowed } from '@/store/mybooksStatusStore';
+import { useEpubExtensionStore } from '@/store/epubExtensionStore';
 import { useEnv } from '@/context/EnvContext';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -45,6 +46,8 @@ interface BookDetailViewProps {
   onUpload?: () => void;
   onExport?: () => void;
   onReview?: () => void;
+  extensionBookKey?: string;
+  onOpenBottles?: () => void;
 }
 
 const BookDetailView: React.FC<BookDetailViewProps> = ({
@@ -58,6 +61,8 @@ const BookDetailView: React.FC<BookDetailViewProps> = ({
   onUpload,
   onExport,
   onReview,
+  extensionBookKey,
+  onOpenBottles,
 }) => {
   const _ = useTranslation();
   const { envConfig, appService } = useEnv();
@@ -65,6 +70,16 @@ const BookDetailView: React.FC<BookDetailViewProps> = ({
   const reviewAllowed = useMyBooksBookReviewAllowed();
   const { user } = useAuth();
   const [localPendingReadingSeconds, setLocalPendingReadingSeconds] = useState(0);
+  const extensionEntry = useEpubExtensionStore((state) =>
+    extensionBookKey ? state.entries[extensionBookKey] : undefined,
+  );
+  const bottleCount = extensionEntry?.status === 'ready' ? extensionEntry.bottles.length : 0;
+
+  useEffect(() => {
+    if (extensionBookKey && bottleCount > 0) {
+      console.log(`[epub-ext] bottle entry render hash=${extensionBookKey} count=${bottleCount}`);
+    }
+  }, [extensionBookKey, bottleCount]);
 
   useEffect(() => {
     // Sums the local "active reading" timer's not-yet-synced seconds (see
@@ -322,6 +337,24 @@ const BookDetailView: React.FC<BookDetailViewProps> = ({
       </div>
 
       {book.storageType === 'cloud' && <BookReviewList bookId={getMyBooksId(book)} />}
+
+      {extensionBookKey && bottleCount > 0 && onOpenBottles && (
+        <div className='book-bottles mt-4'>
+          <button
+            type='button'
+            className='hover:bg-base-200 focus-visible:ring-base-content/15 flex w-full items-center justify-between rounded-lg px-4 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none'
+            onClick={onOpenBottles}
+          >
+            <span className='text-neutral-content text-base font-semibold'>
+              {_('Drift Bottles')}
+            </span>
+            <span className='text-neutral-content flex items-center gap-1 text-sm'>
+              {bottleCount}
+              <MdExpandMore className='h-5 w-5 -rotate-90' />
+            </span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

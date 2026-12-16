@@ -200,6 +200,9 @@ export interface BookNote {
   // purely local/not-yet-synced, which are treated as the current user's own.
   userId?: string;
   author?: { nickname?: string; avatar?: string };
+  origin?: 'extension';
+  sourceKey?: string;
+  noteId?: string;
 }
 
 export interface BooknoteGroup {

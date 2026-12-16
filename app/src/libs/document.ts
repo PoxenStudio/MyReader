@@ -107,6 +107,18 @@ export interface BookDoc {
   transformTarget?: EventTarget;
   splitTOCHref(href: string): Array<string | number>;
   getCover(): Promise<Blob | null>;
+  opfPath?: string;
+  loadText?: (uri: string) => Promise<string | null>;
+  loadBlob?: (uri: string, type?: string) => Promise<Blob | null> | null;
+  resources?: {
+    opf?: Document;
+    manifest?: Array<{
+      id?: string;
+      href?: string;
+      mediaType?: string;
+      properties?: string[];
+    }>;
+  };
 }
 
 export const EXTS: Record<BookFormat, string> = {

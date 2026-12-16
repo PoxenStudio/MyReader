@@ -1,0 +1,159 @@
+# 20261216-epub-ext-reader 实施说明（开发工程师）
+
+## 1. 实施范围
+
+按 `document/design/MyReader_EPUBExtension_Annotation_Bottle_Design.md`（v0.1）完成 M1-M4 全部实现：
+
+- DS-1 扩展发现与解析
+- DS-2 扩展状态缓存与失效
+- DS-3 章节批注扫描与本地 CFI 生成
+- DS-4 批注合并、`noteId` 去重、只读标记、`own=1` 拉取
+- DS-5 样式守卫层
+- DS-6 脚注与引用元素隐藏
+- DS-7 链接内批注长按
+- DS-8 漂流瓶入口与可见性条件
+- DS-9 漂流瓶对话框
+- DS-10 头像资源解析与缓存
+- DS-11 日志与诊断
+- DS-12 暴露 `opfPath`
+- DS-13 `footnote` 转换器 class 合并
+
+未实现范围与方案一致：正文漂流瓶图标、侧栏漂流瓶/评论面板、未定位批注列表、派生版本下载、投瓶入口。
+
+## 2. 变更清单
+
+### 新增
+
+| 文件 | 变更要点 |
+| --- | --- |
+| `app/src/services/epubExtension.ts` | 类型定义、`loadExtension`（OPF 四条发现顺序、schema/version 校验、social 加载）、`loadExtensionResource`、路径安全校验与百分号解码、`normalizeSocial`、`buildSectionNotes`、`parseAnnotationClasses`、`mergeBooknotes`、`resolveAvatarUrl` |
+| `app/src/store/epubExtensionStore.ts` | 按 `bookHash` 缓存条目（`status/extension/profileById/annotationById/bottles/sectionNotes/avatarUrls`），`ensureLoaded` 并发复用同一个 Promise，`setSectionNotes`，`ensureAvatarUrl` 缓存与失败记录，`disposeBook`/`reset` 回收 blob URL |
+| `app/src/components/metadata/EpubBottleDialog.tsx` | 漂流瓶对话框，按 `createdAt` 倒序，头像 blob URL + 昵称首字占位，头像加载失败回退，状态被清空时自动关闭 |
+| `app/src/__tests__/services/epubExtension.test.ts` | 发现顺序、非法 JSON/版本、缺 social、路径安全、social 归一化、头像解析、合并去重、章内扫描与跨段合并、章末脚注兜底、自定义色 |
+| `app/src/__tests__/utils/style-extension-guard.test.ts` | 守卫层位于 `userStylesheet` 之后、特异性与 `!important` 规则、footnote class 合并、sanitizer 保留 `mbk-*` 类名 |
+| `app/src/__tests__/store/epubExtensionStore.test.ts` | 加载去重、missing 不重试、章节缓存、头像缓存与回收 |
+
+### 修改
+
+| 文件 | 变更要点 |
+| --- | --- |
+| `packages/foliate-js/epub.js` | `EPUB.init()` 中挂载 `this.opfPath = opfPath` |
+| `app/src/libs/document.ts` | `BookDoc` 增加可选 `opfPath`、`loadText`、`loadBlob`、`resources` 声明 |
+| `app/src/types/book.ts` | `BookNote` 增加可选 `origin`、`sourceKey`、`noteId` |
+| `app/src/app/reader/components/annotator/Annotator.tsx` | 加载扩展、章节渲染时扫描 DOM 并生成 CFI、合并扩展批注与本地批注、`noteId` 去重、点击命中支持扩展批注、长按事件处理、扩展批注只读（不进范围拖拽编辑） |
+| `app/src/app/reader/components/annotator/AnnotationNotes.tsx` | 扩展批注固定展示作者、懒加载头像 blob URL、显示「快照」标记、点击不跳侧栏 |
+| `app/src/app/reader/utils/iframeEventHandlers.ts` | `a > span.mbk-anno` 长按调度，派发 `mbk-anno-longpress`，并拦截长按后的链接点击 |
+| `app/src/app/reader/hooks/useNativeSync.ts` | 拉取前等待扩展加载；扩展带批注时 `own=1` |
+| `app/src/utils/style.ts` | 新增 `getExtensionGuardStyles()`，并在 `getStyles` 返回值末尾拼接 |
+| `app/src/services/transformers/footnote.ts` | 正则改为解析 `<aside>` 属性，合并已有 `class`，避免重复 `class` 属性 |
+| `app/src/services/mybooksService.ts` | `getMyBooksAvatarUrl` 对 `blob:` / `data:` 直接返回 |
+| `app/src/components/metadata/BookDetailView.tsx` | 新增 `extensionBookKey` / `onOpenBottles`，评价列表下方渲染漂流瓶入口 |
+| `app/src/components/metadata/BookDetailModal.tsx` | 透传 `extensionBookKey`，在弹窗层渲染 `EpubBottleDialog`，避免嵌套 `<dialog>` |
+| `app/src/app/reader/components/ReaderContent.tsx` | 从 `showDetailsBook.hash` 匹配当前打开的 `bookKey` 传入详情；阅读器卸载时重置扩展 store |
+| `app/src/__tests__/utils/style-get-styles.test.ts` | 更新旧断言：`userStylesheet` 之后追加了守卫层 |
+| `app/public/locales/zh-CN/translation.json`、`zh-TW/translation.json` | 新增 `Drift Bottles`、`No drift bottles yet`、`Snapshot` 翻译 |
+
+## 3. 需求映射
+
+| 需求 | 设计条目 | 代码位置 | 自测方式 |
+| --- | --- | --- | --- |
+| FR-1 内联批注显示 | DS-1、DS-3、DS-4 | `epubExtension.ts` `buildSectionNotes`；`Annotator.tsx` `onCreateOverlay` | 单测：跨段合并、noteonly、自定义色；手工待用派生样书验 A1 |
+| FR-2 不被书内/用户样式替换 | DS-5、DS-6、DS-13 | `style.ts` `getExtensionGuardStyles`/`getStyles`；`footnote.ts` | 单测：守卫层顺序与规则、class 合并、sanitizer 保留类名 |
+| FR-3 卡片头像/昵称/留言/时间，只读 | DS-4、DS-10 | `AnnotationNotes.tsx`、`epubExtension.ts`、`epubExtensionStore.ts` | 单测：头像 blob 直通与缓存、social 归一化；手工待验 A5 |
+| FR-4 `noteId` 去重、`own=1` | DS-2、DS-4 | `mergeBooknotes`；`Annotator.tsx`；`useNativeSync.ts` | 单测：`mergeBooknotes` 去重；`own=1` 需手工联调 `/api/sync` |
+| FR-5 评价下方漂流瓶入口 | DS-8 | `BookDetailView.tsx`、`BookDetailModal.tsx`、`ReaderContent.tsx` | 单测未覆盖 UI 条件，逻辑为 `extensionBookKey && ready && bottleCount > 0`；手工待验 |
+| FR-6 对话框四项信息 | DS-9、DS-10 | `EpubBottleDialog.tsx` | 单测：social 归一化；手工待验 A5、A7 |
+| FR-7 缺失/损坏降级 | DS-1、DS-2、DS-11 | `epubExtension.ts`、`epubExtensionStore.ts` | 单测：缺 social、坏 JSON、unsupported version、missing 状态不重试 |
+| FR-8 仅阅读器内入口 | DS-8 | `ReaderContent.tsx` 传入 `extensionBookKey`，书架不传 | 手工待验 |
+
+### 验收用例（需求 §15）自测状态
+
+单元测试已覆盖：扫描分组、跨段合并、自定义色回退、缺 social 时章末留言兜底、`mbk-*` 类名经 sanitizer 保留、footnote class 合并、守卫层顺序。
+
+需要派生样书和运行环境手工验证（本环境未执行）：A1、A2/A4、A5、A7、A9、A13、A28、A29，以及设置中写入 `span{display:none!important}`、`aside{display:block!important}` 后的实际渲染效果。
+
+## 4. 规范遵循
+
+- 遵循 `document/coding/coding_standards.md`：TypeScript `strict`，未使用 `any` / `@ts-ignore`；新增业务逻辑均附单测；未添加注释；新增文件无无关改动。
+- 遵循 `app/DESIGN.md`（MyReader Design Language）：
+  - 入口行使用语义 token（`text-neutral-content`、`hover:bg-base-200`），未用硬编码颜色；补充 `focus-visible:ring-2`。
+  - 对话框复用 `Dialog`，列表分隔使用 `divide-base-200 divide-y`，头像容器使用 `eink-bordered bg-base-200`。
+  - 文案走 `useTranslation` key-as-content，并补充中繁体翻译。
+  - 长按、点击逻辑无新增注释；调试日志统一 `[epub-ext]` 前缀。
+- 偏离项：
+  - 漂流瓶头像未直接复用 `UserAvatar`（它通过 fetch + localStorage 缓存远程头像，并回退为默认图标），改用组件内 `BottleAvatar`：`<img>` 渲染 blob URL，失败或缺失时显示昵称首字，满足 A7。
+  - `EpubBottleDialog` 挂在 `BookDetailModal` 层而非 `BookDetailView` 内，避免 `<dialog>` 嵌套；`BookDetailView` 通过 `onOpenBottles` 触发。
+
+## 5. UI 检查（impeccable）
+
+- 调用 `impeccable context --target app/src/components/metadata/EpubBottleDialog.tsx`，按输出读取 `app/DESIGN.md` 的对话框、按钮、e-ink、焦点与反模式章节。
+- 运行 `impeccable detect --json` 检查 `EpubBottleDialog.tsx`、`BookDetailView.tsx`、`AnnotationNotes.tsx`，结果为 `[]`。
+- 自查发现并修正：
+  - 入口按钮补充 `type='button'` 与 `focus-visible:ring-2 focus-visible:ring-base-content/15 focus-visible:outline-none`。
+  - 入口标题去掉 `/85` 降透明度，改为 `text-neutral-content`，避免 e-ink 下变灰。
+  - 「快照」标记由 `bg-white/15` 改为 `border border-white/20`，避免 e-ink 下背景不可见。
+- 仍需运行态确认：Settings → Misc 打开 E-ink 后，入口、对话框边框与头像占位是否正常。
+
+## 6. 运行/验证方式
+
+```bash
+cd app
+pnpm exec tsgo --noEmit
+pnpm exec biome check <changed files>
+pnpm exec dotenv -e .env -e .env.test.local -- vitest run \
+  src/__tests__/services/epubExtension.test.ts \
+  src/__tests__/utils/style-extension-guard.test.ts \
+  src/__tests__/store/epubExtensionStore.test.ts \
+  src/__tests__/utils/style-get-styles.test.ts \
+  src/__tests__/services/transformers/transformers.test.ts \
+  src/__tests__/reader/utils/iframeEventHandlers.test.ts
+```
+
+结果：
+
+- `tsgo --noEmit`：通过。
+- `biome check`（全部改动文件）：通过。
+- 上述 6 个测试文件：221 个用例全部通过。
+- 全量单测在改动前已存在与本任务无关的失败（如 `goodreads.test.ts`、`TTSMiniPlayer.test.tsx`），本次未处理；`style-get-styles.test.ts` 中因守卫层追加导致的一条旧断言已同步更新。
+
+手工验证步骤（待执行）：
+
+1. 用派生 EPUB（含 social.json、头像、漂流瓶）导入并打开。
+2. 检查高亮/下划线/波浪/仅笔记显示、点击卡片、`†` 与章末脚注块隐藏。
+3. 设置 → 杂项写入抢样式 CSS，确认批注仍可见。
+4. 阅读器内打开书籍详情，确认评价下方出现漂流瓶入口，打开后四项信息完整。
+5. 删除头像文件重新打包，确认显示昵称首字。
+6. 删除 `social.json` 重新打包，确认样式仍在、卡片用章末留言兜底。
+7. 同一 `noteId` 同时存在同步批注与扩展批注时，确认只显示一层。
+
+## 7. 调试日志位置
+
+所有日志使用 `[epub-ext]` 前缀，默认输出到控制台：
+
+| 位置 | 日志 |
+| --- | --- |
+| `loadExtension` | `load start hash=...`、`load done hash=... annotations=N bottles=N` |
+| `loadExtension` 失败 | `skip hash=... reason=extension.missing / extension.invalid_json / extension.version_unsupported / social.missing / social.invalid_json` |
+| `loadExtensionResource` | `skip path=... reason=extension.path_unsafe`、`read failed path=...` |
+| `normalizeSocial` | `skip social hash=... reason=social.invalid_item annotations=N bottles=N` |
+| `buildSectionNotes` | `section=... notes=N skipped=M`、`skip fragment annotationId=... href=...`、`cfi failed annotationId=... href=...`、`class mismatch annotationId=...` |
+| `resolveAvatarUrl` | `avatar miss hash=... path=...` |
+| `Annotator` | `build section notes failed`、`long press resolve failed` |
+| `BookDetailView` | `bottle entry render hash=... count=N` |
+| `EpubBottleDialog` | `bottle dialog open hash=... count=N` |
+
+## 8. 已知问题与偏离说明
+
+- 守卫层无法对抗用户写出同等特异性的 `!important` 规则（方案 R1 已知边界）。
+- 扩展批注头像在章节扫描时可能尚未解析完成，卡片打开时通过 `AnnotationNotes` 订阅 store 懒加载并在加载后重渲染；章节扫描时若尚未缓存则 `author.avatar` 为空串。
+- `social.json` 解析结构错误时额外打了 `social.invalid_json` 日志，方案诊断码表未列该码；行为与失败隔离一致。
+- `meta.note` 为空串时会回退读取章末 `mbk-note` 文本，比方案「social 缺失才兜底」略宽，避免生产侧写了空留言时卡片无内容。
+- 扩展批注点击后不再跳转侧栏批注标签（当前侧栏列表不含扩展批注），移动端仅关闭弹层。
+- 链接内批注长按通过解析本地 CFI 获取 Range 打开卡片，并临时拦截长按后的 click 事件；未在 iOS/Android 真机验证长按手感。
+- 长按后的 `swallowClick` 使用 1000ms 超时自动解绑，极端慢速释放可能错过拦截窗口。
+
+## 9. 发现但未处理
+
+- 全量单测中存在与本次改动无关的既有失败（`goodreads.test.ts`、`TTSMiniPlayer.test.tsx` 等），未顺手处理。
+- 未新增自动化 UI 测试覆盖入口按钮条件与对话框渲染，需在后续测试阶段补 E2E 或组件测试。
+- 方案范围外的功能（正文漂流瓶图标、侧栏面板、未定位批注列表、派生版本下载、投瓶入口）按约定未实现。

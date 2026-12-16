@@ -856,13 +856,12 @@ describe('getRubyStyles branches (via getStyles)', () => {
 describe('getStyles integration', () => {
   const theme = makeThemeCode();
 
-  it('appends userStylesheet content at the end', () => {
+  it('appends userStylesheet content before the extension guard layer', () => {
     const customCSS = 'body { color: red !important; }';
     const vs = makeViewSettings({ userStylesheet: customCSS });
     const css = getStyles(vs, theme);
     expect(css).toContain(customCSS);
-    // Should be at the end
-    expect(css.indexOf(customCSS)).toBe(css.length - customCSS.length);
+    expect(css.indexOf('html body span.mbk-anno')).toBeGreaterThan(css.indexOf(customCSS));
   });
 
   it('concatenates all style sections', () => {

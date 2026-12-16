@@ -899,6 +899,32 @@ export const getThemeCode = () => {
   } as ThemeCode;
 };
 
+export function getExtensionGuardStyles(): string {
+  return [
+    'html body span.mbk-anno {',
+    '  display: inline !important;',
+    '  visibility: visible !important;',
+    '  opacity: 1 !important;',
+    '  font-size: inherit !important;',
+    '  color: inherit !important;',
+    '  background-color: transparent !important;',
+    '  background-image: none !important;',
+    '  text-decoration: none !important;',
+    '}',
+    'html body a.mbk-anno-ref,',
+    'html body aside.mbk-note,',
+    'html body div.mbk-note {',
+    '  display: none !important;',
+    '}',
+    'html body span.mbk-rev {',
+    '  display: inline !important;',
+    '  visibility: visible !important;',
+    '  opacity: 1 !important;',
+    '  font-size: inherit !important;',
+    '}',
+  ].join('\n');
+}
+
 export const getStyles = (
   viewSettings: ViewSettings,
   themeCode?: ThemeCode,
@@ -980,7 +1006,7 @@ export const getStyles = (
   // the footnote aside's border show as a stray horizontal line (#4438). Keep it
   // ahead of the inlined custom `@font-face` rules.
   const epubNamespace = `@namespace epub "http://www.idpf.org/2007/ops";`;
-  return `${epubNamespace}\n${customFontFaces}\n${pageLayoutStyles}\n${paragraphLayoutStyles}\n${fontStyles}\n${colorStyles}\n${translationStyles}\n${warichuStyles}\n${rubyStyles}\n${userStylesheet}`;
+  return `${epubNamespace}\n${customFontFaces}\n${pageLayoutStyles}\n${paragraphLayoutStyles}\n${fontStyles}\n${colorStyles}\n${translationStyles}\n${warichuStyles}\n${rubyStyles}\n${userStylesheet}\n${getExtensionGuardStyles()}`;
 };
 
 // Build a CSS chunk of `@font-face` rules for the given user custom

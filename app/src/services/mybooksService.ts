@@ -1606,6 +1606,7 @@ export async function uploadUserAvatar(file: File): Promise<string> {
 
 export function getMyBooksAvatarUrl(avatar: string): string {
   if (!avatar) return '';
+  if (avatar.startsWith('blob:') || avatar.startsWith('data:')) return avatar;
   const host = typeof window !== 'undefined' ? localStorage.getItem('mybooks_host') : null;
   if (!host) return avatar;
 

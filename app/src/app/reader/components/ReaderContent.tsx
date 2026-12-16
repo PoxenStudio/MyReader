@@ -9,6 +9,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useReaderStore } from '@/store/readerStore';
 import { useSidebarStore } from '@/store/sidebarStore';
+import { useEpubExtensionStore } from '@/store/epubExtensionStore';
 import { useGamepad } from '@/hooks/useGamepad';
 import { useTranslation } from '@/hooks/useTranslation';
 import { SystemSettings } from '@/types/settings';
@@ -93,6 +94,12 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      useEpubExtensionStore.getState().reset();
+    };
   }, []);
 
   useEffect(() => {
@@ -269,6 +276,9 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
         <BookDetailModal
           isOpen={!!showDetailsBook}
           book={showDetailsBook}
+          extensionBookKey={bookKeys.find(
+            (key) => getBookData(key)?.book?.hash === showDetailsBook.hash,
+          )}
           onClose={() => setShowDetailsBook(null)}
         />
       )}

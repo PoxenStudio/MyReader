@@ -19,11 +19,13 @@ import BookDetailEdit from './BookDetailEdit';
 import SourceSelector from './SourceSelector';
 import Spinner from '../Spinner';
 import BookReviewDialog from '@/app/library/components/BookReviewDialog';
+import EpubBottleDialog from '@/components/metadata/EpubBottleDialog';
 
 interface BookDetailModalProps {
   book: Book;
   isOpen: boolean;
   onClose: () => void;
+  extensionBookKey?: string;
   handleBookDownload?: (book: Book, options?: { redownload?: boolean; queued?: boolean }) => void;
   handleBookUpload?: (book: Book) => void;
   handleBookDelete?: (book: Book) => void;
@@ -52,6 +54,7 @@ const BookDetailModal: React.FC<BookDetailModalProps> = ({
   book,
   isOpen,
   onClose,
+  extensionBookKey,
   handleBookDownload,
   handleBookUpload,
   handleBookDelete,
@@ -68,6 +71,7 @@ const BookDetailModal: React.FC<BookDetailModalProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [editMode, setEditMode] = useState(false);
   const [showReview, setShowReview] = useState(false);
+  const [showBottles, setShowBottles] = useState(false);
   const [bookMeta, setBookMeta] = useState<BookMetadata | null>(null);
   const [fileSize, setFileSize] = useState<number | null>(null);
   // The parent owns the `book` prop and does not re-pass it after a metadata
@@ -266,6 +270,8 @@ const BookDetailModal: React.FC<BookDetailModalProps> = ({
                 onUpload={handleBookUpload ? handleReupload : undefined}
                 onExport={handleBookExport}
                 onReview={handleReview}
+                extensionBookKey={extensionBookKey}
+                onOpenBottles={() => setShowBottles(true)}
               />
             )}
           </div>
@@ -288,6 +294,14 @@ const BookDetailModal: React.FC<BookDetailModalProps> = ({
         )}
 
         <BookReviewDialog isOpen={showReview} book={book} onClose={() => setShowReview(false)} />
+
+        {extensionBookKey && (
+          <EpubBottleDialog
+            isOpen={showBottles}
+            bookKey={extensionBookKey}
+            onClose={() => setShowBottles(false)}
+          />
+        )}
 
         {activeDeleteAction && currentDeleteConfig && (
           <ModalPortal>

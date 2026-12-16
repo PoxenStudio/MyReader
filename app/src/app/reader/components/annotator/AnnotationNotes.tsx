@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import dayjs from 'dayjs';
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { PiUserCircle } from 'react-icons/pi';
 import { BookNote } from '@/types/book';
 import { useEnv } from '@/context/EnvContext';
@@ -8,8 +8,11 @@ import { useBookDataStore } from '@/store/bookDataStore';
 import { useReaderStore } from '@/store/readerStore';
 import { useSidebarStore } from '@/store/sidebarStore';
 import { isOwnBooknoteId, useMyBooksStatusStore } from '@/store/mybooksStatusStore';
+import { useEpubExtensionStore } from '@/store/epubExtensionStore';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
+import { useTranslation } from '@/hooks/useTranslation';
 import { getMyBooksAvatarUrl } from '@/services/mybooksService';
+import { resolveExtensionPath } from '@/services/epubExtension';
 import UserAvatar from '@/components/UserAvatar';
 
 interface AnnotationNotesProps {
@@ -34,14 +37,56 @@ const AnnotationNotes: React.FC<AnnotationNotesProps> = ({
   onDismiss,
 }) => {
   const { appService } = useEnv();
-  const { getConfig, setConfig } = useBookDataStore();
+  const _ = useTranslation();
+  const { getConfig, setConfig, getBookData } = useBookDataStore();
   const { setHoveredBookKey } = useReaderStore();
   const { setSideBarVisible } = useSidebarStore();
   const currentUserId = useMyBooksStatusStore((state) => state.currentUserId);
   const config = getConfig(bookKey);
   const maxSize = useResponsiveSize(250);
+  const bookData = getBookData(bookKey);
+  const bookHash = bookData?.book?.hash;
+  const bookDoc = bookData?.bookDoc;
+  const extensionEntry = useEpubExtensionStore((state) =>
+    bookHash ? state.entries[bookHash] : undefined,
+  );
 
-  const isOwnNote = (note: BookNote) => isOwnBooknoteId(note.userId, currentUserId);
+  const isOwnNote = (note: BookNote) =>
+    note.origin === 'extension' ? false : isOwnBooknoteId(note.userId, currentUserId);
+
+  const getNoteAvatarUrl = (note: BookNote): string => {
+    if (note.origin !== 'extension') return getMyBooksAvatarUrl(note.author?.avatar ?? '');
+    const meta = note.sourceKey ? extensionEntry?.annotationById.get(note.sourceKey) : undefined;
+    const avatarPath = meta?.author
+      ? extensionEntry?.profileById.get(meta.author)?.avatar
+      : undefined;
+    if (avatarPath && bookDoc) {
+      const absPath = resolveExtensionPath(bookDoc, avatarPath);
+      if (!absPath) return '';
+      return extensionEntry?.avatarUrls.get(absPath) ?? '';
+    }
+    const avatar = note.author?.avatar ?? '';
+    if (avatar.startsWith('blob:') || avatar.startsWith('data:')) return avatar;
+    return '';
+  };
+
+  useEffect(() => {
+    if (!bookHash || !bookDoc || !extensionEntry) return;
+    const missing = new Set<string>();
+    for (const note of notes) {
+      if (note.origin !== 'extension' || !note.sourceKey) continue;
+      const meta = extensionEntry.annotationById.get(note.sourceKey);
+      const avatarPath = meta?.author
+        ? extensionEntry.profileById.get(meta.author)?.avatar
+        : undefined;
+      if (!avatarPath) continue;
+      const absPath = resolveExtensionPath(bookDoc, avatarPath);
+      if (absPath && !extensionEntry.avatarUrls.has(absPath)) missing.add(avatarPath);
+    }
+    for (const avatarPath of missing) {
+      void useEpubExtensionStore.getState().ensureAvatarUrl(bookHash, bookDoc, avatarPath);
+    }
+  }, [notes, bookHash, bookDoc, extensionEntry]);
 
   const sortedNotes = useMemo(() => {
     return [...notes].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -49,6 +94,11 @@ const AnnotationNotes: React.FC<AnnotationNotesProps> = ({
 
   const handleShowAnnotation = (note: BookNote) => {
     if (!note.id) return;
+
+    if (note.origin === 'extension') {
+      if (appService?.isMobile) onDismiss();
+      return;
+    }
 
     if (appService?.isMobile) {
       onDismiss();
@@ -138,10 +188,10 @@ const AnnotationNotes: React.FC<AnnotationNotesProps> = ({
                 <div className={clsx('flex flex-col justify-between gap-2')}>
                   {!isOwnNote(note) && note.author && (
                     <span className='flex shrink-0 items-center gap-1 truncate text-sm text-white/50 sm:text-xs'>
-                      {note.author.avatar && (
+                      {(note.author.avatar || note.origin === 'extension') && (
                         <span className='h-4 w-4 shrink-0'>
                           <UserAvatar
-                            url={getMyBooksAvatarUrl(note.author.avatar)}
+                            url={getNoteAvatarUrl(note)}
                             size={16}
                             DefaultIcon={PiUserCircle}
                             fillContainer
@@ -154,8 +204,13 @@ const AnnotationNotes: React.FC<AnnotationNotesProps> = ({
                     </span>
                   )}
                   {note.note}
-                  <span className='not-eink:text-white/50 eink:text-base-content/50 text-sm sm:text-xs'>
+                  <span className='not-eink:text-white/50 eink:text-base-content/50 flex items-center gap-2 text-sm sm:text-xs'>
                     {dayjs(note.createdAt).fromNow()}
+                    {note.origin === 'extension' && (
+                      <span className='rounded border border-white/20 px-1.5 py-0.5 text-[10px] leading-none'>
+                        {_('Snapshot')}
+                      </span>
+                    )}
                   </span>
                 </div>
               </div>

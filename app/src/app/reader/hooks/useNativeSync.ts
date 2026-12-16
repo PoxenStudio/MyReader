@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useEnv } from '@/context/EnvContext';
 import { useBookDataStore } from '@/store/bookDataStore';
+import { useEpubExtensionStore } from '@/store/epubExtensionStore';
 import { useMyBooksStatusStore, useMyBooksSyncAllowed } from '@/store/mybooksStatusStore';
 import { useReaderStore } from '@/store/readerStore';
 import { useBookProgress } from '@/store/readerProgressStore';
@@ -804,9 +805,17 @@ export const useNativeSync = (bookKey: string) => {
 
   const doPull = useCallback(async (): Promise<boolean> => {
     if (!isReady) return false;
-    const book = getBookData(bookKey)?.book;
+    const bookData = getBookData(bookKey);
+    const book = bookData?.book;
     const config = getConfig(bookKey);
     if (!book || !config) return false;
+    if (bookData?.bookDoc) {
+      try {
+        await useEpubExtensionStore.getState().ensureLoaded(book.hash, bookData.bookDoc);
+      } catch (error) {
+        console.warn('[epub-ext] ensureLoaded before sync failed', error);
+      }
+    }
 
     const generationAtStart = localLocationGenerationRef.current;
     const requestStartedAt = Date.now();
@@ -818,9 +827,13 @@ export const useNativeSync = (bookKey: string) => {
 
     try {
       const showOtherAnnotations = useMyBooksStatusStore.getState().showOtherAnnotations;
+      const extensionEntry = useEpubExtensionStore.getState().entries[book.hash];
+      const hasExtensionAnnotations =
+        extensionEntry?.status === 'ready' &&
+        (extensionEntry.extension?.social?.annotations.length ?? 0) > 0;
       const result = await pullSync(0, {
         book: book.hash,
-        own: showOtherAnnotations ? 0 : 1,
+        own: showOtherAnnotations && !hasExtensionAnnotations ? 0 : 1,
       });
       lastPulledAtRef.current = Date.now();
       const now = Date.now();
