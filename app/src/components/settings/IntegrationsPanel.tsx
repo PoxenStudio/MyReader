@@ -73,14 +73,21 @@ const IntegrationsPanel: React.FC = () => {
       requestedSubPage === 'nas'
     ) {
       setSubPage(requestedSubPage);
+      // An explicit sub-page request supersedes any stale palette item id.
+      if (activeSettingsItemId?.startsWith('settings.integrations.')) {
+        setActiveSettingsItemId(null);
+      }
     }
     setRequestedSubPage(null);
-  }, [requestedSubPage, setRequestedSubPage]);
+  }, [requestedSubPage, activeSettingsItemId, setRequestedSubPage, setActiveSettingsItemId]);
 
   // Command-palette deep-link: top-level row ids open the matching sub-page
   // directly; field ids inside a sub-page open that sub-page and leave the id
   // set so SettingsDialog's scroll fallback can find the field after render.
   useEffect(() => {
+    // An explicit requestedSubPage (e.g. OPDS close handler) wins over a stale
+    // palette item id that may still be sitting in the store.
+    if (requestedSubPage) return;
     if (!activeSettingsItemId?.startsWith('settings.integrations.')) return;
     if (activeSettingsItemId === 'settings.integrations.nas') {
       setSubPage('nas');
@@ -102,7 +109,7 @@ const IntegrationsPanel: React.FC = () => {
     } else if (activeSettingsItemId.startsWith('settings.integrations.webdav.')) {
       setSubPage('webdav');
     }
-  }, [activeSettingsItemId, setActiveSettingsItemId]);
+  }, [activeSettingsItemId, requestedSubPage, setActiveSettingsItemId]);
 
   // Sub-page wrapper matches the list-view's `my-4 w-full` so the
   // SubPageHeader's "Integrations" label lands at the exact same Y position

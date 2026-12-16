@@ -96,7 +96,13 @@ const FontPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
   const _ = useTranslation();
   const { envConfig, appService } = useEnv();
   const { getView, getViewSettings } = useReaderStore();
-  const { settings, fontPanelView, setFontPanelView } = useSettingsStore();
+  const {
+    settings,
+    fontPanelView,
+    setFontPanelView,
+    activeSettingsItemId,
+    setActiveSettingsItemId,
+  } = useSettingsStore();
   const { fonts: allCustomFonts, getFontFamilies } = useCustomFontStore();
   const viewSettings = getViewSettings(bookKey) || settings.globalViewSettings;
   const view = getView(bookKey);
@@ -168,6 +174,14 @@ const FontPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
   const handleManageCustomFonts = () => {
     setFontPanelView('custom-fonts');
   };
+
+  // Command-palette deep-link into the Custom Fonts sub-page.
+  useEffect(() => {
+    if (activeSettingsItemId === 'settings.font.fonts') {
+      setFontPanelView('custom-fonts');
+      setActiveSettingsItemId(null);
+    }
+  }, [activeSettingsItemId, setFontPanelView, setActiveSettingsItemId]);
 
   const handleBackToMain = () => {
     setFontPanelView('main-fonts');

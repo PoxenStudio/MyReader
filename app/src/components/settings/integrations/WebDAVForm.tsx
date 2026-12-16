@@ -133,16 +133,19 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
   );
 
   // Command-palette deep-link: the custom-server fields only render while the
-  // Custom storage type is selected, so switch to it when one is targeted.
+  // Custom storage type is selected (and only while not connected), so switch
+  // to it when one is targeted.
   useEffect(() => {
+    if (isConfigured) return;
     if (
       activeSettingsItemId === 'settings.integrations.webdav.serverUrl' ||
       activeSettingsItemId === 'settings.integrations.webdav.username' ||
+      activeSettingsItemId === 'settings.integrations.webdav.password' ||
       activeSettingsItemId === 'settings.integrations.webdav.rootDirectory'
     ) {
       setConnectType('custom');
     }
-  }, [activeSettingsItemId]);
+  }, [activeSettingsItemId, isConfigured]);
   const [connectionStatus, setConnectionStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [connectionError, setConnectionError] = useState('');
 
@@ -887,7 +890,10 @@ const WebDAVForm: React.FC<WebDAVFormProps> = ({ onBack }) => {
                   />
                 </div>
 
-                <div className='space-y-1.5'>
+                <div
+                  className='space-y-1.5'
+                  data-setting-id='settings.integrations.webdav.password'
+                >
                   <SectionTitle as='label' htmlFor='webdav-password' className='block'>
                     {_('Password')}
                   </SectionTitle>

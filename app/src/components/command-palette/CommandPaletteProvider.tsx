@@ -4,8 +4,13 @@ import React, { createContext, useContext, useState, useCallback, useEffect, use
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useThemeStore } from '@/store/themeStore';
+import { useReaderStore } from '@/store/readerStore';
+import { useBookDataStore } from '@/store/bookDataStore';
 import { useEnv } from '@/context/EnvContext';
 import { isTauriAppPlatform } from '@/services/environment';
+import { MIGHT_BE_RTL_LANGS } from '@/services/constants';
+import { getBookHash, getBookLangCode } from '@/utils/book';
+import { isCJKEnv } from '@/utils/misc';
 import { tauriHandleSetAlwaysOnTop, tauriHandleToggleFullScreen } from '@/utils/window';
 import { setAboutDialogVisible } from '@/components/AboutWindow';
 import { saveSysSettings } from '@/helpers/settings';
@@ -72,6 +77,33 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
   const webdavConfigured =
     !!settings.webdav?.enabled &&
     (settings.webdav?.type === 'mybooks' || !!settings.webdav?.serverUrl);
+
+  // Current reader context, mirroring the conditions the settings panels use
+  // for rows that only render for certain books / view settings.
+  const activeBookKey = useReaderStore((s) => s.bookKeys[0] ?? null);
+  const readerViewSettings = useReaderStore((s) => {
+    const key = s.bookKeys[0];
+    return key ? (s.viewStates[key]?.viewSettings ?? null) : null;
+  });
+  const readerViewLanguage = useReaderStore((s) => {
+    const key = s.bookKeys[0];
+    return key ? (s.viewStates[key]?.view?.language ?? null) : null;
+  });
+  const activeBookData = useBookDataStore((s) =>
+    activeBookKey ? (s.booksData[getBookHash(activeBookKey)] ?? null) : null,
+  );
+  const effectiveViewSettings = readerViewSettings ?? settings.globalViewSettings;
+  const activeBookLangCode = getBookLangCode(activeBookData?.bookDoc?.metadata?.language);
+  const isCJK =
+    isCJKEnv() || !!readerViewLanguage?.isCJK || ['zh', 'ja', 'ko'].includes(activeBookLangCode);
+  const mightBeRTL = MIGHT_BE_RTL_LANGS.includes(activeBookLangCode) || isCJKEnv();
+  const isVertical = !!effectiveViewSettings?.vertical;
+  const isEink = !!effectiveViewSettings?.isEink;
+  const showCurrentTime = !!effectiveViewSettings?.showCurrentTime;
+  const referenceProgressEnabled =
+    (effectiveViewSettings?.progressStyle ?? 'fraction') === 'reference' &&
+    !activeBookData?.bookDoc?.pageList?.length;
+  const aiProvider = settings.aiSettings?.provider;
 
   // action handlers
   const toggleTheme = useCallback(() => {
@@ -158,6 +190,14 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
         isTauriApp,
         nasEnabled,
         webdavConfigured,
+        isCJK,
+        mightBeRTL,
+        isVertical,
+        isEink,
+        showCurrentTime,
+        referenceProgressEnabled,
+        bookLangCode: activeBookLangCode,
+        aiProvider,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -183,6 +223,14 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({ 
       isTauriApp,
       nasEnabled,
       webdavConfigured,
+      isCJK,
+      mightBeRTL,
+      isVertical,
+      isEink,
+      showCurrentTime,
+      referenceProgressEnabled,
+      activeBookLangCode,
+      aiProvider,
     ],
   );
 

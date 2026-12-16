@@ -32,7 +32,7 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
   const { envConfig, appService } = useEnv();
   const { getView, getViewSettings, recreateViewer } = useReaderStore();
   const { getBookData } = useBookDataStore();
-  const { settings } = useSettingsStore();
+  const { settings, activeSettingsItemId, setActiveSettingsItemId } = useSettingsStore();
   const { applyEinkMode } = useEinkMode();
   const bookData = getBookData(bookKey);
   const viewSettings = getViewSettings(bookKey) || settings.globalViewSettings;
@@ -57,6 +57,14 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
   );
   const [copyToNotebook, setCopyToNotebook] = useState(viewSettings.copyToNotebook);
   const [showToolbarCustomizer, setShowToolbarCustomizer] = useState(false);
+
+  // Command-palette deep-link into the annotation toolbar customizer sub-page.
+  useEffect(() => {
+    if (activeSettingsItemId === 'settings.control.customizeToolbar') {
+      setShowToolbarCustomizer(true);
+      setActiveSettingsItemId(null);
+    }
+  }, [activeSettingsItemId, setActiveSettingsItemId]);
   const [animated, setAnimated] = useState(viewSettings.animated);
   const [pageTurnStyle, setPageTurnStyle] = useState(viewSettings.pageTurnStyle || 'push');
   const [isEink, setIsEink] = useState(viewSettings.isEink);

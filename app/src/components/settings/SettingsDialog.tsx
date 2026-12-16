@@ -144,14 +144,31 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
     return 'Font' as SettingsPanelType;
   });
 
-  // Clear the deep-link request after the initial render has consumed it,
-  // so the next dialog open doesn't stick on the same panel. Effect runs
-  // once on mount; subsequent callers must call setRequestedPanel before
-  // opening the dialog again.
+  // One-shot panel request: honor it on mount (and if it changes while the
+  // dialog is already mounted), remember what was requested so a stale palette
+  // item id cannot hijack it, then consume it so later opens use lastConfigPanel.
+  const initialRequestedPanelRef = useRef<string | null>(requestedPanel);
   useEffect(() => {
-    if (requestedPanel) setRequestedPanel(null);
+    if (!requestedPanel) return;
+    if (tabConfig.some((tab) => tab.tab === requestedPanel)) {
+      if (requestedPanel !== activePanel) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- panel switch based on external navigation is intended
+        setActivePanel(requestedPanel as SettingsPanelType);
+      }
+      localStorage.setItem('lastConfigPanel', requestedPanel);
+    }
+    setRequestedPanel(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [requestedPanel]);
+
+  // Clear one-shot deep-link state when the dialog goes away so a closed
+  // dialog cannot leave a stale item id / panel request behind.
+  useEffect(() => {
+    return () => {
+      setActiveSettingsItemId(null);
+      setRequestedPanel(null);
+    };
+  }, [setActiveSettingsItemId, setRequestedPanel]);
 
   const handleSetActivePanel = (tab: SettingsPanelType) => {
     setActivePanel(tab);
@@ -195,6 +212,8 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
   };
 
   const handleClose = () => {
+    setActiveSettingsItemId(null);
+    setRequestedPanel(null);
     setSettingsDialogOpen(false);
   };
 
@@ -204,30 +223,45 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
 
     // parse panel from item id (format: settings.panel.itemName)
     const parts = activeSettingsItemId.split('.');
-    if (parts.length >= 2) {
-      const panelMap: Record<string, SettingsPanelType> = {
-        font: 'Font',
-        layout: 'Layout',
-        theme: 'Theme',
-        color: 'Theme',
-        wordlens: 'Language',
-        control: 'Control',
-        tts: 'TTS',
-        language: 'Language',
-        ai: 'AI',
-        integrations: 'Integrations',
-        custom: 'Custom',
-      };
-      const panelKey = parts[1]?.toLowerCase();
-      const targetPanel = panelMap[panelKey || ''];
-      if (targetPanel && targetPanel !== activePanel) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- panel switch based on external navigation is intended
-        setActivePanel(targetPanel);
-      }
+    const panelMap: Record<string, SettingsPanelType> = {
+      font: 'Font',
+      layout: 'Layout',
+      theme: 'Theme',
+      color: 'Theme',
+      wordlens: 'Language',
+      control: 'Control',
+      tts: 'TTS',
+      language: 'Language',
+      ai: 'AI',
+      integrations: 'Integrations',
+      custom: 'Custom',
+    };
+    const panelKey = parts[1]?.toLowerCase();
+    const targetPanel = panelMap[panelKey || ''];
+
+    // A stale palette id (e.g. picked on a route where SettingsDialog never
+    // mounted) must not override an explicit panel request such as the OPDS
+    // close handler asking for Integrations.
+    const explicitRequest = initialRequestedPanelRef.current;
+    initialRequestedPanelRef.current = null;
+    if (explicitRequest && targetPanel && targetPanel !== explicitRequest) {
+      setActiveSettingsItemId(null);
+      return;
     }
 
-    // scroll to item after panel renders
-    const timeoutId = setTimeout(() => {
+    if (targetPanel && targetPanel !== activePanel) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- panel switch based on external navigation is intended
+      setActivePanel(targetPanel);
+    }
+
+    // Sub-pages (Word Lens, Integrations, WebDAV custom fields) render a tick
+    // after the parent mounts, so keep polling until the target exists or the
+    // deadline passes instead of relying on a single 100ms timeout.
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    const deadline = Date.now() + 1000;
+    const attempt = () => {
+      if (cancelled) return;
       const element = panelRef.current?.querySelector(
         `[data-setting-id="${activeSettingsItemId}"]`,
       );
@@ -235,11 +269,21 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
         element.scrollIntoView({ behavior: 'smooth', block: 'center' });
         element.classList.add('settings-highlight');
         setTimeout(() => element.classList.remove('settings-highlight'), 2000);
+        setActiveSettingsItemId(null);
+        return;
       }
-      setActiveSettingsItemId(null);
-    }, 100);
+      if (Date.now() < deadline) {
+        timerId = setTimeout(attempt, 50);
+      } else {
+        setActiveSettingsItemId(null);
+      }
+    };
+    timerId = setTimeout(attempt, 0);
 
-    return () => clearTimeout(timeoutId);
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    };
   }, [activeSettingsItemId, activePanel, setActiveSettingsItemId]);
 
   useEffect(() => {

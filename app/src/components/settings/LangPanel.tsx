@@ -84,6 +84,10 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
     if (activeSettingsItemId === 'settings.language.dictionaries.manage') {
       setShowCustomDictionaries(true);
       setActiveSettingsItemId(null);
+    } else if (activeSettingsItemId?.startsWith('settings.language.dictionaries.')) {
+      // Deep-link to a specific dictionary setting (e.g. font size): open the
+      // sub-page and leave the id set so SettingsDialog scrolls to the row.
+      setShowCustomDictionaries(true);
     }
   }, [activeSettingsItemId, setActiveSettingsItemId]);
 
