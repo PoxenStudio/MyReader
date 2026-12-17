@@ -282,12 +282,13 @@ const WordLensPanel: React.FC<WordLensPanelProps> = ({ bookKey, onBack }) => {
         <SettingsRow
           label={_('Data pack')}
           description={_('Open a book to manage its data pack.')}
+          data-setting-id='settings.wordlens.dataPack'
         />
       );
     }
     if (resolving) {
       return (
-        <SettingsRow label={_('Data pack')}>
+        <SettingsRow label={_('Data pack')} data-setting-id='settings.wordlens.dataPack'>
           <span className='loading loading-spinner loading-sm' />
         </SettingsRow>
       );
@@ -297,13 +298,18 @@ const WordLensPanel: React.FC<WordLensPanelProps> = ({ bookKey, onBack }) => {
         <SettingsRow
           label={_('Data pack')}
           description={_('No data available for this language pair yet.')}
+          data-setting-id='settings.wordlens.dataPack'
         />
       );
     }
     const size = formatBytes(packStatus.pack.bytes);
     if (packStatus.downloaded) {
       return (
-        <SettingsRow label={_('Data pack')} description={`${_('Downloaded')} · ${size}`}>
+        <SettingsRow
+          label={_('Data pack')}
+          description={`${_('Downloaded')} · ${size}`}
+          data-setting-id='settings.wordlens.dataPack'
+        >
           <button
             type='button'
             onClick={handleDelete}
@@ -315,7 +321,11 @@ const WordLensPanel: React.FC<WordLensPanelProps> = ({ bookKey, onBack }) => {
       );
     }
     return (
-      <SettingsRow label={_('Data pack')} description={size}>
+      <SettingsRow
+        label={_('Data pack')}
+        description={size}
+        data-setting-id='settings.wordlens.dataPack'
+      >
         <div className='flex items-center gap-2'>
           {downloading && progress !== null && progress > 0 && (
             <div
@@ -384,7 +394,7 @@ const WordLensPanel: React.FC<WordLensPanelProps> = ({ bookKey, onBack }) => {
             </span>
           </div>
         </SettingsRow>
-        <SettingsRow label={_('Language')}>
+        <SettingsRow label={_('Language')} data-setting-id='settings.wordlens.hintLanguage'>
           <SettingsSelect
             value={selectedHintValue}
             onChange={handleSelectHintLang}
@@ -396,6 +406,7 @@ const WordLensPanel: React.FC<WordLensPanelProps> = ({ bookKey, onBack }) => {
           label={_('Hint size')}
           description={_('Gloss text size above the word')}
           disabled={!wordLensEnabled}
+          data-setting-id='settings.wordlens.hintSize'
         >
           <SettingsSelect
             value={String(glossFontSize)}
@@ -409,6 +420,7 @@ const WordLensPanel: React.FC<WordLensPanelProps> = ({ bookKey, onBack }) => {
           label={_('Hint color')}
           description={glossColor ? glossColor : _('Default')}
           disabled={!wordLensEnabled}
+          data-setting-id='settings.wordlens.hintColor'
         >
           <div className='flex items-center gap-2'>
             {glossColor && (
@@ -493,6 +505,7 @@ const WordLensPanel: React.FC<WordLensPanelProps> = ({ bookKey, onBack }) => {
           label={_('Auto-download')}
           checked={autoDownload}
           onChange={handleToggleAutoDownload}
+          data-setting-id='settings.wordlens.autoDownload'
         />
       </BoxedList>
     </div>

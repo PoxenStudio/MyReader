@@ -2243,5 +2243,10 @@
   "en-zh: ECDICT (MIT). en-en: ECDICT + Princeton WordNet. Other language pairs: WikDict/Wiktionary (CC BY-SA 3.0/4.0) and FrequencyWords (CC BY-SA 4.0).": "英汉：ECDICT（MIT）；英英：ECDICT + Princeton WordNet；其他语言对：WikDict/Wiktionary（CC BY-SA 3.0/4.0）与 FrequencyWords（CC BY-SA 4.0）。",
   "Bundled en-zh dictionary; other packs are downloaded from mybooks.top.": "英汉词典随应用内置，其他语言包从 mybooks.top 下载。",
   "Show hint": "显示释义",
-  "I already know this word": "我已认识这个词"
+  "I already know this word": "我已认识这个词",
+  "AI Gateway": "AI 网关",
+  "Chinese": "中文",
+  "Code": "代码",
+  "Custom CSS": "自定义 CSS",
+  "Reedy": "Reedy 检索"
 }

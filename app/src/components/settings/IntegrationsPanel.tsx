@@ -32,7 +32,13 @@ type SubPage = 'webdav' | 'opds' | 'nas' | null;
 const IntegrationsPanel: React.FC = () => {
   const _ = useTranslation();
   const { appService } = useEnv();
-  const { settings, requestedSubPage, setRequestedSubPage } = useSettingsStore();
+  const {
+    settings,
+    requestedSubPage,
+    setRequestedSubPage,
+    activeSettingsItemId,
+    setActiveSettingsItemId,
+  } = useSettingsStore();
   const opdsCatalogs = useCustomOPDSStore((s) => s.catalogs);
   const opdsCount = opdsCatalogs.filter((c) => !c.deletedAt).length;
   // Surface a library-wide WebDAV sync that's mid-flight in the row's
@@ -67,9 +73,43 @@ const IntegrationsPanel: React.FC = () => {
       requestedSubPage === 'nas'
     ) {
       setSubPage(requestedSubPage);
+      // An explicit sub-page request supersedes any stale palette item id.
+      if (activeSettingsItemId?.startsWith('settings.integrations.')) {
+        setActiveSettingsItemId(null);
+      }
     }
     setRequestedSubPage(null);
-  }, [requestedSubPage, setRequestedSubPage]);
+  }, [requestedSubPage, activeSettingsItemId, setRequestedSubPage, setActiveSettingsItemId]);
+
+  // Command-palette deep-link: top-level row ids open the matching sub-page
+  // directly; field ids inside a sub-page open that sub-page and leave the id
+  // set so SettingsDialog's scroll fallback can find the field after render.
+  useEffect(() => {
+    // An explicit requestedSubPage (e.g. OPDS close handler) wins over a stale
+    // palette item id that may still be sitting in the store.
+    if (requestedSubPage) return;
+    if (!activeSettingsItemId?.startsWith('settings.integrations.')) return;
+    if (activeSettingsItemId === 'settings.integrations.nas') {
+      setSubPage('nas');
+      setActiveSettingsItemId(null);
+      return;
+    }
+    if (activeSettingsItemId === 'settings.integrations.sync') {
+      setSubPage('webdav');
+      setActiveSettingsItemId(null);
+      return;
+    }
+    if (activeSettingsItemId === 'settings.integrations.catalogs') {
+      setSubPage('opds');
+      setActiveSettingsItemId(null);
+      return;
+    }
+    if (activeSettingsItemId.startsWith('settings.integrations.nas.')) {
+      setSubPage('nas');
+    } else if (activeSettingsItemId.startsWith('settings.integrations.webdav.')) {
+      setSubPage('webdav');
+    }
+  }, [activeSettingsItemId, requestedSubPage, setActiveSettingsItemId]);
 
   // Sub-page wrapper matches the list-view's `my-4 w-full` so the
   // SubPageHeader's "Integrations" label lands at the exact same Y position

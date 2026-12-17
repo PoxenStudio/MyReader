@@ -56,6 +56,10 @@ type TabConfig = {
   disabled?: boolean;
 };
 
+// Number of mounted SettingsDialog instances; used to ignore deferred
+// unmount cleanups after a remount (StrictMode) or an immediate reopen.
+let mountedSettingsDialogCount = 0;
+
 const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
   const _ = useTranslation();
   const { appService } = useEnv();
@@ -72,11 +76,15 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
     setActiveSettingsItemId,
     requestedPanel,
     setRequestedPanel,
+    setRequestedSubPage,
   } = useSettingsStore();
   const { open: openCommandPalette } = useCommandPalette();
 
   const handleOpenCommandPalette = () => {
     openCommandPalette();
+    setActiveSettingsItemId(null);
+    setRequestedPanel(null);
+    setRequestedSubPage(null);
     setSettingsDialogOpen(false);
   };
 
@@ -144,13 +152,52 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
     return 'Font' as SettingsPanelType;
   });
 
-  // Clear the deep-link request after the initial render has consumed it,
-  // so the next dialog open doesn't stick on the same panel. Effect runs
-  // once on mount; subsequent callers must call setRequestedPanel before
-  // opening the dialog again.
+  // One-shot panel request: honor it on mount (and if it changes while the
+  // dialog is already mounted), then consume it so later opens use
+  // lastConfigPanel. The active item id effect compares against this render's
+  // requestedPanel so an explicit request cannot be hijacked by a stale id.
   useEffect(() => {
-    if (requestedPanel) setRequestedPanel(null);
+    if (!requestedPanel) return;
+    if (tabConfig.some((tab) => tab.tab === requestedPanel)) {
+      if (requestedPanel !== activePanel) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- panel switch based on external navigation is intended
+        setActivePanel(requestedPanel as SettingsPanelType);
+      }
+      localStorage.setItem('lastConfigPanel', requestedPanel);
+    }
+    setRequestedPanel(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedPanel]);
+
+  // Clear one-shot deep-link state when the dialog really goes away. The
+  // cleanup is deferred because React StrictMode runs setup->cleanup->setup on
+  // mount in dev, and because a close may be followed by an immediate reopen;
+  // in both cases a mounted dialog owns the store state by the time the timer
+  // fires, so it is skipped.
+  useEffect(() => {
+    mountedSettingsDialogCount += 1;
+    return () => {
+      mountedSettingsDialogCount -= 1;
+      const state = useSettingsStore.getState();
+      const itemId = state.activeSettingsItemId;
+      const panel = state.requestedPanel;
+      const subPage = state.requestedSubPage;
+      // handleClose already cleared everything; avoid redundant store writes.
+      if (itemId === null && panel === null && subPage === null) return;
+      setTimeout(() => {
+        if (mountedSettingsDialogCount > 0) return;
+        const current = useSettingsStore.getState();
+        if (itemId !== null && current.activeSettingsItemId === itemId) {
+          current.setActiveSettingsItemId(null);
+        }
+        if (panel !== null && current.requestedPanel === panel) {
+          current.setRequestedPanel(null);
+        }
+        if (subPage !== null && current.requestedSubPage === subPage) {
+          current.setRequestedSubPage(null);
+        }
+      }, 0);
+    };
   }, []);
 
   const handleSetActivePanel = (tab: SettingsPanelType) => {
@@ -159,12 +206,19 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
     localStorage.setItem('lastConfigPanel', tab);
   };
 
-  // sync localStorage and fontPanelView when activePanel changes
+  // sync localStorage and fontPanelView when activePanel changes. The
+  // `settings.font.fonts` deep-link opens the Custom Fonts sub-page, so don't
+  // reset fontPanelView back to main-fonts while that navigation is in flight.
   const activePanelRef = useRef(activePanel);
+  const openFontSubpageRef = useRef(false);
   useEffect(() => {
     if (activePanelRef.current !== activePanel) {
       activePanelRef.current = activePanel;
-      setFontPanelView('main-fonts');
+      if (openFontSubpageRef.current) {
+        openFontSubpageRef.current = false;
+      } else {
+        setFontPanelView('main-fonts');
+      }
       localStorage.setItem('lastConfigPanel', activePanel);
     }
   }, [activePanel, setFontPanelView]);
@@ -195,6 +249,9 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
   };
 
   const handleClose = () => {
+    setActiveSettingsItemId(null);
+    setRequestedPanel(null);
+    setRequestedSubPage(null);
     setSettingsDialogOpen(false);
   };
 
@@ -204,28 +261,56 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
 
     // parse panel from item id (format: settings.panel.itemName)
     const parts = activeSettingsItemId.split('.');
-    if (parts.length >= 2) {
-      const panelMap: Record<string, SettingsPanelType> = {
-        font: 'Font',
-        layout: 'Layout',
-        theme: 'Theme',
-        control: 'Control',
-        tts: 'TTS',
-        language: 'Language',
-        ai: 'AI',
-        integrations: 'Integrations',
-        custom: 'Custom',
-      };
-      const panelKey = parts[1]?.toLowerCase();
-      const targetPanel = panelMap[panelKey || ''];
-      if (targetPanel && targetPanel !== activePanel) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- panel switch based on external navigation is intended
-        setActivePanel(targetPanel);
-      }
+    const panelMap: Record<string, SettingsPanelType> = {
+      font: 'Font',
+      layout: 'Layout',
+      theme: 'Theme',
+      color: 'Theme',
+      wordlens: 'Language',
+      control: 'Control',
+      tts: 'TTS',
+      language: 'Language',
+      ai: 'AI',
+      integrations: 'Integrations',
+      custom: 'Custom',
+    };
+    const panelKey = parts[1]?.toLowerCase();
+    const targetPanel = panelMap[panelKey || ''];
+
+    // A stale palette id (e.g. picked on a route where SettingsDialog never
+    // mounted) must not override an explicit panel request such as the OPDS
+    // close handler asking for Integrations.
+    if (requestedPanel && targetPanel && targetPanel !== requestedPanel) {
+      setActiveSettingsItemId(null);
+      return;
     }
 
-    // scroll to item after panel renders
-    const timeoutId = setTimeout(() => {
+    // "Manage Fonts" opens the Custom Fonts sub-page instead of scrolling to a
+    // row; open it here (not in FontPanel) so the dialog's own main-fonts
+    // resets cannot run after the child effect and undo it.
+    if (activeSettingsItemId === 'settings.font.fonts') {
+      openFontSubpageRef.current = true;
+      if (targetPanel && targetPanel !== activePanel) {
+        setActivePanel(targetPanel);
+      }
+      setFontPanelView('custom-fonts');
+      setActiveSettingsItemId(null);
+      return;
+    }
+
+    if (targetPanel && targetPanel !== activePanel) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- panel switch based on external navigation is intended
+      setActivePanel(targetPanel);
+    }
+
+    // Sub-pages (Word Lens, Integrations, WebDAV custom fields) render a tick
+    // after the parent mounts, so keep polling until the target exists or the
+    // deadline passes instead of relying on a single 100ms timeout.
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    const deadline = Date.now() + 1000;
+    const attempt = () => {
+      if (cancelled) return;
       const element = panelRef.current?.querySelector(
         `[data-setting-id="${activeSettingsItemId}"]`,
       );
@@ -233,15 +318,31 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
         element.scrollIntoView({ behavior: 'smooth', block: 'center' });
         element.classList.add('settings-highlight');
         setTimeout(() => element.classList.remove('settings-highlight'), 2000);
+        setActiveSettingsItemId(null);
+        return;
       }
-      setActiveSettingsItemId(null);
-    }, 100);
+      if (Date.now() < deadline) {
+        timerId = setTimeout(attempt, 50);
+      } else {
+        setActiveSettingsItemId(null);
+      }
+    };
+    timerId = setTimeout(attempt, 0);
 
-    return () => clearTimeout(timeoutId);
-  }, [activeSettingsItemId, activePanel, setActiveSettingsItemId]);
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [
+    activeSettingsItemId,
+    activePanel,
+    requestedPanel,
+    setActiveSettingsItemId,
+    setFontPanelView,
+  ]);
 
   useEffect(() => {
-    setFontPanelView('main-fonts');
+    if (!openFontSubpageRef.current) setFontPanelView('main-fonts');
 
     const container = tabsRef.current;
     if (!container) return;

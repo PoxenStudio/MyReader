@@ -410,10 +410,15 @@ const AIPanel: React.FC = () => {
           label={_('Enable AI Assistant')}
           checked={enabled}
           onChange={() => setEnabled(!enabled)}
+          data-setting-id='settings.ai.enableAssistant'
         />
       </BoxedList>
 
-      <BoxedList title={_('Provider')} className={disabledSection}>
+      <BoxedList
+        title={_('Provider')}
+        className={disabledSection}
+        data-setting-id='settings.ai.provider'
+      >
         <SettingsRow label={_('Ollama (Local)')} asLabel>
           <input
             type='radio'
@@ -447,12 +452,16 @@ const AIPanel: React.FC = () => {
       </BoxedList>
 
       {provider === 'ollama' && (
-        <BoxedList title={_('Ollama Configuration')} className={disabledSection}>
+        <BoxedList
+          title={_('Ollama Configuration')}
+          className={disabledSection}
+          data-setting-id={ollamaModels.length === 0 ? 'settings.ai.ollamaModel' : undefined}
+        >
           {/* Stacked-content rows: label-on-top, input below — used when the
               control is too wide to fit alongside the label (full-width text
               inputs, long selects). Custom <div> rather than <SettingsRow>
               since SettingsRow assumes label-left/control-right. */}
-          <div className='flex flex-col gap-2 py-3 pe-4'>
+          <div className='flex flex-col gap-2 py-3 pe-4' data-setting-id='settings.ai.ollamaUrl'>
             <div className='flex w-full items-center justify-between'>
               <SettingLabel>{_('Server URL')}</SettingLabel>
               <button
@@ -475,43 +484,57 @@ const AIPanel: React.FC = () => {
             />
           </div>
           {ollamaModels.length > 0 ? (
-            <>
-              <div className='flex flex-col gap-2 py-3 pe-4'>
-                <SettingLabel>{_('AI Model')}</SettingLabel>
-                <select
-                  className='select select-bordered select-sm bg-base-100 text-base-content w-full'
-                  value={ollamaModel}
-                  onChange={(e) => setOllamaModel(e.target.value)}
-                  disabled={!enabled}
-                >
-                  {ollamaModels.map((model) => (
-                    <option key={model} value={model}>
-                      {model}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className='flex flex-col gap-2 py-3 pe-4'>
-                <SettingLabel>{_('Embedding Model')}</SettingLabel>
-                <select
-                  className='select select-bordered select-sm bg-base-100 text-base-content w-full'
-                  value={ollamaEmbeddingModel}
-                  onChange={(e) => setOllamaEmbeddingModel(e.target.value)}
-                  disabled={!enabled}
-                >
-                  {ollamaModels.map((model) => (
-                    <option key={model} value={model}>
-                      {model}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </>
+            <div
+              className='flex flex-col gap-2 py-3 pe-4'
+              data-setting-id='settings.ai.ollamaModel'
+            >
+              <SettingLabel>{_('AI Model')}</SettingLabel>
+              <select
+                className='select select-bordered select-sm bg-base-100 text-base-content w-full'
+                value={ollamaModel}
+                onChange={(e) => setOllamaModel(e.target.value)}
+                disabled={!enabled}
+              >
+                {ollamaModels.map((model) => (
+                  <option key={model} value={model}>
+                    {model}
+                  </option>
+                ))}
+              </select>
+            </div>
           ) : !fetchingModels ? (
             <SettingsRow
               label={<span className='text-warning text-sm'>{_('No models detected')}</span>}
             />
           ) : null}
+          <div
+            className='flex flex-col gap-2 py-3 pe-4'
+            data-setting-id='settings.ai.ollamaEmbeddingModel'
+          >
+            <SettingLabel>{_('Embedding Model')}</SettingLabel>
+            {ollamaModels.length > 0 ? (
+              <select
+                className='select select-bordered select-sm bg-base-100 text-base-content w-full'
+                value={ollamaEmbeddingModel}
+                onChange={(e) => setOllamaEmbeddingModel(e.target.value)}
+                disabled={!enabled}
+              >
+                {ollamaModels.map((model) => (
+                  <option key={model} value={model}>
+                    {model}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type='text'
+                className='input input-bordered input-sm w-full'
+                value={ollamaEmbeddingModel}
+                onChange={(e) => setOllamaEmbeddingModel(e.target.value)}
+                disabled={!enabled}
+              />
+            )}
+          </div>
         </BoxedList>
       )}
 
@@ -522,8 +545,14 @@ const AIPanel: React.FC = () => {
             'Choose from a selection of high-quality, economical AI models. You can also bring your own model by selecting "Custom Model" below.',
           )}
           className={disabledSection}
+          data-setting-id={
+            selectedModel === CUSTOM_MODEL_VALUE ? undefined : 'settings.ai.customModelId'
+          }
         >
-          <div className='flex flex-col gap-2 pe-4 py-3'>
+          <div
+            className='flex flex-col gap-2 pe-4 py-3'
+            data-setting-id='settings.ai.gatewayApiKey'
+          >
             <div className='flex w-full items-center justify-between'>
               <SettingLabel>{_('API Key')}</SettingLabel>
               <a
@@ -544,7 +573,7 @@ const AIPanel: React.FC = () => {
               disabled={!enabled}
             />
           </div>
-          <div className='flex flex-col gap-2 pe-4 py-3'>
+          <div className='flex flex-col gap-2 pe-4 py-3' data-setting-id='settings.ai.gatewayModel'>
             <SettingLabel>{_('Model')}</SettingLabel>
             <select
               className='select select-bordered select-sm bg-base-100 text-base-content w-full'
@@ -562,7 +591,10 @@ const AIPanel: React.FC = () => {
           </div>
 
           {selectedModel === CUSTOM_MODEL_VALUE && (
-            <div className='flex flex-col gap-2 pe-4 py-3'>
+            <div
+              className='flex flex-col gap-2 pe-4 py-3'
+              data-setting-id='settings.ai.customModelId'
+            >
               <SettingLabel>{_('Custom Model ID')}</SettingLabel>
               <div className='flex w-full gap-2'>
                 <input
@@ -613,7 +645,10 @@ const AIPanel: React.FC = () => {
           className={disabledSection}
         >
           {/* API key */}
-          <div className='flex flex-col gap-2 pe-4 py-3'>
+          <div
+            className='flex flex-col gap-2 pe-4 py-3'
+            data-setting-id='settings.ai.openrouterApiKey'
+          >
             <div className='flex w-full items-center justify-between'>
               <SettingLabel>{_('API Key')}</SettingLabel>
               <a
@@ -637,7 +672,10 @@ const AIPanel: React.FC = () => {
           </div>
 
           {/* Base URL + refresh */}
-          <div className='flex flex-col gap-2 pe-4 py-3'>
+          <div
+            className='flex flex-col gap-2 pe-4 py-3'
+            data-setting-id='settings.ai.openrouterBaseUrl'
+          >
             <div className='flex w-full items-center justify-between'>
               <SettingLabel>{_('Base URL')}</SettingLabel>
               <button
@@ -665,7 +703,10 @@ const AIPanel: React.FC = () => {
           </div>
 
           {/* Model picker — populated from the endpoint's /models */}
-          <div className='flex flex-col gap-2 pe-4 py-3'>
+          <div
+            className='flex flex-col gap-2 pe-4 py-3'
+            data-setting-id='settings.ai.openrouterModel'
+          >
             <SettingLabel>{_('LLM Model')}</SettingLabel>
             {openrouterModels.length > 0 ? (
               <select
@@ -707,7 +748,10 @@ const AIPanel: React.FC = () => {
               selects share one list and the user picks the right one.
               Falls back to free text when the list isn't loaded yet, so
               the user can still type a known ID before refreshing. */}
-          <div className='flex flex-col gap-2 pe-4 py-3'>
+          <div
+            className='flex flex-col gap-2 pe-4 py-3'
+            data-setting-id='settings.ai.openrouterEmbeddingModel'
+          >
             <SettingLabel>{_('Embedding Model')}</SettingLabel>
             {openrouterModels.length > 0 ? (
               <select
@@ -745,6 +789,7 @@ const AIPanel: React.FC = () => {
       <BoxedList
         title={_('Reedy Retrieval (Beta)')}
         className={disabledSection}
+        data-setting-id='settings.ai.reedyRetrieval'
         description={
           isTauriAppPlatform()
             ? _(
@@ -757,6 +802,7 @@ const AIPanel: React.FC = () => {
           label={_('Use Reedy retrieval')}
           checked={reedyEnabled}
           disabled={!enabled || !isTauriAppPlatform()}
+          data-setting-id='settings.ai.reedyEnabled'
           onChange={() => {
             const next = !reedyEnabled;
             setReedyEnabled(next);
@@ -770,6 +816,7 @@ const AIPanel: React.FC = () => {
           label={_('Use agent runtime (experimental)')}
           checked={reedyAgentRuntime}
           disabled={!enabled || !reedyEnabled || !isTauriAppPlatform()}
+          data-setting-id='settings.ai.reedyAgentRuntime'
           onChange={() => {
             const next = !reedyAgentRuntime;
             setReedyAgentRuntime(next);
@@ -809,7 +856,11 @@ const AIPanel: React.FC = () => {
         </div>
       </BoxedList>
 
-      <BoxedList title={_('Connection')} className={disabledSection}>
+      <BoxedList
+        title={_('Connection')}
+        className={disabledSection}
+        data-setting-id='settings.ai.testConnection'
+      >
         <div className='flex min-h-14 items-center justify-between gap-3 pe-4'>
           <button
             className='btn btn-outline btn-sm'
