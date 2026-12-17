@@ -183,6 +183,7 @@ describe('TTSController', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(TTSUtils.getPreferredClient).mockReturnValue(null);
     mockView = createMockView();
     mockAppService = createMockAppService();
     controller = new TTSController(mockAppService, mockView, false);
@@ -317,6 +318,120 @@ describe('TTSController', () => {
       await c.init();
       expect(c.ttsNativeClient!.init).toHaveBeenCalled();
       expect(c.ttsNativeClient!.getAllVoices).toHaveBeenCalled();
+    });
+
+    test('prefers native without waiting on edge or web probes', async () => {
+      const androidService = createMockAppService(true);
+      const c = new TTSController(androidService, mockView);
+      c.ttsNativeClient!.name = 'native-tts';
+      vi.mocked(TTSUtils.getPreferredClient).mockReturnValue('native-tts');
+      vi.mocked(c.ttsEdgeClient.init).mockImplementation(() => new Promise(() => {}));
+      vi.mocked(c.ttsWebClient.init).mockImplementation(() => new Promise(() => {}));
+      vi.mocked(c.ttsNativeClient!.init).mockResolvedValue(true);
+      vi.mocked(c.ttsNativeClient!.getAllVoices).mockResolvedValue([
+        { id: 'native-v', name: 'Native Voice', lang: 'zh-CN' },
+      ]);
+
+      await c.init();
+
+      expect(c.ttsClient.name).toBe('native-tts');
+      expect(c.ttsNativeVoices).toEqual([{ id: 'native-v', name: 'Native Voice', lang: 'zh-CN' }]);
+      // Other engines are still probed in the background for the voice picker.
+      expect(c.ttsEdgeClient.init).toHaveBeenCalled();
+      expect(c.ttsWebClient.init).toHaveBeenCalled();
+    });
+
+    test('falls back to edge when preferred native engine fails to init', async () => {
+      const androidService = createMockAppService(true);
+      const c = new TTSController(androidService, mockView);
+      vi.mocked(TTSUtils.getPreferredClient).mockReturnValue('native');
+      vi.mocked(c.ttsNativeClient!.init).mockResolvedValue(false);
+      vi.mocked(c.ttsEdgeClient.init).mockResolvedValue(true);
+      vi.mocked(c.ttsWebClient.init).mockResolvedValue(true);
+
+      await c.init();
+
+      expect(c.ttsClient.name).toBe('edge');
+      expect(c.ttsNativeClient!.getAllVoices).not.toHaveBeenCalled();
+    });
+
+    test('falls back to edge when preferred native init rejects', async () => {
+      const androidService = createMockAppService(true);
+      const c = new TTSController(androidService, mockView);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.mocked(TTSUtils.getPreferredClient).mockReturnValue('native');
+      vi.mocked(c.ttsNativeClient!.init).mockRejectedValue(new Error('plugin error'));
+      vi.mocked(c.ttsEdgeClient.init).mockResolvedValue(true);
+      vi.mocked(c.ttsWebClient.init).mockResolvedValue(true);
+
+      await c.init();
+
+      expect(c.ttsClient.name).toBe('edge');
+      expect(c.ttsNativeClient!.getAllVoices).not.toHaveBeenCalled();
+    });
+
+    test('getVoices waits for background probes and sees late edge voices', async () => {
+      const androidService = createMockAppService(true);
+      const c = new TTSController(androidService, mockView);
+      vi.mocked(TTSUtils.getPreferredClient).mockReturnValue('native');
+      let resolveEdgeInit!: (ok: boolean) => void;
+      vi.mocked(c.ttsEdgeClient.init).mockImplementation(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveEdgeInit = resolve;
+          }),
+      );
+      vi.mocked(c.ttsWebClient.init).mockResolvedValue(true);
+      vi.mocked(c.ttsNativeClient!.init).mockResolvedValue(true);
+      vi.mocked(c.ttsNativeClient!.getAllVoices).mockResolvedValue([]);
+      const edgeGroup = {
+        id: 'edge-tts',
+        name: 'Edge TTS',
+        voices: [{ id: 'edge-v', name: 'Edge Voice', lang: 'en-US' }],
+      };
+      vi.mocked(c.ttsEdgeClient.getVoices).mockResolvedValue([edgeGroup]);
+
+      await c.init();
+      expect(c.ttsClient.name).toBe('native');
+
+      let voicesResolved = false;
+      const voicesPromise = c.getVoices('en').then((groups) => {
+        voicesResolved = true;
+        return groups;
+      });
+      await Promise.resolve();
+      expect(voicesResolved).toBe(false);
+      resolveEdgeInit(true);
+      const groups = await voicesPromise;
+      expect(voicesResolved).toBe(true);
+      expect(groups).toContainEqual(edgeGroup);
+      expect(c.ttsEdgeClient.getAllVoices).toHaveBeenCalled();
+    });
+
+    test('shuts down a background engine that finishes init after shutdown', async () => {
+      const androidService = createMockAppService(true);
+      const c = new TTSController(androidService, mockView);
+      vi.mocked(TTSUtils.getPreferredClient).mockReturnValue('native');
+      let resolveEdgeInit!: (ok: boolean) => void;
+      vi.mocked(c.ttsEdgeClient.init).mockImplementation(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveEdgeInit = (ok) => {
+              c.ttsEdgeClient.initialized = ok;
+              resolve(ok);
+            };
+          }),
+      );
+      vi.mocked(c.ttsWebClient.init).mockResolvedValue(false);
+      vi.mocked(c.ttsNativeClient!.init).mockResolvedValue(true);
+      vi.mocked(c.ttsNativeClient!.getAllVoices).mockResolvedValue([]);
+
+      await c.init();
+      await c.shutdown();
+      resolveEdgeInit(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(c.ttsEdgeClient.shutdown).toHaveBeenCalled();
     });
   });
 
@@ -487,14 +602,14 @@ describe('TTSController', () => {
       expect(controller.ttsWebClient.setPrimaryLang).toHaveBeenCalledWith('fr');
     });
 
-    test('skips uninitialised clients', async () => {
+    test('propagates language even to clients still initializing', async () => {
       controller.ttsEdgeClient.initialized = false;
       controller.ttsWebClient.initialized = false;
 
       await controller.setPrimaryLang('de');
 
-      expect(controller.ttsEdgeClient.setPrimaryLang).not.toHaveBeenCalled();
-      expect(controller.ttsWebClient.setPrimaryLang).not.toHaveBeenCalled();
+      expect(controller.ttsEdgeClient.setPrimaryLang).toHaveBeenCalledWith('de');
+      expect(controller.ttsWebClient.setPrimaryLang).toHaveBeenCalledWith('de');
     });
   });
 

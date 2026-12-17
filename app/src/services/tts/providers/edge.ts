@@ -12,6 +12,10 @@ import {
   SpeechSynthesisResult,
 } from './types';
 
+// The wss probe used to be unbounded: a blackholed TCP connection or a
+// connected socket the server never answers left init() pending forever.
+export const EDGE_TTS_INIT_TIMEOUT_MS = 5000;
+
 export class EdgeSpeechProvider implements SpeechProvider {
   readonly id = 'edge-tts';
   readonly label = 'Edge TTS';
@@ -26,17 +30,31 @@ export class EdgeSpeechProvider implements SpeechProvider {
   // protocol to probe with.
   async init(protocol: EDGE_TTS_PROTOCOL = 'wss'): Promise<boolean> {
     this.#tts = new EdgeSpeechTTS(protocol);
+    const controller = new AbortController();
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
     try {
-      await this.#tts.create({
-        lang: 'en',
-        text: 'test',
-        voice: 'en-US-AriaNeural',
-        rate: 1.0,
-        pitch: 1.0,
+      const probe = this.#tts.create(
+        {
+          lang: 'en',
+          text: 'test',
+          voice: 'en-US-AriaNeural',
+          rate: 1.0,
+          pitch: 1.0,
+        },
+        controller.signal,
+      );
+      const timeout = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          controller.abort();
+          reject(new Error(`Edge TTS init timed out after ${EDGE_TTS_INIT_TIMEOUT_MS}ms`));
+        }, EDGE_TTS_INIT_TIMEOUT_MS);
       });
+      await Promise.race([probe, timeout]);
       return true;
     } catch {
       return false;
+    } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
     }
   }
 

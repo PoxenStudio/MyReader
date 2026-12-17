@@ -4,7 +4,7 @@ vi.mock('@/utils/misc', () => ({
   getUserLocale: vi.fn((lang: string) => (lang === 'en' ? 'en-US' : lang)),
 }));
 
-import { WebSpeechClient } from '@/services/tts/WebSpeechClient';
+import { WEB_SPEECH_INIT_TIMEOUT_MS, WebSpeechClient } from '@/services/tts/WebSpeechClient';
 
 const makeVoice = (name: string, lang: string) =>
   ({
@@ -67,5 +67,39 @@ describe('WebSpeechClient getVoices', () => {
 
   test('does not support word boundaries (sentence highlight only)', () => {
     expect(client.getCapabilities().wordBoundaries).toBe(false);
+  });
+});
+
+describe('WebSpeechClient init', () => {
+  test('times out when voices never arrive', async () => {
+    vi.useFakeTimers();
+    try {
+      const synth = {
+        getVoices: () => [] as SpeechSynthesisVoice[],
+        onvoiceschanged: null as (() => void) | null,
+        cancel: vi.fn(),
+        pause: vi.fn(),
+        resume: vi.fn(),
+        speak: vi.fn(),
+      };
+      Object.defineProperty(window, 'speechSynthesis', {
+        value: synth,
+        configurable: true,
+      });
+      const client = new WebSpeechClient();
+      const pending = client.init();
+      let settled = false;
+      void pending.then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(WEB_SPEECH_INIT_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(synth.onvoiceschanged).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

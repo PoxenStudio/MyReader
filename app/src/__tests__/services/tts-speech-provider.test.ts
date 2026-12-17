@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   createAudioData: vi.fn(),
   create: vi.fn(),
   lastConstructedProtocol: '' as string,
+  lastAbortSignal: undefined as AbortSignal | undefined,
 }));
 
 vi.mock('@/libs/edgeTTS', async (importOriginal) => {
@@ -26,7 +27,7 @@ vi.mock('@/libs/edgeTTS', async (importOriginal) => {
   };
 });
 
-import { EdgeSpeechProvider } from '@/services/tts/providers/edge';
+import { EDGE_TTS_INIT_TIMEOUT_MS, EdgeSpeechProvider } from '@/services/tts/providers/edge';
 import { SpeechSynthesisPermanentError } from '@/services/tts/providers/types';
 
 describe('EdgeSpeechProvider', () => {
@@ -65,6 +66,42 @@ describe('EdgeSpeechProvider', () => {
     const provider = new EdgeSpeechProvider();
     await provider.init('https');
     expect(h.lastConstructedProtocol).toBe('https');
+  });
+
+  test('init times out when the transport probe never settles', async () => {
+    vi.useFakeTimers();
+    try {
+      h.create.mockImplementation((_payload, signal: AbortSignal | undefined) => {
+        h.lastAbortSignal = signal;
+        return new Promise(() => {});
+      });
+      const provider = new EdgeSpeechProvider();
+      const pending = provider.init();
+      let settled = false;
+      void pending.then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(EDGE_TTS_INIT_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      expect(h.lastAbortSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toBe(false);
+      expect(h.lastAbortSignal?.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('init clears its timeout when the probe settles', async () => {
+    vi.useFakeTimers();
+    try {
+      const provider = new EdgeSpeechProvider();
+      await expect(provider.init()).resolves.toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('synthesize always pins rate to 1.0 in the payload', async () => {
