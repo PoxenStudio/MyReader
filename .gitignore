@@ -62,3 +62,7 @@ result*
 
 .gradle
 workspace/
+artifacts/
+document/
+logs/
+test/
