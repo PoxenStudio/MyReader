@@ -33,7 +33,7 @@ minisign-verify = "0.2"
 log = "0.4"
 thiserror = "2"
 walkdir = "2"
-tokio = { version = "1", features = ["fs"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 futures-util = "0.3"
 futures = "0.3.31"
@@ -42,6 +42,7 @@ reqwest = { version = "0.12", default-features = false, features = [
   "json",
   "stream",
   "multipart",
+  "rustls-tls",
 ] }
 tauri = { version = "2", features = [ "protocol-asset", "unstable" ] }
 tauri-build = "2"
@@ -83,6 +84,10 @@ md-5 = "0.10"
 # (reqwest pulls it), so adding it explicitly costs nothing.
 percent-encoding = "2"
 
+# Loopback token generation for the audiobook stream server (used on every
+# target now; previously only the macOS traffic-light helper needed it).
+rand = "0.8"
+
 # Cover thumbnail generation (Q2). We decode the cover image extracted
 # from the EPUB and, when its long edge exceeds the library-grid size,
 # re-encode a smaller JPEG so the on-disk `cover.png` is suitable for
@@ -123,7 +128,6 @@ sentry = { version = "0.42", default-features = false, features = [
 tauri-plugin-sentry = { version = "0.5", default-features = false }
 
 [target."cfg(target_os = \"macos\")".dependencies]
-rand = "0.8"
 cocoa = "0.25"
 objc = "0.2.7"
 objc-foundation = "0.1.1"

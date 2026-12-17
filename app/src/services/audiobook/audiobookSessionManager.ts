@@ -23,7 +23,16 @@ import {
   type AudioTrack,
 } from './audiobookService';
 import { findActiveCueIndex, parseSubtitle, type SubtitleCue } from './audioSubtitle';
-import { resolveLocalPlaybackUrl } from './audiobookDownloader';
+import {
+  getLocalTrackPath,
+  physicalFilename,
+  resolveLocalPlaybackUrl,
+} from './audiobookDownloader';
+import {
+  ensureAudiobookStreamTransport,
+  invalidateAudiobookStreamTransport,
+  refreshAudiobookStreamAuth,
+} from './audiobookStream';
 import { audiobookMediaBridge } from './audiobookMediaBridge';
 import { isTauriAppPlatform } from '@/services/environment';
 import type { AppService } from '@/types/system';
@@ -59,6 +68,11 @@ export interface AudioElementLike extends EventTarget {
   duration: number;
   playbackRate: number;
   paused: boolean;
+  // Real elements always expose these; optional so the lightweight test fake
+  // can stay minimal. A dead/reloading element reports readyState 0 and/or a
+  // non-null error, and its currentTime is not trustworthy then.
+  readyState?: number;
+  error?: { code?: number } | null;
   play(): Promise<void> | void;
   pause(): void;
   load(): void;
@@ -93,6 +107,39 @@ const trackDuration = (track: AudioTrack, fallback: number): number =>
     ? track.end_time - track.start_time
     : fallback;
 
+const BLOB_FETCH_TIMEOUT_MS = 90000;
+
+const revokeBlobUrl = (url: string | null | undefined): void => {
+  if (!url?.startsWith('blob:')) return;
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    // Older engines may throw on an already-revoked URL.
+  }
+};
+
+/**
+ * Run a cancellable fallback download with a deadline. The AbortSignal makes
+ * the underlying fetch stop too; a timeout that left a 1 GB download running
+ * in the background would keep memory growing for a blob nobody uses.
+ */
+const withDeadline = async <T>(
+  task: (signal: AbortSignal) => Promise<T>,
+  ms: number,
+  message: string,
+): Promise<T> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await task(controller.signal);
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error(message);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 export class AudiobookSessionManager extends EventTarget {
   #createAudioElement: () => AudioElementLike;
   #fetchAudioDetail: (bookId: number) => Promise<AudioBookDetail>;
@@ -103,6 +150,11 @@ export class AudiobookSessionManager extends EventTarget {
   #audio: AudioElementLike | null = null;
   #session: AudiobookSession | null = null;
   #loadedUrl: string | null = null;
+  #loadedSrc: string | null = null;
+  // Last position observed while the element was healthy. A failed recovery
+  // reloads src (resetting currentTime to 0), so a later "play" must not
+  // resume from the reset value.
+  #lastKnownPosition: { trackIndex: number; currentTime: number } | null = null;
   #rate = 1;
   #saveTimer: ReturnType<typeof setInterval> | null = null;
   #openGeneration = 0;
@@ -113,6 +165,26 @@ export class AudiobookSessionManager extends EventTarget {
   #sleepTimer: ReturnType<typeof setTimeout> | null = null;
   #sleepTimeoutSec = 0;
   #sleepFiresAt = 0;
+  // Once the loopback URL has definitively failed on this device, stop
+  // retrying it for the rest of the playback session (reset by openBook).
+  #streamingDisabled = false;
+  // One mid-playback refresh retry per physical track file.
+  #streamErrorRetried = new Set<string>();
+  // Owner captured when the book was opened, so logout/account switch (which
+  // resets currentUserId before the async stop lands) still writes progress
+  // to the account that actually listened.
+  #progressOwnerId: string | number | null = null;
+  // Bumped by every #loadTrack/stop so a slow, superseded load cannot write
+  // src/currentTime/#loadedUrl after a newer load has taken over.
+  #loadGeneration = 0;
+  // Identifies the active recovery. A recovery that is superseded by a track
+  // switch must still clear its own flags (unlike generation-based cleanup,
+  // which would leave #handlingPlaybackError stuck forever).
+  #recoverySeq = 0;
+  #handlingPlaybackError = false;
+  #recovering = false;
+  #recoveryUserPaused = false;
+  #recoverySeekTo: number | null = null;
   // Set once from the library page root (see AudiobookPlayerSheet's mount)
   // so #loadTrack can prefer an already-downloaded local file over the
   // remote URL without every test needing to inject resolvePlaybackUrl.
@@ -125,6 +197,9 @@ export class AudiobookSessionManager extends EventTarget {
     this.#emitPlaybackState('paused');
     this.#savePosition();
   };
+  #onError = () => {
+    void this.#handlePlaybackError();
+  };
 
   constructor(deps: AudiobookSessionManagerDeps = {}) {
     super();
@@ -135,6 +210,19 @@ export class AudiobookSessionManager extends EventTarget {
     this.#fetchSubtitle =
       deps.fetchSubtitle ??
       (async (url) => {
+        // On Tauri the subtitle URL is a direct MyBooks URL; the webview's
+        // native fetch has no session cookie, so replay it via plugin-http.
+        if (isTauriAppPlatform()) {
+          const [{ fetch: tauriFetch }, { buildMyBooksCookieHeaders }] = await Promise.all([
+            import('@tauri-apps/plugin-http'),
+            import('@/services/mybooks/cookieHeaders'),
+          ]);
+          const res = await tauriFetch(url, {
+            headers: buildMyBooksCookieHeaders(url, { alwaysSession: true }),
+          });
+          if (!res.ok) throw new Error(`Failed to fetch subtitle: ${res.status}`);
+          return res.text();
+        }
         const res = await fetch(url, { credentials: 'include' });
         if (!res.ok) throw new Error(`Failed to fetch subtitle: ${res.status}`);
         return res.text();
@@ -186,17 +274,34 @@ export class AudiobookSessionManager extends EventTarget {
     audio.addEventListener('ended', this.#onEnded);
     audio.addEventListener('play', this.#onPlay);
     audio.addEventListener('pause', this.#onPause);
+    audio.addEventListener('error', this.#onError);
     this.#audio = audio;
     this.#loadedUrl = null;
+    this.#loadedSrc = null;
+    this.#lastKnownPosition = null;
+    this.#streamingDisabled = false;
+    this.#streamErrorRetried.clear();
 
     this.#session = { bookId, meta, tracks: detail.audios, currentTrackIndex: 0 };
+    this.#progressOwnerId = useMyBooksStatusStore.getState().currentUserId ?? 'guest';
 
     const saved = this.#readSavedProgress(bookId);
     const startIndex =
       saved && saved.trackIndex >= 0 && saved.trackIndex < detail.audios.length
         ? saved.trackIndex
         : 0;
-    await this.#loadTrack(startIndex, saved?.trackIndex === startIndex ? saved.currentTime : 0);
+    try {
+      await this.#loadTrack(startIndex, saved?.trackIndex === startIndex ? saved.currentTime : 0);
+    } catch (err) {
+      // A session that never loaded must not linger: otherwise a later stop()
+      // (opening another book, TTS taking over) would save track 0 / time 0
+      // over the user's real saved progress. Only tear down when this open is
+      // still the current one — a superseded open that finally fails must not
+      // kill the book the user switched to.
+      if (generation === this.#openGeneration) this.stop();
+      throw err;
+    }
+    if (generation !== this.#openGeneration) return;
 
     this.#emitSessionChanged();
     audiobookMediaBridge.bind(this);
@@ -210,11 +315,31 @@ export class AudiobookSessionManager extends EventTarget {
     void import('@/services/tts')
       .then(({ ttsSessionManager }) => ttsSessionManager.stopActive('audiobook'))
       .catch(() => {});
+    // A terminal playback error clears #loadedUrl (the element's src is dead).
+    // Treat play as "retry this track" instead of calling play() on a media
+    // element that can only reject.
+    const session = this.#session;
+    const track = session?.tracks[session.currentTrackIndex];
+    if (session && track && !this.#loadedUrl) {
+      const resume =
+        this.#lastKnownPosition?.trackIndex === session.currentTrackIndex
+          ? this.#lastKnownPosition.currentTime
+          : 0;
+      void this.#loadTrack(session.currentTrackIndex, resume)
+        .then(() => {
+          if (this.#session === session && session.tracks[session.currentTrackIndex] === track) {
+            this.play();
+          }
+        })
+        .catch(() => this.#emitPlaybackError('Failed to load audio track'));
+      return;
+    }
     void this.#audio.play();
     this.#startSaveTimer();
   }
 
   pause(): void {
+    if (this.#recovering) this.#recoveryUserPaused = true;
     this.#audio?.pause();
     this.#stopSaveTimer();
   }
@@ -234,29 +359,57 @@ export class AudiobookSessionManager extends EventTarget {
     }
     const wasPlaying = !!this.#audio && !this.#audio.paused;
     this.#savePosition();
-    void this.#loadTrack(index, 0).then(() => {
-      if (wasPlaying) this.play();
-    });
+    void this.#loadTrack(index, 0)
+      .then(() => {
+        if (wasPlaying && this.#session === session && session.currentTrackIndex === index) {
+          this.play();
+        }
+      })
+      .catch(() => {
+        // A load superseded by another track/book must not toast an error for
+        // a track the user has already left.
+        if (this.#session === session && session.currentTrackIndex === index) {
+          this.#emitPlaybackError('Failed to load audio track');
+        }
+      });
   }
 
   next(forcePlay = false): void {
     const session = this.#session;
     if (!session || session.currentTrackIndex >= session.tracks.length - 1) return;
     const wasPlaying = forcePlay || (!!this.#audio && !this.#audio.paused);
+    const target = session.currentTrackIndex + 1;
     this.#savePosition();
-    void this.#loadTrack(session.currentTrackIndex + 1, 0).then(() => {
-      if (wasPlaying) this.play();
-    });
+    void this.#loadTrack(target, 0)
+      .then(() => {
+        if (wasPlaying && this.#session === session && session.currentTrackIndex === target) {
+          this.play();
+        }
+      })
+      .catch(() => {
+        if (this.#session === session && session.currentTrackIndex === target) {
+          this.#emitPlaybackError('Failed to load audio track');
+        }
+      });
   }
 
   previous(): void {
     const session = this.#session;
     if (!session || session.currentTrackIndex <= 0) return;
     const wasPlaying = !!this.#audio && !this.#audio.paused;
+    const target = session.currentTrackIndex - 1;
     this.#savePosition();
-    void this.#loadTrack(session.currentTrackIndex - 1, 0).then(() => {
-      if (wasPlaying) this.play();
-    });
+    void this.#loadTrack(target, 0)
+      .then(() => {
+        if (wasPlaying && this.#session === session && session.currentTrackIndex === target) {
+          this.play();
+        }
+      })
+      .catch(() => {
+        if (this.#session === session && session.currentTrackIndex === target) {
+          this.#emitPlaybackError('Failed to load audio track');
+        }
+      });
   }
 
   seekTo(seconds: number): void {
@@ -268,6 +421,11 @@ export class AudiobookSessionManager extends EventTarget {
     const start = track.start_time ?? 0;
     const end = track.end_time ?? start + (audio.duration || Infinity);
     audio.currentTime = Math.min(Math.max(seconds + start, start), end);
+    this.#lastKnownPosition = {
+      trackIndex: session.currentTrackIndex,
+      currentTime: Math.max(0, audio.currentTime - start),
+    };
+    if (this.#recovering) this.#recoverySeekTo = audio.currentTime;
   }
 
   setRate(rate: number): void {
@@ -306,10 +464,20 @@ export class AudiobookSessionManager extends EventTarget {
   }
 
   stop(): void {
-    this.#openGeneration++; // invalidate any in-flight openBook
     this.#clearSleepTimer();
     this.#stopSaveTimer();
+    // Persist before the recovery flags are cleared. A recovery reloads src
+    // (resetting currentTime to 0); saving after the flags are gone would
+    // overwrite the user's real position with 0. While flags are still set
+    // #savePosition refuses, keeping the last good value.
     this.#savePosition();
+    this.#openGeneration++; // invalidate any in-flight openBook
+    this.#loadGeneration++; // invalidate any in-flight track load/recovery
+    this.#recoverySeq++; // a new recovery may start after this stop
+    this.#handlingPlaybackError = false;
+    this.#recovering = false;
+    this.#recoveryUserPaused = false;
+    this.#recoverySeekTo = null;
     const audio = this.#audio;
     if (audio) {
       audio.pause();
@@ -317,10 +485,16 @@ export class AudiobookSessionManager extends EventTarget {
       audio.removeEventListener('ended', this.#onEnded);
       audio.removeEventListener('play', this.#onPlay);
       audio.removeEventListener('pause', this.#onPause);
+      audio.removeEventListener('error', this.#onError);
     }
     this.#audio = null;
     this.#session = null;
     this.#loadedUrl = null;
+    this.#lastKnownPosition = null;
+    this.#releaseLoadedBlob();
+    this.#loadedSrc = null;
+    this.#streamErrorRetried.clear();
+    this.#progressOwnerId = null;
     this.#subtitleCues = [];
     this.#subtitleUrl = null;
     this.#subtitleGeneration++;
@@ -336,6 +510,7 @@ export class AudiobookSessionManager extends EventTarget {
     if (!session || !audio) return;
     const track = session.tracks[index];
     if (!track) return;
+    const loadGeneration = ++this.#loadGeneration;
     session.currentTrackIndex = index;
 
     const targetTime = initialTime + (track.start_time ?? 0);
@@ -343,45 +518,393 @@ export class AudiobookSessionManager extends EventTarget {
 
     if (sameFile) {
       audio.currentTime = targetTime;
-    } else {
-      const resolved =
-        (await this.#resolvePlaybackUrl?.(session.bookId, track)) ||
-        (this.#appService &&
-          (await resolveLocalPlaybackUrl(this.#appService, session.bookId, track)));
-      // A not-yet-downloaded track on Tauri can't be streamed directly:
-      // <audio src> in the webview has no access to tauriFetch's session
-      // cookie, so the MyBooks audio endpoint 401s. Fetch it through
-      // tauriFetch instead and play the resulting Blob.
-      const remoteUrl = resolveAudioTrackUrl(track.url);
-      const src =
-        resolved || (isTauriAppPlatform() ? await fetchRemoteAudioBlobUrl(remoteUrl) : remoteUrl);
-      audio.src = src;
-      this.#loadedUrl = track.url;
+      // A recovery may have called load() (which resets playbackRate) before
+      // being superseded by this same-file chapter switch.
       audio.playbackRate = this.#rate;
-      // Without an 'error' listener, a bad URL/CORS/network failure never
-      // fires 'loadedmetadata' and openBook() hangs forever with no visible
-      // failure — this is what makes tapping a book look like a no-op.
-      await new Promise<void>((resolve, reject) => {
-        const cleanup = () => {
-          audio.removeEventListener('loadedmetadata', onReady);
-          audio.removeEventListener('error', onError);
-        };
-        const onReady = () => {
-          cleanup();
-          audio.currentTime = targetTime;
-          resolve();
-        };
-        const onError = () => {
-          cleanup();
-          reject(new Error(`Failed to load audio: ${src}`));
-        };
-        audio.addEventListener('loadedmetadata', onReady);
-        audio.addEventListener('error', onError);
-        audio.load();
-      });
+      this.#lastKnownPosition = { trackIndex: index, currentTime: initialTime };
+    } else {
+      this.#loadedUrl = null;
+      // Priority: explicit test/override hook → loopback streaming (Tauri) →
+      // legacy local Blob / whole-file download. Streaming failures always
+      // have a final blob fallback: on platforms where the WebView refuses
+      // http://127.0.0.1 the old path must keep working.
+      const resolved = await this.#resolvePlaybackUrl?.(session.bookId, track);
+      if (
+        loadGeneration !== this.#loadGeneration ||
+        this.#session !== session ||
+        this.#audio !== audio
+      )
+        return;
+      const remoteUrl = resolveAudioTrackUrl(track.url);
+      const streamTransport =
+        !resolved && isTauriAppPlatform() && !this.#streamingDisabled
+          ? await ensureAudiobookStreamTransport(this.#appService)
+          : null;
+      if (
+        loadGeneration !== this.#loadGeneration ||
+        this.#session !== session ||
+        this.#audio !== audio
+      )
+        return;
+
+      const sources: string[] = [];
+      let isLoopback = false;
+      if (resolved) {
+        sources.push(resolved);
+      } else if (streamTransport) {
+        // Loopback server replays the session cookie and Range headers, so
+        // <audio> can seek and start playing before the file is fully sent.
+        const localPath = this.#appService
+          ? await getLocalTrackPath(this.#appService, session.bookId, track)
+          : null;
+        if (
+          loadGeneration !== this.#loadGeneration ||
+          this.#session !== session ||
+          this.#audio !== audio
+        )
+          return;
+        const streamed = streamTransport.remoteUrl(session.bookId, physicalFilename(track));
+        if (localPath) {
+          // Missing/renamed cache file: fall back to the same chapter over
+          // the remote route instead of failing playback.
+          sources.push(streamTransport.localUrl(localPath), streamed);
+        } else {
+          sources.push(streamed);
+        }
+        isLoopback = true;
+      } else {
+        const localBlob = this.#appService
+          ? await resolveLocalPlaybackUrl(this.#appService, session.bookId, track)
+          : null;
+        if (
+          loadGeneration !== this.#loadGeneration ||
+          this.#session !== session ||
+          this.#audio !== audio
+        ) {
+          // Superseded before the blob could be adopted: else it is never
+          // revoked and holds the whole chapter in memory.
+          revokeBlobUrl(localBlob);
+          return;
+        }
+        const blob =
+          localBlob ||
+          (isTauriAppPlatform()
+            ? await withDeadline(
+                (signal) => fetchRemoteAudioBlobUrl(remoteUrl, signal),
+                BLOB_FETCH_TIMEOUT_MS,
+                'Audio download timed out',
+              )
+            : remoteUrl);
+        if (
+          loadGeneration !== this.#loadGeneration ||
+          this.#session !== session ||
+          this.#audio !== audio
+        ) {
+          revokeBlobUrl(blob);
+          return;
+        }
+        sources.push(blob);
+      }
+
+      const trySource = async (url: string, timeoutMs: number): Promise<void> => {
+        this.#releaseLoadedBlob(url);
+        audio.src = url;
+        this.#loadedSrc = url;
+        try {
+          await this.#waitForMetadata(audio, timeoutMs);
+        } catch {
+          // Do not put the run-scoped token or absolute local path in logs.
+          // The MediaError code is the fastest way to tell a rejected URL
+          // (4 = SRC_NOT_SUPPORTED) from a network failure (2).
+          const code = audio.error?.code;
+          console.warn(
+            `[audiobook] source failed (${this.#describeSource(url)}${
+              code === undefined ? '' : `, media error ${code}`
+            })`,
+          );
+          throw new Error(`Failed to load audio from ${this.#describeSource(url)}`);
+        }
+        if (loadGeneration !== this.#loadGeneration) {
+          throw new Error('Audio load superseded');
+        }
+        audio.currentTime = targetTime;
+      };
+
+      let loaded = false;
+      for (const candidate of sources) {
+        try {
+          await trySource(candidate, isLoopback ? 10000 : 20000);
+          loaded = true;
+          break;
+        } catch {
+          // Try the next source (local → remote, or the single candidate).
+        }
+        if (
+          loadGeneration !== this.#loadGeneration ||
+          this.#session !== session ||
+          this.#audio !== audio
+        )
+          return;
+      }
+
+      if (!loaded && isLoopback) {
+        // Expired session / server restart: refresh the MyBooks session,
+        // replay the new cookie into the loopback server and retry once.
+        try {
+          const { refreshMyBooksSession } = await import('@/services/mybooks/sessionRefresh');
+          await refreshMyBooksSession().catch(() => false);
+          if (
+            loadGeneration !== this.#loadGeneration ||
+            this.#session !== session ||
+            this.#audio !== audio
+          )
+            return;
+          await refreshAudiobookStreamAuth();
+          if (
+            loadGeneration !== this.#loadGeneration ||
+            this.#session !== session ||
+            this.#audio !== audio
+          )
+            return;
+          await trySource(sources[sources.length - 1]!, 10000);
+          loaded = true;
+        } catch {
+          // Fall through to the legacy blob path below.
+        }
+      }
+      if (
+        loadGeneration !== this.#loadGeneration ||
+        this.#session !== session ||
+        this.#audio !== audio
+      )
+        return;
+
+      if (!loaded && isLoopback) {
+        // The WebView cannot load the loopback URL at all (ATS / cleartext /
+        // platform media policy), or the cached transport points at a server
+        // whose accept loop died. Forget the cache: the next openBook calls
+        // start again, which reuses a live server and rebuilds a dead one.
+        console.warn('[audiobook] loopback stream unusable; using whole-file blob fallback');
+        invalidateAudiobookStreamTransport();
+        // Stop retrying streaming for this playback session and replay through
+        // the legacy whole-file blob path.
+        this.#streamingDisabled = true;
+        try {
+          const blobSrc =
+            (this.#appService
+              ? await resolveLocalPlaybackUrl(this.#appService, session.bookId, track)
+              : null) ||
+            (isTauriAppPlatform()
+              ? await withDeadline(
+                  (signal) => fetchRemoteAudioBlobUrl(remoteUrl, signal),
+                  BLOB_FETCH_TIMEOUT_MS,
+                  'Audio download timed out',
+                )
+              : null);
+          if (
+            loadGeneration !== this.#loadGeneration ||
+            this.#session !== session ||
+            this.#audio !== audio
+          ) {
+            revokeBlobUrl(blobSrc);
+            return;
+          }
+          if (blobSrc) {
+            await trySource(blobSrc, 20000);
+            loaded = true;
+          }
+        } catch {
+          // Reported through the generic error below.
+        }
+      }
+      if (
+        loadGeneration !== this.#loadGeneration ||
+        this.#session !== session ||
+        this.#audio !== audio
+      )
+        return;
+
+      if (!loaded) {
+        this.#releaseLoadedBlob();
+        this.#loadedSrc = null;
+        throw new Error(`Failed to load audio from ${this.#describeSource(remoteUrl)}`);
+      }
+      this.#loadedUrl = track.url;
+      this.#lastKnownPosition = { trackIndex: index, currentTime: initialTime };
+      audio.playbackRate = this.#rate;
     }
     void this.#loadSubtitle(track.subtitle);
     this.dispatchEvent(new CustomEvent('session-changed', { detail: { active: true } }));
+  }
+
+  // Wait for either metadata or a terminal error, with a deadline so a hung
+  // upstream cannot leave openBook() pending forever.
+  #waitForMetadata(audio: AudioElementLike, timeoutMs = 20000): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout>;
+      const cleanup = () => {
+        clearTimeout(timer);
+        audio.removeEventListener('loadedmetadata', onReady);
+        audio.removeEventListener('error', onError);
+      };
+      const finish = (action: () => void) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        action();
+      };
+      const onReady = () => finish(resolve);
+      const onError = () => finish(() => reject(new Error('Audio element failed to load')));
+      timer = setTimeout(
+        () => finish(() => reject(new Error('Timed out waiting for audio metadata'))),
+        timeoutMs,
+      );
+      audio.addEventListener('loadedmetadata', onReady);
+      audio.addEventListener('error', onError);
+      audio.load();
+    });
+  }
+
+  // Log-safe description: the loopback URL carries a run-scoped token and
+  // local route URLs carry absolute paths. Only the origin is useful in an
+  // error message and safe to print.
+  #describeSource(url: string): string {
+    if (url.startsWith('blob:')) return 'local blob';
+    try {
+      return new URL(url).origin;
+    } catch {
+      return 'source';
+    }
+  }
+
+  #releaseLoadedBlob(nextUrl?: string): void {
+    const previous = this.#loadedSrc;
+    if (previous && previous !== nextUrl) revokeBlobUrl(previous);
+  }
+
+  // Mid-playback range request failed (session expired / loopback upstream
+  // error). Refresh the cookie, reload once at the current position, and
+  // finally fall back to the legacy blob path so a dead loopback route does
+  // not kill a playing session.
+  async #handlePlaybackError(): Promise<void> {
+    const session = this.#session;
+    const audio = this.#audio;
+    const src = this.#loadedSrc;
+    // #loadedUrl is only set after the initial load succeeded; errors during
+    // #loadTrack's own attempts are handled by its promise chain.
+    if (!session || !audio || !src || !this.#loadedUrl) return;
+    if (this.#handlingPlaybackError) return;
+    const track = session.tracks[session.currentTrackIndex];
+    if (!track) return;
+    const isLoopback = src.startsWith('http://127.0.0.1:');
+    const isWebProxy = src.startsWith('/api/mybooks/proxy/');
+    if (!isLoopback && !isWebProxy) {
+      this.#emitPlaybackError('Audio playback failed');
+      return;
+    }
+    const key = `${session.bookId}:${track.url}`;
+    if (this.#streamErrorRetried.has(key)) {
+      this.#emitPlaybackError('Audio playback failed after refresh');
+      return;
+    }
+    this.#streamErrorRetried.add(key);
+
+    this.#handlingPlaybackError = true;
+    this.#recovering = true;
+    this.#recoveryUserPaused = false;
+    this.#recoverySeekTo = null;
+    const recoveryId = ++this.#recoverySeq;
+    const generation = this.#loadGeneration;
+    const resumeAt = audio.currentTime;
+    const wasPlaying = !audio.paused;
+    const fresh = () =>
+      generation === this.#loadGeneration && this.#session === session && this.#audio === audio;
+    const applyResume = (position: number, play: boolean) => {
+      audio.currentTime = position;
+      // load() resets playbackRate to defaultPlaybackRate.
+      audio.playbackRate = this.#rate;
+      if (play) void audio.play();
+    };
+
+    try {
+      const { refreshMyBooksSession } = await import('@/services/mybooks/sessionRefresh');
+      await refreshMyBooksSession().catch(() => false);
+      if (!fresh()) return;
+      // The web proxy carries the browser cookie automatically; only the
+      // loopback server needs its in-memory cookie refreshed.
+      if (isLoopback) {
+        await refreshAudiobookStreamAuth();
+        if (!fresh()) return;
+      }
+      const position = this.#recoverySeekTo ?? resumeAt;
+      this.#releaseLoadedBlob(src);
+      audio.src = src;
+      await this.#waitForMetadata(audio, 10000);
+      if (!fresh()) return;
+      applyResume(position, wasPlaying && !this.#recoveryUserPaused);
+    } catch {
+      if (!fresh()) return;
+      // The loopback route is unusable for this device; remember that for
+      // later tracks and replay through the old blob path. Also drop the
+      // cached transport so the next book re-invokes start and can replace a
+      // server whose accept loop died.
+      this.#streamingDisabled = true;
+      if (isLoopback) invalidateAudiobookStreamTransport();
+      const position = this.#recoverySeekTo ?? resumeAt;
+      try {
+        const remoteUrl = resolveAudioTrackUrl(track.url);
+        const blobSrc =
+          (this.#appService
+            ? await resolveLocalPlaybackUrl(this.#appService, session.bookId, track)
+            : null) ||
+          (isTauriAppPlatform()
+            ? await withDeadline(
+                (signal) => fetchRemoteAudioBlobUrl(remoteUrl, signal),
+                BLOB_FETCH_TIMEOUT_MS,
+                'Audio download timed out',
+              )
+            : null);
+        if (!fresh()) {
+          revokeBlobUrl(blobSrc);
+          return;
+        }
+        if (blobSrc) {
+          this.#releaseLoadedBlob(blobSrc);
+          audio.src = blobSrc;
+          this.#loadedSrc = blobSrc;
+          await this.#waitForMetadata(audio, 20000);
+          if (!fresh()) return;
+          applyResume(position, wasPlaying && !this.#recoveryUserPaused);
+          return;
+        }
+      } catch {
+        if (!fresh()) return;
+      }
+      // The element is left on a dead src (currentTime was reset by the
+      // failed reload). Clear the "loaded" marker so the 5 s timer cannot
+      // persist 0 over the saved position and so selecting another chapter
+      // reloads instead of taking the same-file seek shortcut. play() treats
+      // a cleared #loadedUrl as "retry this track".
+      this.#loadedUrl = null;
+      this.#releaseLoadedBlob();
+      this.#loadedSrc = null;
+      this.#emitPlaybackError('Audio playback failed after refresh');
+    } finally {
+      // A newer recovery or stop owns the flags now. A merely superseded
+      // track load does not bump #recoverySeq, so this recovery still clears
+      // its own flags after the user switches tracks.
+      if (recoveryId === this.#recoverySeq) {
+        this.#handlingPlaybackError = false;
+        this.#recovering = false;
+        this.#recoveryUserPaused = false;
+        this.#recoverySeekTo = null;
+      }
+    }
+  }
+
+  #emitPlaybackError(message: string): void {
+    this.dispatchEvent(new CustomEvent('audiobook-playback-error', { detail: { message } }));
   }
 
   // Subtitle cues are keyed by the raw (unresolved) subtitle URL so the
@@ -420,6 +943,12 @@ export class AudiobookSessionManager extends EventTarget {
     const audio = this.#audio;
     if (!session || !audio) return;
     const track = session.tracks[session.currentTrackIndex];
+    if (track) {
+      this.#lastKnownPosition = {
+        trackIndex: session.currentTrackIndex,
+        currentTime: Math.max(0, audio.currentTime - (track.start_time ?? 0)),
+      };
+    }
     if (track?.end_time !== undefined && audio.currentTime >= track.end_time) {
       this.#handleTrackEnded();
     }
@@ -457,7 +986,7 @@ export class AudiobookSessionManager extends EventTarget {
   }
 
   #storageKey(bookId: number): string {
-    const uid = useMyBooksStatusStore.getState().currentUserId ?? 'guest';
+    const uid = this.#progressOwnerId ?? useMyBooksStatusStore.getState().currentUserId ?? 'guest';
     return `audiobook_progress_${uid}_${bookId}`;
   }
 
@@ -465,9 +994,20 @@ export class AudiobookSessionManager extends EventTarget {
     const session = this.#session;
     const audio = this.#audio;
     if (!session || !audio || typeof window === 'undefined') return;
+    // No successful load yet (or openBook failed): writing track 0 / time 0
+    // would overwrite a real saved position.
+    if (!this.#loadedUrl) return;
+    // Recovery reloads src, which resets currentTime to 0; the 5s timer or a
+    // pause event during that window must not persist the reset position.
+    if (this.#recovering || this.#handlingPlaybackError) return;
+    // Same reason, for elements that have already been reloaded by the time
+    // the flags clear (or were left dead by a terminal failure): no metadata
+    // or an error means currentTime is not a real position.
+    if (audio.error || audio.readyState === 0) return;
     const track = session.tracks[session.currentTrackIndex];
     if (!track) return;
     const currentTime = Math.max(0, audio.currentTime - (track.start_time ?? 0));
+    this.#lastKnownPosition = { trackIndex: session.currentTrackIndex, currentTime };
     const payload: SavedProgress = {
       trackIndex: session.currentTrackIndex,
       currentTime,

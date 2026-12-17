@@ -23,12 +23,16 @@ const AUDIOBOOKS_ROOT = 'audiobooks';
 export const audiobookDir = (bookId: number): string => `${AUDIOBOOKS_ROOT}/${bookId}`;
 
 export function physicalFilename(track: Pick<AudioTrack, 'url' | 'filename'>): string {
+  const path = track.url.split('?')[0] ?? '';
+  const last = path.split('/').pop();
+  if (!last) return track.filename;
   try {
-    const path = track.url.split('?')[0] ?? '';
-    const last = path.split('/').pop();
-    return last ? decodeURIComponent(last) : track.filename;
+    return decodeURIComponent(last);
   } catch {
-    return track.filename;
+    // Literal `%` in a legal filename (e.g. "100%_done.mp3") is not valid
+    // percent-encoding. The URL segment itself is already the on-disk name;
+    // falling back to track.filename would drop its extension.
+    return last;
   }
 }
 
@@ -121,11 +125,27 @@ export async function getAllLocalAudiobooks(
   return Array.from(totals.entries()).map(([bookId, sizeBytes]) => ({ bookId, sizeBytes }));
 }
 
+// Absolute path of an already-downloaded track. The Tauri loopback server
+// (audiobookStream.ts) streams this from disk with Range support, so large
+// files never enter the JS heap. Returns null when the file is absent.
+export async function getLocalTrackPath(
+  appService: AppService,
+  bookId: number,
+  track: AudioTrack,
+): Promise<string | null> {
+  const path = `${audiobookDir(bookId)}/${physicalFilename(track)}`;
+  try {
+    if (!(await appService.exists(path, 'Books'))) return null;
+    return await appService.resolveFilePath(path, 'Books');
+  } catch {
+    return null;
+  }
+}
+
 // Local-first playback source for AudiobookSessionManager's
-// `resolvePlaybackUrl` hook. Reads the whole file into memory as a Blob URL
-// — an acceptable trade-off for v1 (chapter files are at most tens of MB); a
-// streaming file:// URL (Tauri's convertFileSrc) would avoid the full read
-// but needs a new AppService method, left as a follow-up.
+// `resolvePlaybackUrl` hook on platforms without the loopback server (web).
+// Reads the whole file into memory as a Blob URL; Tauri callers should prefer
+// getLocalTrackPath + audiobookStream instead.
 export async function resolveLocalPlaybackUrl(
   appService: AppService,
   bookId: number,

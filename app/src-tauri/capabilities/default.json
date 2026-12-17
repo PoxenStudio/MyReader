@@ -215,6 +215,9 @@
     "allow-update-book-presence",
     "allow-clear-book-presence",
     "allow-clip-url",
+    "allow-audiobook-stream-start",
+    "allow-audiobook-stream-update-auth",
+    "allow-audiobook-stream-stop",
     "allow-spawn-fresh-browser",
     "allow-verify-update-signature",
     "allow-install-nightly-update"

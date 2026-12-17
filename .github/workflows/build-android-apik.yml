@@ -77,11 +77,9 @@ jobs:
           cd app/
           rm -rf src-tauri/gen/android
           pnpm tauri android init
-          # Reapply the native-bridge store flavor resolution required by the
-          # generated Android project, as in release.yml.
-          sed -i '/defaultConfig {/a\        missingDimensionStrategy("store", "foss", "googleplay")' src-tauri/gen/android/app/build.gradle.kts
-          # Allow user-configured plain-HTTP servers in release builds.
-          sed -i '0,/manifestPlaceholders\["usesCleartextTraffic"\] = "false"/s//manifestPlaceholders["usesCleartextTraffic"] = "true"/' src-tauri/gen/android/app/build.gradle.kts
+          # Reapply the store flavor strategy and cleartext allowance required
+          # by the generated Android project (shared with release.yml).
+          pnpm android:prepare
           pnpm tauri icon ../data/icons/icon-manifest.json
           git checkout .
 

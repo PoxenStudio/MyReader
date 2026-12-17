@@ -629,7 +629,7 @@ fn file_to_body(channel: Channel<ProgressPayload>, file: File, file_len: u64) ->
 }
 
 #[cfg(test)]
-mod tests {
+mod tests_paths {
     use super::{has_disallowed_components, is_within_app_storage};
 
     #[test]
