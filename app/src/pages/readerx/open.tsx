@@ -79,6 +79,9 @@ const ReaderEmbedOpen = () => {
     const title = (
       Array.isArray(router.query['title']) ? router.query['title'][0] : router.query['title']
     ) as string | undefined;
+    const author = (
+      Array.isArray(router.query['author']) ? router.query['author'][0] : router.query['author']
+    ) as string | undefined;
     const returnUrl =
       ((Array.isArray(router.query['returnUrl'])
         ? router.query['returnUrl'][0]
@@ -124,7 +127,7 @@ const ReaderEmbedOpen = () => {
           login(sessionToken, mockUser, host);
         }
 
-        const book = await ensureMyBooksBookLocal({ bookId, format, title, appService });
+        const book = await ensureMyBooksBookLocal({ bookId, format, title, author, appService });
         setEmbedReturnUrl(book.hash, returnUrl);
 
         const queryParams = cfi ? `cfi=${encodeURIComponent(cfi)}` : undefined;

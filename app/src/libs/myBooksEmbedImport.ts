@@ -41,6 +41,7 @@ interface EnsureMyBooksBookLocalArgs {
   bookId: number;
   format?: string | null;
   title?: string | null;
+  author?: string | null;
   appService: AppService;
   onProgress?: ProgressHandler;
 }
@@ -104,10 +105,19 @@ const applyCloudMetadata = async (book: Book, bookId: number): Promise<void> => 
 // applyCloudMetadata so it wins over both the placeholder and the detail
 // endpoint's title, and mirror it into metadata.title for the reader's own
 // "prefer cloud title" rule (readerStore).
-const applyTitleOverride = (book: Book, title?: string | null): void => {
-  if (!title) return;
-  book.title = title;
-  book.metadata = book.metadata ? { ...book.metadata, title } : { title, author: '', language: '' };
+const applyTitleOverride = (book: Book, title?: string | null, author?: string | null): void => {
+  if (title) book.title = title;
+  if (author) book.author = author;
+  else if (!book.author && typeof book.metadata?.author === 'string') {
+    book.author = book.metadata.author;
+  }
+  if (!title && !author) return;
+  const base = book.metadata ?? { title: book.title, author: book.author ?? '', language: '' };
+  book.metadata = {
+    ...base,
+    ...(title ? { title } : {}),
+    ...(author ? { author } : {}),
+  };
 };
 
 /**
@@ -121,6 +131,7 @@ export const ensureMyBooksBookLocal = async ({
   bookId,
   format,
   title,
+  author,
   appService,
   onProgress,
 }: EnsureMyBooksBookLocalArgs): Promise<Book> => {
@@ -160,8 +171,8 @@ export const ensureMyBooksBookLocal = async ({
       if (await isLocalCopyFormatValid(appService, existing, resolvedFormat)) {
         // Still refresh the title: it may have been renamed in MyBooks since
         // the bytes were downloaded.
-        if (title && existing.title !== title) {
-          applyTitleOverride(existing, title);
+        if ((title && existing.title !== title) || (author && existing.author !== author)) {
+          applyTitleOverride(existing, title, author);
           existing.updatedAt = Date.now();
           await persistLibrary();
         }
@@ -186,7 +197,7 @@ export const ensureMyBooksBookLocal = async ({
         existing.coverImageUrl = buildCoverUrl(bookId);
         existing.originCoverUrl = existing.coverImageUrl;
         await applyCloudMetadata(existing, bookId);
-        applyTitleOverride(existing, title);
+        applyTitleOverride(existing, title, author);
         existing.updatedAt = Date.now();
         useLibraryStore.getState().setLibrary(library);
         // Also persist (metadata only — saveLibraryBooks never writes the
@@ -222,7 +233,7 @@ export const ensureMyBooksBookLocal = async ({
         originCoverUrl: buildCoverUrl(bookId),
       };
       await applyCloudMetadata(book, bookId);
-      applyTitleOverride(book, title);
+      applyTitleOverride(book, title, author);
       library.push(book);
       useLibraryStore.getState().setLibrary(library);
       // Persisted for the same reason as the `existing` branch above — the
@@ -241,7 +252,7 @@ export const ensureMyBooksBookLocal = async ({
   }
 
   const stub = convertMyBooksToLocalBook(cloudBook);
-  applyTitleOverride(stub, title);
+  applyTitleOverride(stub, title, author);
   const finalFormat = resolvedFormat ?? stub.format;
   const hash = buildCloudBookHash(bookId, finalFormat);
 
