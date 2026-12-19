@@ -409,7 +409,10 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
         // in and it also lands in metadata via the book-detail endpoint.
         const cloudTitle = book.metadata?.title;
         book.title = cloudTitle ? formatTitle(cloudTitle) : book.sourceTitle;
-        if (bookDoc.metadata.author) {
+        const cloudAuthor = book.metadata?.author;
+        if (cloudAuthor) {
+          book.author = formatAuthors(cloudAuthor, book.metadata?.language);
+        } else if (bookDoc.metadata.author) {
           book.author = formatAuthors(bookDoc.metadata.author, bookDoc.metadata.language);
         }
       }

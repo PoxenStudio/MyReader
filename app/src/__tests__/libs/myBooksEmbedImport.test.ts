@@ -293,6 +293,67 @@ describe('ensureMyBooksBookLocal', () => {
       expect(appService.saveLibraryBooks).toHaveBeenCalled();
     });
 
+    test('author passed by MyBooks wins over the detail author when non-empty', async () => {
+      vi.spyOn(global, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
+      getBookDetail.mockResolvedValue(makeCloudBook({ author: 'Detail Author' }));
+      const appService = makeAppService({ isBookAvailable: vi.fn().mockResolvedValue(false) });
+
+      const result = await ensureMyBooksBookLocal({
+        bookId: 42,
+        format: 'pdf',
+        author: '用户设置作者',
+        appService,
+      });
+
+      expect(result.author).toBe('用户设置作者');
+      expect(result.metadata?.author).toBe('用户设置作者');
+    });
+
+    test('empty author param keeps the detail author', async () => {
+      vi.spyOn(global, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
+      getBookDetail.mockResolvedValue(makeCloudBook({ author: 'Detail Author' }));
+      const appService = makeAppService({ isBookAvailable: vi.fn().mockResolvedValue(false) });
+
+      const result = await ensureMyBooksBookLocal({
+        bookId: 42,
+        format: 'pdf',
+        author: '',
+        appService,
+      });
+
+      expect(result.author).toBe('Detail Author');
+      expect(result.metadata?.author).toBe('Detail Author');
+    });
+
+    test('author passed by MyBooks also refreshes an existing streamed entry', async () => {
+      vi.spyOn(global, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
+      getBookDetail.mockResolvedValue(makeCloudBook({ author: 'Detail Author' }));
+      const hash = buildCloudBookHash(42, 'PDF');
+      const localBook: Book = {
+        hash,
+        format: 'PDF',
+        title: 'Book 42',
+        author: 'Old Author',
+        createdAt: 1000,
+        updatedAt: 1000,
+      };
+      useLibraryStore.getState().setLibrary([localBook]);
+
+      const appService = makeAppService({ isBookAvailable: vi.fn().mockResolvedValue(false) });
+
+      const result = await ensureMyBooksBookLocal({
+        bookId: 42,
+        format: 'pdf',
+        author: '用户设置作者',
+        appService,
+      });
+
+      expect(result).toBe(localBook);
+      expect(result.author).toBe('用户设置作者');
+      expect(result.metadata?.author).toBe('用户设置作者');
+      expect(appService.saveLibraryBooks).toHaveBeenCalled();
+    });
+
     test('fb2 streams like epub/pdf: EMBED_FORMATS resolves it and the local-file url carries format=fb2', async () => {
       const fetchSpy = vi
         .spyOn(global, 'fetch')
