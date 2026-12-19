@@ -1904,6 +1904,9 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           isCloudLibrary={source === 'cloud'}
           isDrawerOpen={isDrawerOpen}
           onToggleDrawer={() => setIsDrawerOpen((prev) => !prev)}
+          onSearchActive={() => {
+            if (!isDesktop && isDrawerOpen) setIsDrawerOpen(false);
+          }}
           onImportBooksFromFiles={handleImportBooksFromFiles}
           onImportBooksFromDirectory={
             appService?.canReadExternalDir ? handleImportBooksFromDirectory : undefined

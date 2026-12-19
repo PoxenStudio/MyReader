@@ -148,4 +148,37 @@ describe('LibraryHeader mobile search', () => {
     fireEvent.click(screen.getByLabelText('Search Books'));
     expect(screen.queryByText('My Favorites')).toBeNull();
   });
+
+  it('notifies when search is activated by opening the search box or typing', () => {
+    const onSearchActive = vi.fn();
+    render(
+      <LibraryHeader
+        isSelectMode={false}
+        isSelectAll={false}
+        isCloudLibrary={false}
+        isDrawerOpen={true}
+        onImportBooksFromFiles={noop}
+        onOpenCatalogManager={noop}
+        onOpenFeeds={noop}
+        onToggleSelectMode={noop}
+        onSelectAll={noop}
+        onDeselectAll={noop}
+        onToggleDrawer={noop}
+        onSearchActive={onSearchActive}
+      />,
+    );
+
+    fireEvent.click(screen.getByLabelText('Search Books'));
+    expect(onSearchActive).toHaveBeenCalled();
+
+    onSearchActive.mockClear();
+    fireEvent.change(screen.getByPlaceholderText('Search Books...'), {
+      target: { value: 'foo' },
+    });
+    expect(onSearchActive).toHaveBeenCalledTimes(1);
+
+    onSearchActive.mockClear();
+    fireEvent.click(screen.getByLabelText('Search Books'));
+    expect(onSearchActive).not.toHaveBeenCalled();
+  });
 });

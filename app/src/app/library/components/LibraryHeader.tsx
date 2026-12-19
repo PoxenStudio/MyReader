@@ -71,6 +71,7 @@ interface LibraryHeaderProps {
   onSelectAll: () => void;
   onDeselectAll: () => void;
   onToggleDrawer: () => void;
+  onSearchActive?: () => void;
 }
 
 const LibraryHeader: React.FC<LibraryHeaderProps> = ({
@@ -87,6 +88,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
   onSelectAll,
   onDeselectAll,
   onToggleDrawer,
+  onSearchActive,
 }) => {
   const _ = useTranslation();
   const router = useRouter();
@@ -220,6 +222,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newQuery = e.target.value;
     setSearchQuery(newQuery);
+    onSearchActive?.();
     debouncedUpdateQueryParam(newQuery);
   };
 
@@ -389,6 +392,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
                   value={searchQuery}
                   placeholder={searchPlaceholder}
                   onChange={handleSearchChange}
+                  onFocus={onSearchActive}
                   spellCheck='false'
                   className={clsx(
                     'search-input input h-9 w-full rounded-full pr-[30%] ps-36 sm:h-7',
@@ -471,7 +475,11 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
           <div className='flex h-full items-center gap-x-2 sm:gap-x-4'>
             {isMobile && !isStatsView && (
               <button
-                onClick={() => setShowMobileSearch((prev) => !prev)}
+                onClick={() => {
+                  const next = !showMobileSearch;
+                  setShowMobileSearch(next);
+                  if (next) onSearchActive?.();
+                }}
                 aria-label={_('Search Books')}
                 title={_('Search Books')}
                 aria-pressed={showMobileSearch}
@@ -603,6 +611,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
               value={searchQuery}
               placeholder={searchPlaceholder}
               onChange={handleSearchChange}
+              onFocus={onSearchActive}
               spellCheck='false'
               autoFocus
               className={clsx(
