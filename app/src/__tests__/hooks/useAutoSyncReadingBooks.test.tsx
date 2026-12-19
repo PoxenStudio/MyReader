@@ -64,6 +64,12 @@ vi.mock('@/utils/bookConverter', () => ({
       createdAt: 0,
       updatedAt: 0,
     })),
+  getCloudBookLastReadTime: (cloudBook: { state?: { read_date?: string | null } }) => {
+    const readDate = cloudBook.state?.read_date;
+    if (!readDate) return undefined;
+    const time = new Date(readDate).getTime();
+    return Number.isNaN(time) ? undefined : time;
+  },
   hasLocalCopy: (
     cloudBook: { title: string; author: string },
     localBooks: Array<{ storageType?: string; title: string; author: string }>,
@@ -225,6 +231,22 @@ describe('useAutoSyncReadingBooks', () => {
     expect(queueDownloads).toHaveBeenCalledTimes(1);
     const [queuedBooks] = queueDownloads.mock.calls[0]!;
     expect(queuedBooks).toHaveLength(3);
+  });
+
+  test('orders synced reading books by last read time descending', async () => {
+    getBooksByType.mockResolvedValue({
+      books: [
+        { id: 1, title: 'Older', author: 'Author A', state: { read_date: '2026-05-01T10:00:00' } },
+        { id: 2, title: 'Newest', author: 'Author B', state: { read_date: '2026-05-10T10:00:00' } },
+        { id: 3, title: 'Middle', author: 'Author C', state: { read_date: '2026-05-05T10:00:00' } },
+      ],
+      total: 3,
+    });
+
+    renderHook(() => useAutoSyncReadingBooks());
+    await settle();
+
+    expect(mockLibrary.current.map((b) => b.title)).toEqual(['Newest', 'Middle', 'Older']);
   });
 
   test('a forced manual sync bypasses a disabled autoSyncReadingBooks setting', async () => {

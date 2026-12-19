@@ -106,6 +106,16 @@ function buildDirectCoverUrl(host: string, path: string): string {
 }
 
 /**
+ * 获取 MyBooks 书籍的最后阅读时间戳（毫秒），无效或缺失时返回 undefined
+ */
+export function getCloudBookLastReadTime(cloudBook: MyBooksBook): number | undefined {
+  const readDate = cloudBook.state?.read_date;
+  if (!readDate) return undefined;
+  const time = new Date(readDate).getTime();
+  return Number.isNaN(time) ? undefined : time;
+}
+
+/**
  * 将 MyBooksBook 转换为本地 Book 类型
  * @param cloudBook - MyReader API 返回的书籍对象
  * @returns 本地 Book 类型对象
@@ -170,9 +180,9 @@ export function convertMyBooksToLocalBook(cloudBook: MyBooksBook): Book {
     metadata: buildMetadataFromCloudBook(cloudBook),
     // MyBooks 评分（0-10），0 表示未评分
     rating: cloudBook.rating || undefined,
-    // 使用当前时间作为创建和更新时间
+    // 创建时间用当前时间；更新时间优先取最后阅读时间，让本地「Date Read」排序与 MyBooks 一致
     createdAt: now,
-    updatedAt: now,
+    updatedAt: getCloudBookLastReadTime(cloudBook) ?? now,
     // 阅读状态
     readingStatus: mapReadingStatus(cloudBook.state?.read_state || 0),
     // 存储类型：云端书籍
