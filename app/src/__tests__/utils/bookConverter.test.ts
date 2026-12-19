@@ -55,6 +55,48 @@ function createMyBooksBook(overrides: Partial<MyBooksBook> = {}): MyBooksBook {
   };
 }
 
+describe('convertMyBooksToLocalBook updatedAt', () => {
+  test('uses state.read_date as updatedAt when present', () => {
+    const readDate = '2026-05-11T10:00:00';
+    const book = convertMyBooksToLocalBook(
+      createMyBooksBook({
+        state: {
+          favorite: 0,
+          favorite_date: null,
+          wants: 0,
+          wants_date: null,
+          read_state: 1,
+          read_date: readDate,
+          online_read: 0,
+          download: 0,
+        },
+      }),
+    );
+    expect(book.updatedAt).toBe(new Date(readDate).getTime());
+  });
+
+  test('falls back to current time when read_date is missing or invalid', () => {
+    const before = Date.now();
+    const missing = convertMyBooksToLocalBook(createMyBooksBook());
+    const invalid = convertMyBooksToLocalBook(
+      createMyBooksBook({
+        state: {
+          favorite: 0,
+          favorite_date: null,
+          wants: 0,
+          wants_date: null,
+          read_state: 1,
+          read_date: 'not-a-date',
+          online_read: 0,
+          download: 0,
+        },
+      }),
+    );
+    expect(missing.updatedAt).toBeGreaterThanOrEqual(before);
+    expect(invalid.updatedAt).toBeGreaterThanOrEqual(before);
+  });
+});
+
 describe('getPrimaryFormat priority via convertMyBooksToLocalBook', () => {
   test('prefers epub over azw3, mobi, pdf, txt', () => {
     const cloudBook = createMyBooksBook({

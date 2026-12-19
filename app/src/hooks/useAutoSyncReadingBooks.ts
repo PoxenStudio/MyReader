@@ -5,7 +5,11 @@ import { useLibraryStore } from '@/store/libraryStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { getBooksByType } from '@/services/mybooksService';
 import { transferManager } from '@/services/transferManager';
-import { convertMyBooksToLocalBooks, hasLocalCopy } from '@/utils/bookConverter';
+import {
+  convertMyBooksToLocalBooks,
+  getCloudBookLastReadTime,
+  hasLocalCopy,
+} from '@/utils/bookConverter';
 import { eventDispatcher } from '@/utils/event';
 import { Book } from '@/types/book';
 
@@ -40,7 +44,10 @@ export function useAutoSyncReadingBooks() {
         const { books: cloudReadingBooks } = await getBooksByType('reading', 1, 100);
         if (cloudReadingBooks.length === 0) return;
 
-        const readingBooks = convertMyBooksToLocalBooks(cloudReadingBooks);
+        const sortedCloudReadingBooks = [...cloudReadingBooks].sort(
+          (a, b) => (getCloudBookLastReadTime(b) ?? 0) - (getCloudBookLastReadTime(a) ?? 0),
+        );
+        const readingBooks = convertMyBooksToLocalBooks(sortedCloudReadingBooks);
         const currentLibrary = useLibraryStore.getState().library;
         const existingByHash = new Map(currentLibrary.map((b) => [b.hash, b]));
 
