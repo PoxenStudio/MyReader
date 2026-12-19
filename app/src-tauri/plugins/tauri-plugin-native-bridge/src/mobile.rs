@@ -394,55 +394,17 @@ impl<R: Runtime> NativeBridge<R> {
     }
 }
 
-/// Android-only: attach/detach the NAS popup's floating native close button
-/// — see the doc comment on `AttachNasCloseButtonRequest`.
+/// Android-only: open the NAS remote-login page in a dedicated native
+/// activity and wait for it to close, returning cookies captured from every
+/// host visited during the login flow.
 #[cfg(target_os = "android")]
 impl<R: Runtime> NativeBridge<R> {
-    pub fn attach_nas_close_button(&self, payload: AttachNasCloseButtonRequest) -> crate::Result<()> {
-        self.0
-            .run_mobile_plugin("attach_nas_close_button", payload)
-            .map_err(Into::into)
-    }
-
-    pub fn detach_nas_close_button(&self) -> crate::Result<()> {
-        self.0
-            .run_mobile_plugin("detach_nas_close_button", ())
-            .map_err(Into::into)
-    }
-}
-
-/// Android-only: `wry`'s `cookies_for_url` is unimplemented on Android (always
-/// returns empty), so we read Android's app-wide `android.webkit.CookieManager`
-/// instead — see the doc comment on the top-level `get_webview_cookies` command.
-#[cfg(target_os = "android")]
-impl<R: Runtime> NativeBridge<R> {
-    pub fn get_webview_cookies_android(
+    pub fn open_nas_login(
         &self,
-        payload: GetWebviewCookiesRequest,
-    ) -> crate::Result<GetWebviewCookiesResponse> {
-        // `CookieManager.getCookie(url)` has no per-cookie `Domain` API, so
-        // we can't tell host-only cookies from domain cookies like desktop
-        // does. Tagging every entry with `domain: Some(login_host)` keeps
-        // the old (pre-domain-aware) behavior on this platform: replay to
-        // the login host and any of its subdomains, rather than risk
-        // dropping cookies a stricter host-only interpretation would exclude.
-        let login_host = tauri::Url::parse(&payload.url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_string));
-        let raw: RawCookieHeaderResponse =
-            self.0.run_mobile_plugin("get_webview_cookies", payload)?;
-        let cookies = raw
-            .cookie_header
-            .split(';')
-            .filter_map(|pair| {
-                let (name, value) = pair.trim().split_once('=')?;
-                Some(NasCookieEntry {
-                    name: name.to_string(),
-                    value: value.to_string(),
-                    domain: login_host.clone(),
-                })
-            })
-            .collect();
-        Ok(GetWebviewCookiesResponse { cookies })
+        payload: OpenNasLoginRequest,
+    ) -> crate::Result<OpenNasLoginResponse> {
+        self.0
+            .run_mobile_plugin("open_nas_login", payload)
+            .map_err(Into::into)
     }
 }

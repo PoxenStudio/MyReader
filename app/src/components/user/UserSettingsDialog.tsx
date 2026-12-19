@@ -18,7 +18,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useEnv } from '@/context/EnvContext';
 import { isTauriAppPlatform } from '@/services/environment';
 import { useSettingsStore } from '@/store/settingsStore';
-import { setNasCookies } from '@/services/mybooks/nasCookieStore';
+import { persistNasLoginCookies } from '@/services/mybooks/nasLogin';
 import { NasCookieEntry } from '@/utils/bridge';
 import {
   getUserDetailInfo,
@@ -50,7 +50,7 @@ const UserSettingsDialog: React.FC<UserSettingsDialogProps> = ({ isOpen, onClose
   const router = useRouter();
   const { logout } = useAuth();
   const { envConfig, appService } = useEnv();
-  const { settings, setSettings, saveSettings } = useSettingsStore();
+  const { settings } = useSettingsStore();
   const isSyncAllowed = useMyBooksSyncAllowed();
   const sysInfo = useMyBooksStatusStore((state) => state.sysInfo);
   const nasSettings = settings.nas;
@@ -195,16 +195,7 @@ const UserSettingsDialog: React.FC<UserSettingsDialogProps> = ({ isOpen, onClose
   const handleNasWebviewClose = async (cookies: NasCookieEntry[] | null) => {
     setShowNasWebview(false);
     if (!cookies || !nasSettings?.loginUrl) return;
-    try {
-      setNasCookies(new URL(nasSettings.loginUrl).host, cookies);
-    } catch (e) {
-      console.error('Invalid NAS login URL:', e);
-      return;
-    }
-    const latest = useSettingsStore.getState().settings;
-    const next = { ...latest, nas: { ...latest.nas, lastLoginAt: Date.now() } };
-    setSettings(next);
-    await saveSettings(envConfig, next);
+    await persistNasLoginCookies(envConfig, nasSettings.loginUrl, cookies);
   };
 
   const handleSignOut = () => {

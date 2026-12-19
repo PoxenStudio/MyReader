@@ -79,5 +79,8 @@
   "{{count}} uploads failed: insufficient storage quota_one": "{{count}} upload failed: insufficient storage quota",
   "{{count}} uploads failed: insufficient storage quota_other": "{{count}} uploads failed: insufficient storage quota",
   "Library sync via {{count}} providers_one": "Library sync via {{count}} provider",
-  "Library sync via {{count}} providers_other": "Library sync via {{count}} providers"
+  "Library sync via {{count}} providers_other": "Library sync via {{count}} providers",
+  "NAS login is already in progress": "NAS login is already in progress",
+  "Failed to open NAS login window": "Failed to open NAS login window",
+  "Failed to read NAS login cookies": "Failed to read NAS login cookies"
 }

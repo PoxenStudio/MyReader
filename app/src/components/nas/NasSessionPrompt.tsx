@@ -3,7 +3,7 @@
 import { useEnv } from '@/context/EnvContext';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useNasDeviceStore } from '@/store/nasDeviceStore';
-import { setNasCookies } from '@/services/mybooks/nasCookieStore';
+import { persistNasLoginCookies } from '@/services/mybooks/nasLogin';
 import { NasCookieEntry } from '@/utils/bridge';
 import NasRemoteWebview from './NasRemoteWebview';
 
@@ -16,7 +16,7 @@ import NasRemoteWebview from './NasRemoteWebview';
  */
 const NasSessionPrompt: React.FC = () => {
   const { envConfig, appService } = useEnv();
-  const { settings, setSettings, saveSettings } = useSettingsStore();
+  const { settings } = useSettingsStore();
   const promptOpen = useNasDeviceStore((s) => s.promptOpen);
   const closePrompt = useNasDeviceStore((s) => s.closePrompt);
   const nasSettings = settings.nas;
@@ -32,16 +32,7 @@ const NasSessionPrompt: React.FC = () => {
   const handleClose = async (cookies: NasCookieEntry[] | null) => {
     closePrompt();
     if (!cookies) return;
-    try {
-      setNasCookies(new URL(nasSettings.loginUrl).host, cookies);
-    } catch (e) {
-      console.error('Invalid NAS login URL:', e);
-      return;
-    }
-    const latest = useSettingsStore.getState().settings;
-    const next = { ...latest, nas: { ...latest.nas, lastLoginAt: Date.now() } };
-    setSettings(next);
-    await saveSettings(envConfig, next);
+    await persistNasLoginCookies(envConfig, nasSettings.loginUrl, cookies);
   };
 
   return <NasRemoteWebview url={nasSettings.loginUrl} onClose={handleClose} />;

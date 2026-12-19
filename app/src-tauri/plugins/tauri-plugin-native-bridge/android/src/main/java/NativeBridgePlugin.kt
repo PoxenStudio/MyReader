@@ -15,31 +15,24 @@ import android.os.Environment
 import android.provider.Settings
 import android.provider.DocumentsContract
 import android.view.View
-import android.view.ViewGroup
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowInsetsController
-import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.view.PixelCopy
 import android.webkit.WebView
-import android.webkit.CookieManager
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.fonts.SystemFonts
 import android.graphics.fonts.Font
 import androidx.core.view.WindowCompat
-import androidx.core.view.ViewCompat
 import androidx.core.app.ActivityCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
@@ -59,6 +52,7 @@ import app.tauri.plugin.JSArray
 import app.tauri.plugin.Plugin
 import app.tauri.plugin.Invoke
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.*
 import kotlinx.coroutines.*
 
@@ -121,14 +115,10 @@ class ShowLookupPopoverArgs {
 }
 
 @InvokeArg
-class GetWebviewCookiesRequestArgs {
-    var label: String? = null
+class OpenNasLoginArgs {
     var url: String? = null
-}
-
-@InvokeArg
-class AttachNasCloseButtonArgs {
-    lateinit var label: String
+    var title: String? = null
+    var userAgent: String? = null
 }
 
 @InvokeArg
@@ -206,9 +196,6 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     private var redirectScheme = "readest"
     private var redirectHost = "auth-callback"
     private var webViewRef: WebView? = null
-    // Floating close button for the NAS remote-login popup — see
-    // attach_nas_close_button/detach_nas_close_button.
-    private var nasCloseButton: View? = null
     private val billingManager by lazy {
         BillingManager(activity)
     }
@@ -220,7 +207,6 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
 
     override fun onDestroy() {
         pluginScope.cancel()
-        detachNasCloseButtonInternal()
         instance = null
     }
 
@@ -524,83 +510,79 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         }
     }
 
-    // wry's cookies_for_url is unimplemented on Android, so we read the
-    // app-wide android.webkit.CookieManager instead — every system WebView
-    // (including the NAS login child webview, which is backed by the same
-    // engine) shares this one store, so `label` is unused here.
-    @Command
-    fun get_webview_cookies(invoke: Invoke) {
-        val args = invoke.parseArgs(GetWebviewCookiesRequestArgs::class.java)
-        val r = JSObject()
-        r.put("cookieHeader", CookieManager.getInstance().getCookie(args.url ?: "") ?: "")
-        invoke.resolve(r)
-    }
-
     /**
-     * Float a native close button over the NAS remote-login popup. Mobile
-     * `WebviewWindow`s have no OS title bar/close affordance, and the popup
-     * is just another WebView layered on this same Activity's content root
-     * (Android has no concept of a second OS window here) — so the button
-     * is added as a sibling view above `android.R.id.content` rather than
-     * injected into the popup's own DOM, where wildly different NAS vendor
-     * page layouts would make a script-injected button unreliable.
-     *
-     * Clicking it doesn't call into the popup `WebviewWindow` directly —
-     * there's no such handle on this side. Instead it fires a plugin event
-     * the frontend already listens for, which runs the exact same
-     * cookie-capture-then-close path as the desktop title bar's close button
-     * (see `NasRemoteWebview.tsx`'s `onCloseRequested` handler).
+     * Open the NAS remote-login page in its own native activity. Using a
+     * separate activity (instead of a second Tauri `WebviewWindow`, which on
+     * Android replaces the main activity's WebView and cannot be closed
+     * cleanly) keeps the main app untouched; closing the login page just
+     * finishes the activity. The promise resolves once the activity returns,
+     * with all cookies captured from the visited hosts (see
+     * `NasLoginActivity.captureCookiesJson`).
      */
     @Command
-    fun attach_nas_close_button(invoke: Invoke) {
-        val args = invoke.parseArgs(AttachNasCloseButtonArgs::class.java)
-        activity.runOnUiThread {
-            detachNasCloseButtonInternal()
-
-            val density = activity.resources.displayMetrics.density
-            val size = (36 * density).toInt()
-            val margin = (12 * density).toInt()
-
-            val button = ImageButton(activity).apply {
-                setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
-                setColorFilter(Color.WHITE)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.argb(160, 0, 0, 0))
+    fun open_nas_login(invoke: Invoke) {
+        val args = invoke.parseArgs(OpenNasLoginArgs::class.java)
+        val url = args.url?.trim().orEmpty()
+        val parsed = try {
+            Uri.parse(url)
+        } catch (_: Exception) {
+            null
+        }
+        if (parsed == null || parsed.scheme?.lowercase() != "https" || parsed.host.isNullOrBlank()) {
+            invoke.reject("Invalid NAS login URL")
+            return
+        }
+        try {
+            val intent = Intent(activity, NasLoginActivity::class.java).apply {
+                putExtra(NasLoginActivity.EXTRA_URL, url)
+                args.title?.takeIf { it.isNotBlank() }?.let {
+                    putExtra(NasLoginActivity.EXTRA_TITLE, it)
                 }
-                contentDescription = "Close"
-                elevation = 8 * density
-                setOnClickListener {
-                    trigger("nasLoginClose", JSObject().put("label", args.label))
+                args.userAgent?.takeIf { it.isNotBlank() }?.let {
+                    putExtra(NasLoginActivity.EXTRA_USER_AGENT, it)
                 }
             }
+            startActivityForResult(invoke, intent, "handleNasLoginResult")
+        } catch (e: Exception) {
+            invoke.reject("Failed to open NAS login: ${e.message}")
+        }
+    }
 
-            val rootView = activity.findViewById<ViewGroup>(android.R.id.content)
-            val statusBarInset = ViewCompat.getRootWindowInsets(rootView)
-                ?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
-            val params = FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.END).apply {
-                topMargin = statusBarInset + margin
-                rightMargin = margin
+    @ActivityCallback
+    private fun handleNasLoginResult(invoke: Invoke, result: ActivityResult) {
+        val cookies = JSArray()
+        var lastUrl = ""
+        if (result.resultCode == Activity.RESULT_OK) {
+            lastUrl = result.data?.getStringExtra(NasLoginActivity.EXTRA_LAST_URL)?.trim().orEmpty()
+            val raw = result.data?.getStringExtra(NasLoginActivity.EXTRA_RESULT)
+            if (!raw.isNullOrEmpty()) {
+                try {
+                    val arr = JSONArray(raw)
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val name = item.optString("name")
+                        val value = item.optString("value")
+                        val domain = item.optString("domain")
+                        if (name.isEmpty()) continue
+                        val entry = JSObject()
+                        entry.put("name", name)
+                        entry.put("value", value)
+                        if (domain.isNotEmpty()) {
+                            entry.put("domain", domain)
+                        }
+                        cookies.put(entry)
+                    }
+                } catch (e: Exception) {
+                    Log.w("NativeBridge", "Failed to parse NAS login cookies: ${e.message}")
+                }
             }
-            rootView.addView(button, params)
-            nasCloseButton = button
         }
-        invoke.resolve()
-    }
-
-    @Command
-    fun detach_nas_close_button(invoke: Invoke) {
-        activity.runOnUiThread {
-            detachNasCloseButtonInternal()
+        val out = JSObject()
+        out.put("cookies", cookies)
+        if (lastUrl.isNotEmpty()) {
+            out.put("lastUrl", lastUrl)
         }
-        invoke.resolve()
-    }
-
-    private fun detachNasCloseButtonInternal() {
-        nasCloseButton?.let { button ->
-            (button.parent as? ViewGroup)?.removeView(button)
-        }
-        nasCloseButton = null
+        invoke.resolve(out)
     }
 
     @Command

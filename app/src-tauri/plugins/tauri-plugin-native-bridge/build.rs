@@ -43,8 +43,7 @@ const COMMANDS: &[&str] = &[
     "set_text_selection_suppressed",
     "get_webview_cookies",
     "create_nas_login_window",
-    "attach_nas_close_button",
-    "detach_nas_close_button",
+    "open_nas_login",
 ];
 
 fn main() {

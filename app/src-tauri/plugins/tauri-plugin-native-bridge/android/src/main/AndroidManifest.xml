@@ -30,6 +30,15 @@
     </queries>
 
     <application>
+        <!-- Dedicated WebView activity for NAS remote login. Runs in its own
+             activity so closing it only finishes this activity and leaves the
+             Tauri main window/WebView untouched. -->
+        <activity
+            android:name="com.mybooks.native_bridge.NasLoginActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
+            android:theme="@style/NasLoginTheme" />
         <!-- Receives the EXTRA_CHOSEN_COMPONENT callback from the
              browser-excluding dictionary chooser so the user's pick is
              remembered and launched directly on subsequent lookups. -->

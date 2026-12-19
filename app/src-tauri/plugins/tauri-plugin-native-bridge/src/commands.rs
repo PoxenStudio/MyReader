@@ -345,20 +345,14 @@ pub(crate) async fn capture_webview_region<R: Runtime>(
 /// request host, so scoping happens there instead, against whatever the
 /// actual request host turns out to be — not here against the entry URL.
 ///
-/// Android's `wry` cookie APIs are unimplemented (always empty), so there we
-/// go through the mobile plugin instead, which reads Android's app-wide
-/// `android.webkit.CookieManager` — the same store every system WebView
-/// writes to, so `label` isn't needed there.
+/// Desktop-only: on Android the login page runs in a native activity whose
+/// result already carries every captured cookie — see `open_nas_login`.
 #[command]
 pub(crate) async fn get_webview_cookies<R: Runtime>(
     app: AppHandle<R>,
     payload: GetWebviewCookiesRequest,
 ) -> Result<GetWebviewCookiesResponse> {
-    #[cfg(target_os = "android")]
-    {
-        app.native_bridge().get_webview_cookies_android(payload)
-    }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(desktop)]
     {
         use tauri::Manager;
 
@@ -376,7 +370,39 @@ pub(crate) async fn get_webview_cookies<R: Runtime>(
                 domain: c.domain().map(|d| d.trim_start_matches('.').to_string()),
             })
             .collect();
-        Ok(GetWebviewCookiesResponse { cookies: entries })
+        let last_url = window.url().ok().map(|u| u.to_string());
+        Ok(GetWebviewCookiesResponse {
+            cookies: entries,
+            last_url,
+        })
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, payload);
+        Err(crate::Error::NativeBridgeError(
+            "get_webview_cookies is only supported on desktop".to_string(),
+        ))
+    }
+}
+
+/// Android-only: open the NAS remote-login page in a dedicated native
+/// activity and resolve when it closes, returning all cookies captured from
+/// the hosts visited during login.
+#[command]
+pub(crate) async fn open_nas_login<R: Runtime>(
+    app: AppHandle<R>,
+    payload: OpenNasLoginRequest,
+) -> Result<OpenNasLoginResponse> {
+    #[cfg(target_os = "android")]
+    {
+        app.native_bridge().open_nas_login(payload)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, payload);
+        Err(crate::Error::NativeBridgeError(
+            "open_nas_login is only supported on Android".to_string(),
+        ))
     }
 }
 
@@ -494,143 +520,112 @@ fn nas_webview_data_directory(app_local_data_dir: &std::path::Path) -> std::path
     app_local_data_dir.join("webview2-nas")
 }
 
-/// Create the NAS remote-login popup window (see
+/// Desktop-only: create the NAS remote-login popup window (see
 /// `GetWebviewCookiesRequest`/`get_webview_cookies` for how the frontend
 /// later reads its cookies). A dedicated command rather than the frontend's
 /// plain `new WebviewWindow(...)` because both the loading-page-then-navigate
 /// sequencing (see `NAS_LOADING_PAGE_ASSET`) and the title-bar loading
 /// animation (see `spawn_nas_loading_title_animation`) need the Rust-only
 /// `WebviewWindowBuilder::on_page_load`/`WebviewWindow::navigate` hooks,
-/// which have no JS-side equivalent.
+/// which have no JS-side equivalent. Android uses `open_nas_login` instead.
 #[command]
 pub(crate) async fn create_nas_login_window<R: Runtime>(
     app: AppHandle<R>,
     payload: CreateNasLoginWindowRequest,
 ) -> Result<()> {
-    use tauri::Manager;
-
-    let target_url = tauri::Url::parse(&payload.url)
-        .map_err(|e| crate::Error::NativeBridgeError(format!("invalid url: {e}")))?;
-    let base_title = payload.title.clone();
-
-    let loading = Arc::new(AtomicBool::new(true));
-    // Gates the one-time hop from the local loading page to `target_url` —
-    // `on_page_load` fires `Finished` for every navigation in this window
-    // (the loading page's own load, then the real NAS page's), and only
-    // the first of those should trigger the navigate.
-    let navigated_to_target = Arc::new(AtomicBool::new(false));
-
-    let mut builder = tauri::WebviewWindowBuilder::new(
-        &app,
-        &payload.label,
-        tauri::WebviewUrl::App(std::path::PathBuf::from(NAS_LOADING_PAGE_ASSET)),
-    )
-    .inner_size(payload.width, payload.height)
-    .resizable(true)
-    .title(format!("{base_title} (Loading...)"))
-    .background_color(tauri::webview::Color(255, 255, 255, 255))
-    .initialization_script(FORCE_SAME_WINDOW_LINKS_SCRIPT)
-    .on_new_window({
-        // Engine-level backstop for `FORCE_SAME_WINDOW_LINKS_SCRIPT`: this
-        // fires from the webview engine's own new-window policy check
-        // (WKWebView's `createWebViewWithConfiguration:` on macOS), before
-        // any page JS runs, so it still catches a new-window request the
-        // injected script's `window.open`/`target` interception missed —
-        // which is what let a second window through on macOS 26 despite the
-        // JS fix working fine on macOS 15 (see the comment above
-        // `FORCE_SAME_WINDOW_LINKS_SCRIPT`). Not supported on Android/iOS
-        // (no-op there per the method's own doc comment), which is why the
-        // JS approach has to stay as the actual cross-platform fix.
-        let app = app.clone();
-        let label = payload.label.clone();
-        move |url, _features| {
-            if let Some(window) = app.get_webview_window(&label) {
-                let _ = window.navigate(url);
-            }
-            tauri::webview::NewWindowResponse::Deny
-        }
-    })
-    .on_page_load(move |window, event_payload| match event_payload.event() {
-        tauri::webview::PageLoadEvent::Started => {
-            loading.store(true, Ordering::SeqCst);
-            spawn_nas_loading_title_animation(window, base_title.clone(), loading.clone());
-        }
-        tauri::webview::PageLoadEvent::Finished => {
-            if !navigated_to_target.swap(true, Ordering::SeqCst) {
-                // `Finished` means the loading page's DOM is done loading,
-                // not that it's been painted yet — navigating on to
-                // `target_url` synchronously here can tear the page down
-                // before it ever renders a frame, so the loading page
-                // never actually becomes visible. A short delay gives it
-                // time to actually show up on screen first.
-                let win = window.clone();
-                let url = target_url.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(
-                        NAS_LOADING_PAGE_MIN_DISPLAY_MS,
-                    ));
-                    let _ = win.navigate(url);
-                });
-            } else {
-                loading.store(false, Ordering::SeqCst);
-            }
-        }
-    });
-    // `center()` only exists on desktop's `WebviewWindowBuilder` — mobile
-    // windows are always fullscreen, so there's nothing to center.
     #[cfg(desktop)]
     {
-        builder = builder.center();
-    }
-    if let Some(user_agent) = &payload.user_agent {
-        builder = builder.user_agent(user_agent);
-    }
-    // See `NAS_WEBVIEW_BROWSER_ARGS` — isolated to its own data directory so
-    // this never touches the main window's webview environment.
-    #[cfg(target_os = "windows")]
-    {
-        if let Ok(app_local_data_dir) = app.path().app_local_data_dir() {
-            builder = builder.data_directory(nas_webview_data_directory(&app_local_data_dir));
-        }
-        builder = builder.additional_browser_args(NAS_WEBVIEW_BROWSER_ARGS);
-    }
-    builder
-        .build()
-        .map_err(|e| crate::Error::NativeBridgeError(e.to_string()))?;
-    Ok(())
-}
+        use tauri::Manager;
 
-/// Attach a floating native close button over the NAS popup (Android only —
-/// see `AttachNasCloseButtonRequest`). No-op elsewhere: desktop already has
-/// a native title bar close button, and iOS is out of scope for this fix.
-#[command]
-pub(crate) async fn attach_nas_close_button<R: Runtime>(
-    app: AppHandle<R>,
-    payload: AttachNasCloseButtonRequest,
-) -> Result<()> {
-    #[cfg(target_os = "android")]
-    {
-        app.native_bridge().attach_nas_close_button(payload)
+        let target_url = tauri::Url::parse(&payload.url)
+            .map_err(|e| crate::Error::NativeBridgeError(format!("invalid url: {e}")))?;
+        let base_title = payload.title.clone();
+
+        let loading = Arc::new(AtomicBool::new(true));
+        // Gates the one-time hop from the local loading page to `target_url` —
+        // `on_page_load` fires `Finished` for every navigation in this window
+        // (the loading page's own load, then the real NAS page's), and only
+        // the first of those should trigger the navigate.
+        let navigated_to_target = Arc::new(AtomicBool::new(false));
+
+        let mut builder = tauri::WebviewWindowBuilder::new(
+            &app,
+            &payload.label,
+            tauri::WebviewUrl::App(std::path::PathBuf::from(NAS_LOADING_PAGE_ASSET)),
+        )
+        .inner_size(payload.width, payload.height)
+        .resizable(true)
+        .title(format!("{base_title} (Loading...)"))
+        .background_color(tauri::webview::Color(255, 255, 255, 255))
+        .initialization_script(FORCE_SAME_WINDOW_LINKS_SCRIPT)
+        .on_new_window({
+            // Engine-level backstop for `FORCE_SAME_WINDOW_LINKS_SCRIPT`: this
+            // fires from the webview engine's own new-window policy check
+            // (WKWebView's `createWebViewWithConfiguration:` on macOS), before
+            // any page JS runs, so it still catches a new-window request the
+            // injected script's `window.open`/`target` interception missed —
+            // which is what let a second window through on macOS 26 despite the
+            // JS fix working fine on macOS 15 (see the comment above
+            // `FORCE_SAME_WINDOW_LINKS_SCRIPT`).
+            let app = app.clone();
+            let label = payload.label.clone();
+            move |url, _features| {
+                if let Some(window) = app.get_webview_window(&label) {
+                    let _ = window.navigate(url);
+                }
+                tauri::webview::NewWindowResponse::Deny
+            }
+        })
+        .on_page_load(move |window, event_payload| match event_payload.event() {
+            tauri::webview::PageLoadEvent::Started => {
+                loading.store(true, Ordering::SeqCst);
+                spawn_nas_loading_title_animation(window, base_title.clone(), loading.clone());
+            }
+            tauri::webview::PageLoadEvent::Finished => {
+                if !navigated_to_target.swap(true, Ordering::SeqCst) {
+                    // `Finished` means the loading page's DOM is done loading,
+                    // not that it's been painted yet — navigating on to
+                    // `target_url` synchronously here can tear the page down
+                    // before it ever renders a frame, so the loading page
+                    // never actually becomes visible. A short delay gives it
+                    // time to actually show up on screen first.
+                    let win = window.clone();
+                    let url = target_url.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(
+                            NAS_LOADING_PAGE_MIN_DISPLAY_MS,
+                        ));
+                        let _ = win.navigate(url);
+                    });
+                } else {
+                    loading.store(false, Ordering::SeqCst);
+                }
+            }
+        });
+        builder = builder.center();
+        if let Some(user_agent) = &payload.user_agent {
+            builder = builder.user_agent(user_agent);
+        }
+        // See `NAS_WEBVIEW_BROWSER_ARGS` — isolated to its own data directory so
+        // this never touches the main window's webview environment.
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(app_local_data_dir) = app.path().app_local_data_dir() {
+                builder = builder.data_directory(nas_webview_data_directory(&app_local_data_dir));
+            }
+            builder = builder.additional_browser_args(NAS_WEBVIEW_BROWSER_ARGS);
+        }
+        builder
+            .build()
+            .map_err(|e| crate::Error::NativeBridgeError(e.to_string()))?;
+        Ok(())
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(desktop))]
     {
         let _ = (app, payload);
-        Ok(())
-    }
-}
-
-/// Remove the floating close button added by `attach_nas_close_button`, if
-/// any. Safe to call even when none is attached (e.g. non-Android).
-#[command]
-pub(crate) async fn detach_nas_close_button<R: Runtime>(app: AppHandle<R>) -> Result<()> {
-    #[cfg(target_os = "android")]
-    {
-        app.native_bridge().detach_nas_close_button()
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = app;
-        Ok(())
+        Err(crate::Error::NativeBridgeError(
+            "create_nas_login_window is only supported on desktop".to_string(),
+        ))
     }
 }
 

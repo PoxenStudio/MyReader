@@ -460,15 +460,15 @@ pub struct CaptureWebviewRegionResponse {
     pub data: String,
 }
 
-/// Read back cookies captured by the NAS remote-login webview (a child
-/// `Webview` created directly from the frontend via `@tauri-apps/api/webview`,
-/// not tracked by `NativeBridge` itself — we look it up by label at call time).
+/// Desktop-only: read back cookies captured by the NAS remote-login popup
+/// window (looked up app-wide by label at call time).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GetWebviewCookiesRequest {
-    /// Label of the child webview to read cookies from.
+    /// Label of the popup window to read cookies from.
     pub label: String,
-    /// URL whose cookies should be returned.
+    /// Entry URL (kept for command shape compatibility; desktop reads the
+    /// popup webview's entire cookie jar, unfiltered).
     pub url: String,
 }
 
@@ -490,23 +490,16 @@ pub struct NasCookieEntry {
 #[serde(rename_all = "camelCase")]
 pub struct GetWebviewCookiesResponse {
     pub cookies: Vec<NasCookieEntry>,
+    /// URL the popup is sitting on when closed, so the frontend can prefill
+    /// the server address with the final (possibly redirected) location.
+    pub last_url: Option<String>,
 }
 
-/// Raw shape returned by the Android plugin side (`CookieManager.getCookie`
-/// has no per-cookie `Domain` attribute API), before it's normalized into
-/// [`GetWebviewCookiesResponse`] by `get_webview_cookies_android`.
-#[derive(Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RawCookieHeaderResponse {
-    pub cookie_header: String,
-}
-
-/// Create the NAS remote-login popup window. A dedicated command (rather
-/// than the JS `new WebviewWindow(...)` constructor) so we can attach an
-/// `initialization_script` — the JS `WebviewOptions` type has no equivalent
-/// hook — that shows a centered loading indicator over the (externally
-/// hosted, otherwise blank-while-loading) NAS page until it finishes
-/// loading. See `commands.rs::build_nas_loading_script`.
+/// Desktop-only: create the NAS remote-login popup window. A dedicated
+/// command (rather than the JS `new WebviewWindow(...)` constructor) so we
+/// can attach the loading page/title animation and same-window link hooks.
+/// On Android the login page runs in a native activity instead — see
+/// [`OpenNasLoginRequest`].
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateNasLoginWindowRequest {
@@ -518,16 +511,21 @@ pub struct CreateNasLoginWindowRequest {
     pub user_agent: Option<String>,
 }
 
-/// Android-only: attach a floating native close button over the NAS popup.
-/// Mobile `WebviewWindow`s have no OS-level title bar/close affordance (see
-/// the `#[cfg(desktop)] center()` note in `create_nas_login_window`), and
-/// injecting a close control into the popup's own DOM isn't reliable —
-/// NAS vendor portals vary too much in layout/CSS for a script-injected
-/// button to avoid clashing with the page. The button is a native
-/// `android.view.View` layered above the content root instead, so it can't
-/// be affected by the page's own styles.
+/// Android-only: open the NAS remote-login page in a dedicated native
+/// activity and resolve once it closes, returning all cookies captured from
+/// the hosts visited during login.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AttachNasCloseButtonRequest {
-    pub label: String,
+pub struct OpenNasLoginRequest {
+    pub url: String,
+    pub title: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenNasLoginResponse {
+    pub cookies: Vec<NasCookieEntry>,
+    /// URL the login page was on when the activity closed.
+    pub last_url: Option<String>,
 }

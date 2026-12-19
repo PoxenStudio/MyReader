@@ -9,11 +9,8 @@ import { User } from '@supabase/supabase-js';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { isTauriAppPlatform } from '@/services/environment';
 import { useSettingsStore } from '@/store/settingsStore';
-import {
-  NAS_CHROME_USER_AGENT,
-  getNasCookies,
-  setNasCookies,
-} from '@/services/mybooks/nasCookieStore';
+import { NAS_CHROME_USER_AGENT, getNasCookies } from '@/services/mybooks/nasCookieStore';
+import { persistNasLoginCookies } from '@/services/mybooks/nasLogin';
 import { NasCookieEntry } from '@/utils/bridge';
 import NasRemoteWebview from '@/components/nas/NasRemoteWebview';
 import NasRemoteLoginIconButton from '@/components/nas/NasRemoteLoginIconButton';
@@ -191,20 +188,18 @@ const LoginDialog: React.FC = () => {
     closeLoginDialog();
   };
 
-  const handleNasWebviewClose = async (cookies: NasCookieEntry[] | null) => {
+  const handleNasWebviewClose = async (
+    cookies: NasCookieEntry[] | null,
+    lastUrl?: string | null,
+  ) => {
     setShowNasWebview(false);
     console.log(`[nas-webview] closed, cookies=${cookies ? cookies.length : 'null'}`);
-    if (!cookies || !nasSettings?.loginUrl) return;
-    try {
-      setNasCookies(new URL(nasSettings.loginUrl).host, cookies);
-    } catch (e) {
-      console.error('Invalid NAS login URL:', e);
-      return;
+    const finalUrl = lastUrl?.trim();
+    if (finalUrl && isValidHost(finalUrl)) {
+      setHost(normalizeHost(finalUrl));
     }
-    const latest = useSettingsStore.getState().settings;
-    const next = { ...latest, nas: { ...latest.nas, lastLoginAt: Date.now() } };
-    setSettings(next);
-    await saveSettings(envConfig, next);
+    if (!cookies || !nasSettings?.loginUrl) return;
+    await persistNasLoginCookies(envConfig, nasSettings.loginUrl, cookies);
   };
 
   const handleLogin = async () => {
@@ -448,7 +443,7 @@ const LoginDialog: React.FC = () => {
                 disabled={isLoading}
               />
               {isTauriAppPlatform() &&
-                !appService?.isMobileApp &&
+                !appService?.isIOSApp &&
                 nasSettings?.enabled &&
                 nasSettings.loginUrl && (
                   <NasRemoteLoginIconButton

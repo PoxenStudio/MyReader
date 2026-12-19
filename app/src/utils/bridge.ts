@@ -407,13 +407,14 @@ export async function updateReadingWidget(request: UpdateReadingWidgetRequest): 
   await invoke('plugin:native-bridge|update_reading_widget', { payload: request });
 }
 
-// ── NAS remote-login popup window ─────────────────────────────────────────
-// See NasRemoteWebview: the NAS device portal opens in a dedicated popup
-// window (created via `create_nas_login_window` rather than the JS
-// `new WebviewWindow(...)` so we can inject a loading-overlay
-// initialization_script, which has no JS-side equivalent). Cookies set by
-// that popup are read back via `get_webview_cookies` to capture the
-// session the NAS device's own login page establishes.
+// ── NAS remote-login window ────────────────────────────────────────────────
+// See NasRemoteWebview: on desktop the NAS device portal opens in a dedicated
+// popup window (created via `create_nas_login_window` rather than the JS
+// `new WebviewWindow(...)` so we can inject the loading page/title animation,
+// which has no JS-side equivalent); cookies set by that popup are read back
+// via `get_webview_cookies`. On Android the login page runs in a dedicated
+// native activity (`open_nas_login`) that resolves once it closes, carrying
+// the cookies captured from every host visited during login.
 
 export interface CreateNasLoginWindowRequest {
   label: string;
@@ -442,6 +443,7 @@ export interface NasCookieEntry {
 
 export interface GetWebviewCookiesResponse {
   cookies: NasCookieEntry[];
+  lastUrl?: string | null;
 }
 
 export async function getWebviewCookies(
@@ -452,24 +454,26 @@ export async function getWebviewCookies(
   });
 }
 
-// Android has no OS-level title bar/close button on the popup, so a native
-// floating close button is layered over it instead (injecting one into the
-// popup's own DOM isn't reliable across wildly different NAS vendor page
-// layouts). No-op on other platforms. See NativeBridgePlugin.kt's
-// `attach_nas_close_button` for how the button is attached, and the
-// `nasLoginClose` plugin event (listened for via `addPluginListener` in
-// NasRemoteWebview) for how its click reaches back to JS.
-
-export interface AttachNasCloseButtonRequest {
-  label: string;
+// Android-only: open the NAS login page in a dedicated native activity. The
+// promise resolves once the user closes that activity, with the cookies
+// captured across every host visited during login (covering relay / dynamic
+// domains); an empty `cookies` array means the user cancelled or no cookie
+// was set.
+export interface OpenNasLoginRequest {
+  url: string;
+  title?: string;
+  userAgent?: string;
 }
 
-export async function attachNasCloseButton(request: AttachNasCloseButtonRequest): Promise<void> {
-  await invoke('plugin:native-bridge|attach_nas_close_button', { payload: request });
+export interface OpenNasLoginResponse {
+  cookies: NasCookieEntry[];
+  lastUrl?: string | null;
 }
 
-export async function detachNasCloseButton(): Promise<void> {
-  await invoke('plugin:native-bridge|detach_nas_close_button');
+export async function openNasLogin(request: OpenNasLoginRequest): Promise<OpenNasLoginResponse> {
+  return invoke<OpenNasLoginResponse>('plugin:native-bridge|open_nas_login', {
+    payload: request,
+  });
 }
 
 // ── Nightly updater (main-app commands, no native-bridge prefix) ─────────

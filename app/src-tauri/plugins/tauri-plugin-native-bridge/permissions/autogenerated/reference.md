@@ -51,8 +51,7 @@ Default permissions for the plugin
 - `allow-set-text-selection-suppressed`
 - `allow-get-webview-cookies`
 - `allow-create-nas-login-window`
-- `allow-attach-nas-close-button`
-- `allow-detach-nas-close-button`
+- `allow-open-nas-login`
 
 ## Permission Table
 
@@ -62,32 +61,6 @@ Default permissions for the plugin
 <th>Description</th>
 </tr>
 
-
-<tr>
-<td>
-
-`native-bridge:allow-attach-nas-close-button`
-
-</td>
-<td>
-
-Enables the attach_nas_close_button command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`native-bridge:deny-attach-nas-close-button`
-
-</td>
-<td>
-
-Denies the attach_nas_close_button command without any pre-configured scope.
-
-</td>
-</tr>
 
 <tr>
 <td>
@@ -397,32 +370,6 @@ Enables the create_nas_login_window command without any pre-configured scope.
 <td>
 
 Denies the create_nas_login_window command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`native-bridge:allow-detach-nas-close-button`
-
-</td>
-<td>
-
-Enables the detach_nas_close_button command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`native-bridge:deny-detach-nas-close-button`
-
-</td>
-<td>
-
-Denies the detach_nas_close_button command without any pre-configured scope.
 
 </td>
 </tr>
@@ -969,6 +916,32 @@ Enables the open_external_url command without any pre-configured scope.
 <td>
 
 Denies the open_external_url command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`native-bridge:allow-open-nas-login`
+
+</td>
+<td>
+
+Enables the open_nas_login command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`native-bridge:deny-open-nas-login`
+
+</td>
+<td>
+
+Denies the open_nas_login command without any pre-configured scope.
 
 </td>
 </tr>

@@ -3,18 +3,26 @@
 import { useEffect, useRef } from 'react';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { addPluginListener, PluginListener } from '@tauri-apps/api/core';
 import { type as osType } from '@tauri-apps/plugin-os';
 import {
   NasCookieEntry,
   createNasLoginWindow,
   getWebviewCookies,
-  attachNasCloseButton,
-  detachNasCloseButton,
+  openNasLogin,
 } from '@/utils/bridge';
+import { useTranslation } from '@/hooks/useTranslation';
+import { eventDispatcher } from '@/utils/event';
 
 const MAX_WIDTH = 800;
 const MAX_HEIGHT = 1024;
+
+/**
+ * Only one NAS login session (desktop popup or Android native activity) may
+ * be active at a time across the three entry points. Shared module-level
+ * token so LoginDialog, UserSettingsDialog and NasSessionPrompt cannot race
+ * each other (or overwrite each other's cookie/settings save).
+ */
+let activeLoginToken: symbol | null = null;
 
 /**
  * NAS portals are ordinary consumer web apps that branch on UA the same way
@@ -54,44 +62,71 @@ interface NasRemoteWebviewProps {
   /** NAS device portal URL to open. */
   url: string;
   /**
-   * Called once the popup is closed (by the user or on unmount), with the
-   * cookies captured for `url` (each tagged with its domain scope — see
-   * `NasCookieEntry`), or `null` if none could be read.
+   * Called once the login flow ends (by the user, on failure, or on unmount
+   * for desktop), with the captured cookies (each tagged with its domain
+   * scope — see `NasCookieEntry`), or `null` if none could be read / the
+   * login was cancelled or failed to open. `lastUrl` is the URL the login
+   * page was sitting on when closed (if available).
    */
-  onClose: (cookies: NasCookieEntry[] | null) => void;
+  onClose: (cookies: NasCookieEntry[] | null, lastUrl?: string | null) => void;
 }
 
 const NasRemoteWebview: React.FC<NasRemoteWebviewProps> = ({ url, onClose }) => {
+  const _ = useTranslation();
   const windowRef = useRef<WebviewWindow | null>(null);
   const closedRef = useRef(false);
-  // Android has no OS-level title bar/close button on the popup (mobile
-  // `WebviewWindow`s are always fullscreen with no decorations), so a native
-  // floating close button is attached instead — see attachNasCloseButton.
-  // This listens for its click, forwarded as a plugin event since there's no
-  // native window handle to call back into from the native-bridge side.
-  const closeListenerRef = useRef<PluginListener | null>(null);
 
-  const captureAndClose = async () => {
-    if (closedRef.current) return;
-    closedRef.current = true;
-    const win = windowRef.current;
-    windowRef.current = null;
-    const closeListener = closeListenerRef.current;
-    closeListenerRef.current = null;
-    let cookies: NasCookieEntry[] | null = null;
-    if (win) {
+  useEffect(() => {
+    let cancelled = false;
+    closedRef.current = false;
+
+    if (activeLoginToken) {
+      // Another entry point (or the auto re-login prompt) already has a
+      // login session open — don't stack a second popup/activity.
+      eventDispatcher.dispatch('toast', {
+        type: 'warning',
+        message: _('NAS login is already in progress'),
+        timeout: 4000,
+      });
+      onClose(null, null);
+      return;
+    }
+    const token = Symbol('nas-login-session');
+    activeLoginToken = token;
+    const releaseToken = () => {
+      if (activeLoginToken === token) activeLoginToken = null;
+    };
+
+    const finishWithCookies = (cookies: NasCookieEntry[] | null, lastUrl?: string | null) => {
+      if (closedRef.current) return;
+      closedRef.current = true;
+      releaseToken();
+      onClose(cookies, lastUrl ?? null);
+    };
+
+    const failWithToast = (message: string) => {
+      eventDispatcher.dispatch('toast', {
+        type: 'error',
+        message,
+        timeout: 4000,
+      });
+      finishWithCookies(null, null);
+    };
+
+    const captureAndClose = async (win: WebviewWindow) => {
+      if (closedRef.current) return;
+      closedRef.current = true;
+      windowRef.current = null;
+      let cookies: NasCookieEntry[] | null = null;
+      let lastUrl: string | null = null;
+      let readFailed = false;
       try {
         const result = await getWebviewCookies({ label: win.label, url });
         cookies = result.cookies.length ? result.cookies : null;
+        lastUrl = result.lastUrl ?? null;
       } catch (e) {
         console.error('Failed to read NAS window cookies:', e);
-      }
-      if (osType() === 'android') {
-        try {
-          await detachNasCloseButton();
-        } catch (e) {
-          console.error('Failed to detach NAS close button:', e);
-        }
+        readFailed = true;
       }
       try {
         // destroy(), not close() — close() re-emits closeRequested (which
@@ -100,22 +135,18 @@ const NasRemoteWebview: React.FC<NasRemoteWebviewProps> = ({ url, onClose }) => 
       } catch (e) {
         console.error('Failed to close NAS window:', e);
       }
-    }
-    if (closeListener) {
-      try {
-        await closeListener.unregister();
-      } catch (e) {
-        console.error('Failed to unregister NAS close button listener:', e);
+      if (readFailed) {
+        eventDispatcher.dispatch('toast', {
+          type: 'error',
+          message: _('Failed to read NAS login cookies'),
+          timeout: 4000,
+        });
       }
-    }
-    onClose(cookies);
-  };
+      releaseToken();
+      onClose(cookies, lastUrl);
+    };
 
-  useEffect(() => {
-    let cancelled = false;
-    closedRef.current = false;
-
-    const create = async () => {
+    const runDesktop = async () => {
       const parent = getCurrentWindow();
       const innerSize = await parent.innerSize();
       const scaleFactor = await parent.scaleFactor();
@@ -124,7 +155,10 @@ const NasRemoteWebview: React.FC<NasRemoteWebviewProps> = ({ url, onClose }) => 
       const width = Math.min(MAX_WIDTH, logicalWidth);
       const height = Math.min(MAX_HEIGHT, logicalHeight);
 
-      if (cancelled) return;
+      if (cancelled) {
+        releaseToken();
+        return;
+      }
       const label = `nas-login-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       try {
         // Goes through our own `create_nas_login_window` command (not the
@@ -142,6 +176,11 @@ const NasRemoteWebview: React.FC<NasRemoteWebviewProps> = ({ url, onClose }) => 
         });
       } catch (e) {
         console.error('Failed to create NAS window:', e);
+        if (cancelled) {
+          releaseToken();
+          return;
+        }
+        failWithToast(_('Failed to open NAS login window'));
         return;
       }
       if (cancelled) {
@@ -149,11 +188,22 @@ const NasRemoteWebview: React.FC<NasRemoteWebviewProps> = ({ url, onClose }) => 
         // ever reference this label, so close it now instead of leaving an
         // orphaned popup.
         WebviewWindow.getByLabel(label).then((w) => w?.destroy());
+        releaseToken();
         return;
       }
-      const win = await WebviewWindow.getByLabel(label);
+      let win: WebviewWindow | null = null;
+      try {
+        win = await WebviewWindow.getByLabel(label);
+      } catch (e) {
+        console.error('Failed to resolve NAS window:', e);
+      }
       if (!win) {
         console.error('NAS window not found right after creation');
+        if (!cancelled) {
+          failWithToast(_('Failed to open NAS login window'));
+        } else {
+          releaseToken();
+        }
         return;
       }
       windowRef.current = win;
@@ -161,28 +211,45 @@ const NasRemoteWebview: React.FC<NasRemoteWebviewProps> = ({ url, onClose }) => 
         // Intercept the native close button too, so we still capture
         // cookies before the window actually goes away.
         event.preventDefault();
-        await captureAndClose();
+        await captureAndClose(win);
       });
-
-      if (osType() === 'android') {
-        try {
-          // Register the listener before attaching the button so a click
-          // can never race ahead of us being ready to hear it.
-          closeListenerRef.current = await addPluginListener(
-            'native-bridge',
-            'nasLoginClose',
-            (event: { label: string }) => {
-              if (event.label === label) captureAndClose();
-            },
-          );
-          await attachNasCloseButton({ label });
-        } catch (e) {
-          console.error('Failed to attach NAS close button:', e);
-        }
+      if (cancelled) {
+        await captureAndClose(win);
       }
     };
 
-    create();
+    const runAndroid = async () => {
+      if (cancelled) {
+        releaseToken();
+        return;
+      }
+      try {
+        const result = await openNasLogin({
+          url,
+          title: hostOf(url),
+          userAgent: getUserAgentForPlatform(),
+        });
+        if (cancelled) {
+          releaseToken();
+          return;
+        }
+        const cookies = result.cookies.length ? result.cookies : null;
+        finishWithCookies(cookies, result.lastUrl ?? null);
+      } catch (e) {
+        console.error('Failed to open NAS login activity:', e);
+        if (cancelled) {
+          releaseToken();
+          return;
+        }
+        failWithToast(_('Failed to open NAS login window'));
+      }
+    };
+
+    if (osType() === 'android') {
+      runAndroid();
+    } else {
+      runDesktop();
+    }
 
     return () => {
       cancelled = true;
@@ -191,15 +258,12 @@ const NasRemoteWebview: React.FC<NasRemoteWebviewProps> = ({ url, onClose }) => 
       // → mount again) on first mount — the cleanup for that first,
       // throwaway invocation fires before `create()`'s awaited IPC calls
       // resolve, so `windowRef.current` is still null here. Calling
-      // `captureAndClose()` (and hence `onClose(null)`) unconditionally in
-      // that case fires the "closed" callback for a window that was never
-      // shown, which made the *real* (second) invocation's popup — created
-      // moments later — get torn down almost immediately by the parent
-      // reacting to that spurious close, sometimes before the native window
-      // had even finished registering (surfacing as "no webview with label
-      // ...' when we then tried to read its cookies).
+      // `captureAndClose()` unconditionally in that case would fire a
+      // spurious close, tearing down the real popup moments later.
       if (windowRef.current) {
-        captureAndClose();
+        captureAndClose(windowRef.current);
+      } else {
+        releaseToken();
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

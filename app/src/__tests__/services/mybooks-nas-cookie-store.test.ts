@@ -65,4 +65,18 @@ describe('nasCookieStore', () => {
     setNasCookies('nas.example.com', [hostOnly('sid', 'abc123')]);
     expect(getNasCookies('other.example.com')).toBeNull();
   });
+
+  it('dedupes cookies with the same name across hosts, preferring the most specific scope', () => {
+    // Android captures per visited host, so the entry host and the relay host
+    // can both yield a cookie with the same name.
+    setNasCookies('horkynas.fnos.net', [
+      domainScoped('sid', 'parent', 'horkynas.fnos.net'),
+      domainScoped('entry-token', 'tok', 'horkynas.fnos.net'),
+    ]);
+    setNasCookies('6289a9567efa-0.horkynas.fnos.net', [
+      domainScoped('sid', 'relay', '6289a9567efa-0.horkynas.fnos.net'),
+    ]);
+    const header = getNasCookies('6289a9567efa-0.horkynas.fnos.net');
+    expect(header).toBe('sid=relay; entry-token=tok');
+  });
 });
