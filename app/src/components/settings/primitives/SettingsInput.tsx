@@ -16,12 +16,14 @@ type SettingsInputProps = Omit<React.InputHTMLAttributes<HTMLInputElement>, 'cla
  */
 const SettingsInput = React.forwardRef<HTMLInputElement, SettingsInputProps>(
   ({ className, ...props }, ref) => {
+    const isNumberInput = props.type === 'number';
     return (
       <input
         ref={ref}
         {...props}
         className={clsx(
           'input settings-content h-9 max-w-[60%] rounded-md',
+          isNumberInput && 'no-spinner',
           // `settings-content` re-applies the 14px-desktop / 16px-mobile
           // font-size — <input> doesn't inherit it from the dialog wrapper.
           '!border-0 !bg-transparent !pe-0 !ps-2 text-end',
