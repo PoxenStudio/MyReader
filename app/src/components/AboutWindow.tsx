@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
+import { isTauriAppPlatform } from '@/services/environment';
 import { useSettingsStore } from '@/store/settingsStore';
 import { checkForAppUpdates, checkAppReleaseNotes } from '@/helpers/updater';
 import { parseWebViewInfo } from '@/utils/ua';
@@ -47,6 +49,18 @@ export const AboutWindow = () => {
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!isTauriAppPlatform()) return;
+
+    const unlistenAbout = getCurrentWindow().listen('open-about-dialog', () => {
+      setIsOpen(true);
+    });
+
+    return () => {
+      unlistenAbout.then((unlisten) => unlisten());
+    };
   }, []);
 
   const handleCheckUpdate = async () => {
@@ -145,25 +159,24 @@ export const AboutWindow = () => {
             </p>
 
             <p className='text-neutral-content text-xs'>
-              This software is licensed under the{' '}
+              本软件基于{' '}
               <Link
                 href='https://www.gnu.org/licenses/agpl-3.0.html'
                 className='text-blue-500 underline'
               >
-                GNU Affero General Public License v3.0
-              </Link>
-              . You are free to use, modify, and distribute this software under the terms of the
-              AGPL v3 license. Please see the license for more details.
+                GNU Affero 通用公共许可证 v3.0
+              </Link>{' '}
+              授权。你可以在 AGPL v3 条款下自由使用、修改和分发本软件，详情请参见许可证原文。
             </p>
             <p className='text-neutral-content text-xs'>
-              Source code is available at{' '}
+              源代码托管在{' '}
               <Link
                 href='https://github.com/poxenstudio/myreader'
                 className='text-blue-500 underline'
               >
                 GitHub
               </Link>
-              .
+              。
             </p>
           </div>
         </div>

@@ -2,8 +2,7 @@ use crate::allow_file_in_scopes;
 use std::path::PathBuf;
 use tauri::menu::MenuEvent;
 use tauri::menu::{MenuItemBuilder, SubmenuBuilder, HELP_SUBMENU_ID};
-use tauri::AppHandle;
-use tauri::Emitter;
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Clone, serde::Serialize)]
@@ -17,6 +16,24 @@ pub fn setup_macos_menu(app: &AppHandle) -> tauri::Result<()> {
 
     if let Some(item) = global_menu.get(HELP_SUBMENU_ID) {
         global_menu.remove(&item)?;
+    }
+
+    if let Some(app_submenu) = global_menu.items()?.first().and_then(|item| item.as_submenu()) {
+        if let Some(about_item) = app_submenu
+            .items()?
+            .into_iter()
+            .find(|item| {
+                item.as_predefined_menuitem()
+                    .and_then(|p| p.text().ok())
+                    .is_some_and(|text| text.starts_with("About "))
+            })
+        {
+            app_submenu.remove(&about_item)?;
+            let about_item = MenuItemBuilder::new(format!("About {}", app.package_info().name))
+                .id("about")
+                .build(app)?;
+            app_submenu.insert(&about_item, 0)?;
+        }
     }
 
     let open_item = MenuItemBuilder::new("Open...")
@@ -56,6 +73,13 @@ pub fn handle_menu_event(app: &AppHandle, event: &MenuEvent) {
     let opener = app.opener();
     if event.id() == "open_file" {
         handle_open_file(app);
+    } else if event.id() == "about" {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        let _ = app.emit("open-about-dialog", ());
     } else if event.id() == "privacy_policy" {
         let _ = opener.open_url("https://mybooks.top/privacy-policy.html", None::<&str>);
     } else if event.id() == "report_issue" {
