@@ -453,12 +453,14 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
           onClick={() => setApplyThemeToPDF(!applyThemeToPDF)}
         />
       )}
-      <MenuItem
-        label={_('Invert Image In Dark Mode')}
-        disabled={!isDarkMode}
-        Icon={invertImgColorInDark ? MdCheck : undefined}
-        onClick={() => setInvertImgColorInDark(!invertImgColorInDark)}
-      />
+      {bookData.book?.format !== 'PDF' && (
+        <MenuItem
+          label={_('Invert Image In Dark Mode')}
+          disabled={!isDarkMode}
+          Icon={invertImgColorInDark ? MdCheck : undefined}
+          onClick={() => setInvertImgColorInDark(!invertImgColorInDark)}
+        />
+      )}
     </Menu>
   );
 };

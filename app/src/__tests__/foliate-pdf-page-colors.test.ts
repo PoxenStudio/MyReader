@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 const OPS = {
   save: 1,
@@ -155,6 +155,32 @@ describe('PDF scanned page classification', () => {
     expect(classifyScannedPage(features)).toBe('document');
   });
 
+  it('classifies tinted paper text scans as documents and remaps them to theme colors', async () => {
+    const { extractPageFeatures, classifyScannedPage, remapScanPixels } = await import(
+      'foliate-js/pdf.js'
+    );
+    const width = 128;
+    const height = 160;
+    const data = makeRgba(width, height, (x, y) => {
+      const inTextBand = y >= 20 && y < 28 && x >= 20 && x < 100;
+      return inTextBand ? [35, 30, 25] : [246, 234, 200];
+    });
+    const features = extractPageFeatures(data, width, height);
+    expect(classifyScannedPage(features)).toBe('document');
+
+    const blank = makeRgba(64, 64, () => [246, 234, 200]);
+    expect(classifyScannedPage(extractPageFeatures(blank, 64, 64))).toBe('document');
+
+    const pixels = new Uint8ClampedArray([246, 234, 200, 255, 35, 30, 25, 255]);
+    remapScanPixels(pixels, 2, 1, '#e0e0e0', '#1e1e1e');
+    expect(pixels[0]!).toBeCloseTo(30, 0);
+    expect(pixels[1]!).toBeCloseTo(30, 0);
+    expect(pixels[2]!).toBeCloseTo(30, 0);
+    expect(pixels[4]!).toBeCloseTo(224, 0);
+    expect(pixels[5]!).toBeCloseTo(224, 0);
+    expect(pixels[6]!).toBeCloseTo(224, 0);
+  });
+
   it('preserves colorful illustrations and grayscale photos', async () => {
     const { extractPageFeatures, classifyScannedPage } = await import('foliate-js/pdf.js');
     const colorful = makeRgba(128, 128, (x, y) => {
@@ -225,6 +251,47 @@ describe('PDF scan pixel remapping', () => {
     expect(data[0]).toBeCloseTo(30, 0);
     expect(data[1]).toBeCloseTo(30, 0);
     expect(data[2]).toBeCloseTo(30, 0);
+  });
+});
+
+describe('PDF canvas pixel transform', () => {
+  it('transforms strips and writes them back', async () => {
+    const { transformCanvasPixels } = await import('foliate-js/pdf.js');
+    const data = new Uint8ClampedArray(4);
+    let puts = 0;
+    const ctx = {
+      getImageData: () => ({ data }),
+      putImageData: (imageData: { data: Uint8ClampedArray }) => {
+        puts++;
+        imageData.data[1] = 77;
+      },
+    };
+    const canvas = { width: 2, height: 1, getContext: () => ctx } as unknown as HTMLCanvasElement;
+    expect(
+      transformCanvasPixels(canvas, (pixels: Uint8ClampedArray) => {
+        pixels[0] = 123;
+      }),
+    ).toBe(true);
+    expect(puts).toBe(1);
+    expect(data[0]).toBe(123);
+    expect(data[1]).toBe(77);
+  });
+
+  it('returns false without throwing when canvas readback fails', async () => {
+    const { transformCanvasPixels } = await import('foliate-js/pdf.js');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const canvas = {
+      width: 10,
+      height: 10,
+      getContext: () => ({
+        getImageData: () => {
+          throw new Error('tainted canvas');
+        },
+      }),
+    } as unknown as HTMLCanvasElement;
+    expect(transformCanvasPixels(canvas, () => {})).toBe(false);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
 
