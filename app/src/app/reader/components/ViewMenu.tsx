@@ -445,9 +445,10 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
         Icon={themeMode === 'dark' ? BiMoon : themeMode === 'light' ? BiSun : TbSunMoon}
         onClick={cycleThemeMode}
       />
-      {bookData.book?.format === 'PDF' && appService?.supportsCanvasContext2DFilter && (
+      {bookData.book?.format === 'PDF' && (
         <MenuItem
           label={_('Apply Theme Colors to PDF')}
+          disabled={!isDarkMode}
           Icon={applyThemeToPDF ? MdCheck : undefined}
           onClick={() => setApplyThemeToPDF(!applyThemeToPDF)}
         />

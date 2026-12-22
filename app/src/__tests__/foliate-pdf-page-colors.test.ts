@@ -1,0 +1,252 @@
+import { describe, expect, it } from 'vitest';
+
+const OPS = {
+  save: 1,
+  restore: 2,
+  transform: 3,
+  paintImageXObject: 4,
+  paintInlineImageXObject: 5,
+  paintImageMaskXObject: 6,
+  paintImageMaskXObjectGroup: 7,
+  showText: 10,
+  showSpacedText: 11,
+  fill: 20,
+  eoFill: 21,
+  stroke: 22,
+  constructPath: 23,
+  beginGroup: 30,
+  endGroup: 31,
+  paintFormXObjectBegin: 32,
+  paintFormXObjectEnd: 33,
+  beginAnnotation: 34,
+  endAnnotation: 35,
+};
+
+const makePageAnalysis = (overrides: Record<string, unknown> = {}) => ({
+  imageRects: [[0, 0, 600, 800]],
+  textOps: 0,
+  vectorOps: 0,
+  imageOps: 1,
+  maxImageCoverage: 1,
+  unionCoverage: 1,
+  dominantRect: [0, 0, 600, 800],
+  pageWidth: 600,
+  pageHeight: 800,
+  ...overrides,
+});
+
+const makeRgba = (
+  width: number,
+  height: number,
+  fill: (x: number, y: number) => [number, number, number, number?],
+) => {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [r, g, b, a = 255] = fill(x, y);
+      const i = (y * width + x) * 4;
+      data[i] = r;
+      data[i + 1] = g;
+      data[i + 2] = b;
+      data[i + 3] = a;
+    }
+  }
+  return data;
+};
+
+describe('PDF scanned page detection', () => {
+  it('detects a full-page scan without text or vector content', async () => {
+    const { isScannedPage } = await import('foliate-js/pdf.js');
+    expect(isScannedPage(makePageAnalysis())).toBe(true);
+  });
+
+  it('rejects a digital page with many text or vector operations', async () => {
+    const { isScannedPage } = await import('foliate-js/pdf.js');
+    expect(isScannedPage(makePageAnalysis({ textOps: 11 }))).toBe(false);
+    expect(isScannedPage(makePageAnalysis({ vectorOps: 21 }))).toBe(false);
+  });
+
+  it('requires enough image coverage and a matching aspect ratio', async () => {
+    const { isScannedPage } = await import('foliate-js/pdf.js');
+    expect(
+      isScannedPage(
+        makePageAnalysis({
+          maxImageCoverage: 0.4,
+          unionCoverage: 0.4,
+          dominantRect: [0, 0, 240, 320],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isScannedPage(
+        makePageAnalysis({
+          dominantRect: [0, 0, 300, 300],
+          maxImageCoverage: 0.8,
+          unionCoverage: 0.8,
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isScannedPage(
+        makePageAnalysis({
+          maxImageCoverage: 0.5,
+          unionCoverage: 0.95,
+          dominantRect: [0, 0, 420, 800],
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it('analyzes operator lists for images, masks, text and vector ops', async () => {
+    const { analyzePageOperatorList } = await import('foliate-js/pdf.js');
+    (globalThis as unknown as { pdfjsLib: unknown }).pdfjsLib = { OPS };
+    const analysis = analyzePageOperatorList(
+      {
+        fnArray: [
+          OPS.paintImageXObject,
+          OPS.paintImageMaskXObject,
+          OPS.showText,
+          OPS.paintImageMaskXObjectGroup,
+          OPS.transform,
+          OPS.paintImageXObject,
+          OPS.restore,
+        ],
+        argsArray: [
+          ['img'],
+          ['mask'],
+          ['text'],
+          [[{ transform: [1, 0, 0, 1, 0, 0] }]],
+          [0.5, 0, 0, 0.5, 0, 0],
+          ['img2'],
+          null,
+        ],
+      },
+      [600, 0, 0, 800, 0, 0],
+      600,
+      800,
+    );
+    expect(analysis.imageRects).toHaveLength(2);
+    expect(analysis.imageRects[1]).toEqual([0, 0, 300, 400]);
+    expect(analysis.imageOps).toBe(4);
+    expect(analysis.textOps).toBe(1);
+    expect(analysis.maxImageCoverage).toBe(1);
+    expect(analysis.unionCoverage).toBe(1);
+  });
+});
+
+describe('PDF scanned page classification', () => {
+  it('classifies a neutral text scan as a document page', async () => {
+    const { extractPageFeatures, classifyScannedPage } = await import('foliate-js/pdf.js');
+    const width = 128;
+    const height = 160;
+    const data = makeRgba(width, height, (x, y) => {
+      const inTextBand = y >= 20 && y < 28 && x >= 20 && x < 100;
+      return inTextBand ? [20, 20, 20] : [244, 242, 235];
+    });
+    const features = extractPageFeatures(data, width, height);
+    expect(features).not.toBeNull();
+    expect(classifyScannedPage(features)).toBe('document');
+  });
+
+  it('classifies a near-blank paper scan as a document page', async () => {
+    const { extractPageFeatures, classifyScannedPage } = await import('foliate-js/pdf.js');
+    const data = makeRgba(64, 64, () => [250, 248, 240]);
+    const features = extractPageFeatures(data, 64, 64);
+    expect(classifyScannedPage(features)).toBe('document');
+  });
+
+  it('preserves colorful illustrations and grayscale photos', async () => {
+    const { extractPageFeatures, classifyScannedPage } = await import('foliate-js/pdf.js');
+    const colorful = makeRgba(128, 128, (x, y) => {
+      const palette: [number, number, number][] = [
+        [220, 40, 40],
+        [40, 160, 60],
+        [30, 60, 200],
+        [240, 200, 40],
+        [230, 120, 30],
+      ];
+      return palette[(Math.floor(x / 16) + Math.floor(y / 16)) % palette.length]!;
+    });
+    expect(classifyScannedPage(extractPageFeatures(colorful, 128, 128))).toBe('illustration');
+
+    const photo = makeRgba(128, 128, (x, y) => {
+      const v = Math.round(30 + ((x + y) / 254) * 140);
+      return [v, v, v];
+    });
+    expect(classifyScannedPage(extractPageFeatures(photo, 128, 128))).toBe('photo');
+  });
+});
+
+describe('PDF scan pixel remapping', () => {
+  const foreground = '#e0e0e0';
+  const background = '#1e1e1e';
+
+  it('swaps paper and ink onto theme colors and preserves alpha', async () => {
+    const { remapScanPixels } = await import('foliate-js/pdf.js');
+    const data = new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 128]);
+    remapScanPixels(data, 2, 1, foreground, background);
+    expect(data[0]).toBeCloseTo(30, 0);
+    expect(data[1]).toBeCloseTo(30, 0);
+    expect(data[2]).toBeCloseTo(30, 0);
+    expect(data[4]).toBeCloseTo(224, 0);
+    expect(data[5]).toBeCloseTo(224, 0);
+    expect(data[6]).toBeCloseTo(224, 0);
+    expect(data[3]).toBe(255);
+    expect(data[7]).toBe(128);
+  });
+
+  it('maps midtones monotonically between background and foreground', async () => {
+    const { remapScanPixels } = await import('foliate-js/pdf.js');
+    const data = new Uint8ClampedArray([90, 90, 90, 255, 110, 110, 110, 255, 130, 130, 130, 255]);
+    remapScanPixels(data, 3, 1, foreground, background);
+    const dark = data[0]!;
+    const mid = data[4]!;
+    const light = data[8]!;
+    expect(dark).toBeGreaterThan(mid);
+    expect(mid).toBeGreaterThan(light);
+    expect(light).toBeGreaterThan(30);
+    expect(dark).toBeLessThan(224);
+  });
+
+  it('protects colored pixels and compresses highlights', async () => {
+    const { remapScanPixels } = await import('foliate-js/pdf.js');
+    const data = new Uint8ClampedArray([255, 0, 0, 255, 255, 255, 0, 255]);
+    remapScanPixels(data, 2, 1, foreground, background);
+    expect(data[0]!).toBeGreaterThan(data[1]! + 100);
+    expect(data[0]!).toBeGreaterThan(data[2]! + 100);
+    expect(data[4]!).toBeGreaterThan(data[6]! + 50);
+    expect(data[4]!).toBeLessThan(200);
+  });
+
+  it('maps warm paper tint onto the theme background', async () => {
+    const { remapScanPixels } = await import('foliate-js/pdf.js');
+    const data = new Uint8ClampedArray([245, 235, 205, 255]);
+    remapScanPixels(data, 1, 1, foreground, background);
+    expect(data[0]).toBeCloseTo(30, 0);
+    expect(data[1]).toBeCloseTo(30, 0);
+    expect(data[2]).toBeCloseTo(30, 0);
+  });
+});
+
+describe('PDF digital page color matrix', () => {
+  it('maps black and white onto theme colors in the pixel fallback', async () => {
+    const { getPageColorMatrix, applyColorMatrixPixels } = await import('foliate-js/pdf.js');
+    const matrix = getPageColorMatrix({ foreground: '#e0e0e0', background: '#1e1e1e' });
+    expect(matrix).not.toBeNull();
+    const data = new Uint8ClampedArray([0, 0, 0, 255, 255, 255, 255, 255]);
+    applyColorMatrixPixels(data, matrix);
+    expect(data[0]).toBeCloseTo(224, 0);
+    expect(data[1]).toBeCloseTo(224, 0);
+    expect(data[2]).toBeCloseTo(224, 0);
+    expect(data[4]).toBeCloseTo(30, 0);
+    expect(data[5]).toBeCloseTo(30, 0);
+    expect(data[6]).toBeCloseTo(30, 0);
+    expect(data[3]).toBe(255);
+    expect(data[7]).toBe(255);
+  });
+
+  it('returns no matrix for the default white paper and black text', async () => {
+    const { getPageColorMatrix } = await import('foliate-js/pdf.js');
+    expect(getPageColorMatrix({ foreground: '#000000', background: '#ffffff' })).toBeNull();
+  });
+});

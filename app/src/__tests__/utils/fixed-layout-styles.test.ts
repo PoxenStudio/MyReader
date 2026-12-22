@@ -59,9 +59,9 @@ function makeThemeCode(overrides: Partial<ThemeCode> = {}): ThemeCode {
 }
 
 /** Run applyFixedlayoutStyles on a fresh document and return the injected CSS. */
-function fixedLayoutCss(vs: ViewSettings, theme: ThemeCode): string {
+function fixedLayoutCss(vs: ViewSettings, theme: ThemeCode, isPdf = false): string {
   const doc = document.implementation.createHTMLDocument('test');
-  applyFixedlayoutStyles(doc, vs, theme);
+  applyFixedlayoutStyles(doc, vs, theme, isPdf);
   return doc.getElementById('fixed-layout-styles')?.textContent ?? '';
 }
 
@@ -104,5 +104,28 @@ describe('applyFixedlayoutStyles contrast filter', () => {
       makeThemeCode(),
     );
     expect(css).not.toContain('contrast(');
+  });
+
+  it('keeps the PDF canvas out of CSS invert while images still invert', () => {
+    const css = fixedLayoutCss(
+      makeViewSettings({ invertImgColorInDark: true }),
+      makeThemeCode({ isDarkMode: true, bg: '#1a1a1a', fg: '#e0e0e0' }),
+      true,
+    );
+    const imgRule = /\n\s+img \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    const canvasRule = /\n\s+canvas \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(imgRule).toContain('invert(100%)');
+    expect(canvasRule).not.toContain('invert(100%)');
+  });
+
+  it('keeps contrast on the PDF canvas without inverting it', () => {
+    const css = fixedLayoutCss(
+      makeViewSettings({ contrast: 150, invertImgColorInDark: true }),
+      makeThemeCode({ isDarkMode: true, bg: '#1a1a1a', fg: '#e0e0e0' }),
+      true,
+    );
+    const canvasRule = /\n\s+canvas \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(canvasRule).toContain('filter: contrast(150%)');
+    expect(canvasRule).not.toContain('invert(100%)');
   });
 });

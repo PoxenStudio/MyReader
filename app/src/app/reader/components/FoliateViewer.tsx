@@ -521,15 +521,18 @@ const FoliateViewer: React.FC<{
       });
 
       if (bookDoc.rendition?.layout === 'pre-paginated') {
-        applyFixedlayoutStyles(detail.doc, viewSettings);
+        const isPdf = bookData.book?.format === 'PDF';
+        applyFixedlayoutStyles(detail.doc, viewSettings, undefined, isPdf);
         const themeCode = getThemeCode();
-        if (bookData.book?.format === 'PDF' && themeCode && renderer) {
-          renderer.pageColors = viewSettings.applyThemeToPDF
-            ? {
-                background: themeCode.bg,
-                foreground: themeCode.fg,
-              }
-            : undefined;
+        if (isPdf && themeCode && renderer) {
+          renderer.pageColors =
+            themeCode.isDarkMode && viewSettings.applyThemeToPDF
+              ? {
+                  background: themeCode.bg,
+                  foreground: themeCode.fg,
+                  keepImages: true,
+                }
+              : undefined;
         }
       }
 
@@ -1256,23 +1259,26 @@ const FoliateViewer: React.FC<{
       const renderer = viewRef.current.renderer;
       const viewSettings = getViewSettings(bookKey)!;
       viewRef.current.renderer.setStyles?.(getStyles(viewSettings, undefined, getLoadedFonts()));
+      const isPdf = bookData?.book?.format === 'PDF';
       const docs = viewRef.current.renderer.getContents();
       docs.forEach(({ doc }) => {
         if (bookDoc.rendition?.layout === 'pre-paginated') {
-          applyFixedlayoutStyles(doc, viewSettings);
+          applyFixedlayoutStyles(doc, viewSettings, undefined, isPdf);
         }
         applyThemeModeClass(doc, isDarkMode);
         applyScrollModeClass(doc, viewSettings.scrolled || false);
         applyScrollbarStyle(document, viewSettings.hideScrollbar || false);
       });
 
-      if (bookData?.book?.format === 'PDF' && themeCode && renderer) {
-        renderer.pageColors = viewSettings.applyThemeToPDF
-          ? {
-              background: themeCode.bg,
-              foreground: themeCode.fg,
-            }
-          : undefined;
+      if (isPdf && themeCode && renderer) {
+        renderer.pageColors =
+          isDarkMode && viewSettings.applyThemeToPDF
+            ? {
+                background: themeCode.bg,
+                foreground: themeCode.fg,
+                keepImages: true,
+              }
+            : undefined;
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

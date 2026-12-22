@@ -336,7 +336,7 @@ export const DEFAULT_BOOK_STYLE: BookStyle = {
   spreadMode: 'auto',
   keepCoverSpread: true,
   invertImgColorInDark: false,
-  applyThemeToPDF: false,
+  applyThemeToPDF: true,
   contrast: 100,
 };
 

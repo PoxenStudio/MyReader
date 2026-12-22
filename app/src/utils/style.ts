@@ -1360,6 +1360,7 @@ export const applyFixedlayoutStyles = (
   document: Document,
   viewSettings: ViewSettings,
   themeCode?: ThemeCode,
+  isPdf = false,
 ) => {
   if (!themeCode) {
     themeCode = getThemeCode();
@@ -1373,7 +1374,27 @@ export const applyFixedlayoutStyles = (
   if (isDarkMode && invertImgColorInDark) imgFilters.push('invert(100%)');
   if (contrast !== 100) imgFilters.push(`contrast(${contrast}%)`);
   const imgFilter = imgFilters.length ? `filter: ${imgFilters.join(' ')};` : '';
+  const canvasFilters: string[] = [];
+  if (!isPdf && isDarkMode && invertImgColorInDark) canvasFilters.push('invert(100%)');
+  if (contrast !== 100) canvasFilters.push(`contrast(${contrast}%)`);
+  const canvasFilter = canvasFilters.length ? `filter: ${canvasFilters.join(' ')};` : '';
   const darkMixBlendMode = bg === '#000000' ? 'luminosity' : 'overlay';
+  const mixBlendMode = overrideColor
+    ? `mix-blend-mode: ${isDarkMode ? darkMixBlendMode : 'multiply'};`
+    : '';
+  const filterRules = isPdf
+    ? `img {
+      ${imgFilter}
+      ${mixBlendMode}
+    }
+    canvas {
+      ${canvasFilter}
+      ${mixBlendMode}
+    }`
+    : `img, canvas {
+      ${imgFilter}
+      ${mixBlendMode}
+    }`;
   const existingStyleId = 'fixed-layout-styles';
   let style = document.getElementById(existingStyleId) as HTMLStyleElement;
   if (style) {
@@ -1399,10 +1420,7 @@ export const applyFixedlayoutStyles = (
       height: fit-content;
       background-color: var(--theme-bg-color);
     }
-    img, canvas {
-      ${imgFilter}
-      ${overrideColor ? `mix-blend-mode: ${isDarkMode ? darkMixBlendMode : 'multiply'};` : ''}
-    }
+    ${filterRules}
     img.singlePage {
       position: relative;
     }
