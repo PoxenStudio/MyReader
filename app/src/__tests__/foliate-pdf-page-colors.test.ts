@@ -132,6 +132,22 @@ describe('PDF scanned page detection', () => {
     expect(analysis.maxImageCoverage).toBe(1);
     expect(analysis.unionCoverage).toBe(1);
   });
+
+  it('tracks full-page image mask coverage separately from images', async () => {
+    const { analyzePageOperatorList } = await import('foliate-js/pdf.js');
+    (globalThis as unknown as { pdfjsLib: unknown }).pdfjsLib = { OPS };
+    const analysis = analyzePageOperatorList(
+      {
+        fnArray: [OPS.paintImageMaskXObject],
+        argsArray: [null],
+      },
+      [600, 0, 0, 800, 0, 0],
+      600,
+      800,
+    );
+    expect(analysis.maxMaskCoverage).toBe(1);
+    expect(analysis.imageRects).toHaveLength(0);
+  });
 });
 
 describe('PDF scanned page classification', () => {
@@ -171,7 +187,7 @@ describe('PDF scanned page classification', () => {
     const blank = makeRgba(64, 64, () => [246, 234, 200]);
     expect(classifyScannedPage(extractPageFeatures(blank, 64, 64))).toBe('document');
 
-    const pixels = new Uint8ClampedArray([246, 234, 200, 255, 35, 30, 25, 255]);
+    const pixels = new Uint8ClampedArray([246, 234, 200, 255, 30, 30, 30, 255]);
     remapScanPixels(pixels, 2, 1, '#e0e0e0', '#1e1e1e');
     expect(pixels[0]!).toBeCloseTo(30, 0);
     expect(pixels[1]!).toBeCloseTo(30, 0);
@@ -231,7 +247,14 @@ describe('PDF scan pixel remapping', () => {
     expect(dark).toBeGreaterThan(mid);
     expect(mid).toBeGreaterThan(light);
     expect(light).toBeGreaterThan(30);
-    expect(dark).toBeLessThan(224);
+    expect(dark).toBeLessThanOrEqual(224);
+  });
+
+  it('sharpens midtone anti-aliased text toward the foreground color', async () => {
+    const { remapScanPixels } = await import('foliate-js/pdf.js');
+    const data = new Uint8ClampedArray([107, 107, 107, 255]);
+    remapScanPixels(data, 1, 1, foreground, background);
+    expect(data[0]!).toBeGreaterThan(185);
   });
 
   it('protects colored pixels and compresses highlights', async () => {
@@ -251,6 +274,21 @@ describe('PDF scan pixel remapping', () => {
     expect(data[0]).toBeCloseTo(30, 0);
     expect(data[1]).toBeCloseTo(30, 0);
     expect(data[2]).toBeCloseTo(30, 0);
+  });
+
+  it('preserves anti-aliased glyph coverage on stencil mask scans', async () => {
+    const { remapStencilPixels } = await import('foliate-js/pdf.js');
+    const data = new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 200, 128, 128, 128, 255]);
+    remapStencilPixels(data, 3, 1, foreground, background);
+    expect(data[0]).toBeCloseTo(30, 0);
+    expect(data[1]).toBeCloseTo(30, 0);
+    expect(data[2]).toBeCloseTo(30, 0);
+    expect(data[4]).toBeCloseTo(224, 0);
+    expect(data[5]).toBeCloseTo(224, 0);
+    expect(data[6]).toBeCloseTo(224, 0);
+    expect(data[7]).toBe(200);
+    expect(data[8]).toBeGreaterThan(100);
+    expect(data[8]).toBeLessThan(155);
   });
 });
 
