@@ -219,6 +219,58 @@ describe('PDF scanned page classification', () => {
   });
 });
 
+describe('PDF scanned page photo rect detection', () => {
+  it('detects a dense photo region and ignores text rows', async () => {
+    const { detectPhotoRectsFromPixels } = await import('foliate-js/pdf.js');
+    const width = 200;
+    const height = 300;
+    const data = makeRgba(width, height, (x, y) => {
+      if (y < 120) {
+        if (y >= 20 && y < 110 && (y - 20) % 12 < 7 && x >= 20 && x < 180) {
+          const phase = (x + Math.floor((y - 20) / 12) * 7) % 30;
+          if (phase < 6) return [10, 10, 10];
+          if (phase < 15) return [130, 130, 130];
+        }
+        return [248, 248, 245];
+      }
+      if (y >= 150 && y < 290 && x >= 15 && x < 185) {
+        const v = Math.round(70 + ((x - 15) / 170) * 110 + ((x * 7 + y * 13) % 17) - 8);
+        return [v, v, v];
+      }
+      return [250, 250, 248];
+    });
+    const rects = detectPhotoRectsFromPixels(data, width, height);
+    expect(rects).toHaveLength(1);
+    const [x0, y0, x1, y1] = rects[0]!;
+    expect(x0).toBeLessThan(30);
+    expect(x1).toBeGreaterThan(170);
+    expect(y0).toBeGreaterThanOrEqual(140);
+    expect(y0).toBeLessThanOrEqual(160);
+    expect(y1).toBeGreaterThan(280);
+  });
+
+  it('returns no photo rects for a plain text scan page', async () => {
+    const { detectPhotoRectsFromPixels } = await import('foliate-js/pdf.js');
+    const data = makeRgba(200, 300, (x, y) => {
+      const inText = y >= 20 && y < 280 && y % 14 < 6 && x >= 20 && x < 180 && x % 36 < 12;
+      return inText ? [20, 20, 20] : [248, 248, 245];
+    });
+    expect(detectPhotoRectsFromPixels(data, 200, 300)).toEqual([]);
+  });
+
+  it('rejects antialiased text rows with gray edge pixels', async () => {
+    const { detectPhotoRectsFromPixels } = await import('foliate-js/pdf.js');
+    const data = makeRgba(240, 300, (x, y) => {
+      if (y < 24 || y >= 284 || (y - 24) % 12 >= 7) return [248, 248, 245];
+      const phase = (x + Math.floor((y - 24) / 12) * 7) % 30;
+      if (phase < 6) return [10, 10, 10];
+      if (phase < 15) return [130, 130, 130];
+      return [248, 248, 245];
+    });
+    expect(detectPhotoRectsFromPixels(data, 240, 300)).toEqual([]);
+  });
+});
+
 describe('PDF scan pixel remapping', () => {
   const foreground = '#e0e0e0';
   const background = '#1e1e1e';
@@ -257,6 +309,23 @@ describe('PDF scan pixel remapping', () => {
     expect(data[0]!).toBeGreaterThan(185);
   });
 
+  it('keeps light antialiased text strokes visible with a bright paper threshold', async () => {
+    const { remapScanPixels } = await import('foliate-js/pdf.js');
+    const data = new Uint8ClampedArray([160, 160, 160, 255]);
+    remapScanPixels(data, 1, 1, foreground, background);
+    expect(data[0]!).toBeGreaterThan(80);
+  });
+
+  it('adapts the paper threshold to page paper luminance', async () => {
+    const { remapScanPixels } = await import('foliate-js/pdf.js');
+    const dimPaper = new Uint8ClampedArray([190, 190, 190, 255]);
+    remapScanPixels(dimPaper, 1, 1, foreground, background, { paperLuminance: 0.75 });
+    expect(dimPaper[0]!).toBeCloseTo(30, 0);
+    const brightPaper = new Uint8ClampedArray([190, 190, 190, 255]);
+    remapScanPixels(brightPaper, 1, 1, foreground, background, { paperLuminance: 1 });
+    expect(brightPaper[0]!).toBeGreaterThan(40);
+  });
+
   it('protects colored pixels and compresses highlights', async () => {
     const { remapScanPixels } = await import('foliate-js/pdf.js');
     const data = new Uint8ClampedArray([255, 0, 0, 255, 255, 255, 0, 255]);
@@ -274,6 +343,24 @@ describe('PDF scan pixel remapping', () => {
     expect(data[0]).toBeCloseTo(30, 0);
     expect(data[1]).toBeCloseTo(30, 0);
     expect(data[2]).toBeCloseTo(30, 0);
+  });
+
+  it('protects grayscale photo pixels inside photo rects', async () => {
+    const { remapScanPixels } = await import('foliate-js/pdf.js');
+    const data = new Uint8ClampedArray([128, 128, 128, 255, 128, 128, 128, 255]);
+    remapScanPixels(data, 2, 1, foreground, background, { photoRects: [[0, 0, 1, 1]], offsetY: 0 });
+    expect(data[0]).toBeCloseTo(128, 0);
+    expect(data[1]).toBeCloseTo(128, 0);
+    expect(data[2]).toBeCloseTo(128, 0);
+    expect(data[4]).toBeGreaterThan(150);
+  });
+
+  it('matches photo rects against strip offsets', async () => {
+    const { remapScanPixels } = await import('foliate-js/pdf.js');
+    const data = new Uint8ClampedArray([128, 128, 128, 255, 128, 128, 128, 255]);
+    remapScanPixels(data, 2, 1, foreground, background, { photoRects: [[0, 2, 1, 3]], offsetY: 2 });
+    expect(data[0]).toBeCloseTo(128, 0);
+    expect(data[4]).toBeGreaterThan(150);
   });
 
   it('preserves anti-aliased glyph coverage on stencil mask scans', async () => {
