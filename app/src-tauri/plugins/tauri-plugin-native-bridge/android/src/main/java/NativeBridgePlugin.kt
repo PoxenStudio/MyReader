@@ -40,8 +40,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.ActivityResultLauncher
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.appcompat.app.AppCompatActivity
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -50,6 +50,8 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.Plugin
+import app.tauri.plugin.PluginHandle
+import app.tauri.plugin.PluginManager
 import app.tauri.plugin.Invoke
 import org.json.JSONArray
 import org.json.JSONObject
@@ -196,6 +198,8 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     private var redirectScheme = "readest"
     private var redirectHost = "auth-callback"
     private var webViewRef: WebView? = null
+    // A recreated activity still carries the intent that launched the app.
+    private var launchIntentHandled = false
     private val billingManager by lazy {
         BillingManager(activity)
     }
@@ -208,6 +212,9 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     override fun onDestroy() {
         pluginScope.cancel()
         instance = null
+        pendingNasLoginInvoke = null
+        pendingDirectoryPickerInvoke = null
+        destroyedHandle = handle
     }
 
     // ── Hardware key interception ─────────────────────────────────────
@@ -215,12 +222,13 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     // Tauri plugin (unlike onNewIntent/onResume/etc, which the generated
     // TauriActivity does forward). The only reliable interception point
     // is Window.dispatchKeyEvent, which normally requires overriding it
-    // on MainActivity — but MainActivity is generated output (gitignored,
-    // recreated by `tauri android build`) so any edits there don't
-    // survive. Instead we wrap the Activity's existing Window.Callback
-    // from here, inside plugin code that's checked into the repo. This
-    // mirrors how the iOS side keeps its volume-key interception fully
-    // inside the plugin (AVAudioSession KVO) without touching AppDelegate.
+    // on MainActivity. Our generated MainActivity is replaced from a tracked
+    // template by `scripts/prepare-android-project.ts`, but that hook is only
+    // for rebinding the plugin after activity recreation; key handling stays
+    // here. Instead we wrap the Activity's existing Window.Callback from here,
+    // inside plugin code that's checked into the repo. This mirrors how the
+    // iOS side keeps its volume-key interception fully inside the plugin
+    // (AVAudioSession KVO) without touching AppDelegate.
     //
     // Back-key interception is intentionally NOT handled here: KEYCODE_BACK
     // only reaches dispatchKeyEvent on 3-button nav, not gesture nav (which
@@ -292,6 +300,214 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         var pendingInvoke: Invoke? = null
         private var instance: NativeBridgePlugin? = null
         fun getInstance(): NativeBridgePlugin? = instance
+        private var destroyedHandle: PluginHandle? = null
+
+        // MainActivity registers these launchers on its own Activity and
+        // forwards results here. Tauri's PluginManager registers its result
+        // launchers only once for the first Activity, so they go stale after
+        // an activity recreation.
+        private var nasLoginLauncher: ActivityResultLauncher<Intent>? = null
+        private var directoryPickerLauncher: ActivityResultLauncher<Intent>? = null
+        // These Invokes belong to the WebView that issued the command. If the
+        // Activity is recreated, the WebView reloads and the result cannot
+        // reach the new page; onDestroy clears the slots so a later result is
+        // ignored and the new page can start a fresh request.
+        private var pendingNasLoginInvoke: Invoke? = null
+        private var pendingDirectoryPickerInvoke: Invoke? = null
+
+        fun attachActivityResultLaunchers(
+            nasLogin: ActivityResultLauncher<Intent>,
+            directoryPicker: ActivityResultLauncher<Intent>,
+        ) {
+            nasLoginLauncher = nasLogin
+            directoryPickerLauncher = directoryPicker
+        }
+
+        private fun listKey(value: Any?): List<String>? = when (value) {
+            null -> null
+            is List<*> -> value.mapNotNull { it?.toString() }.sorted()
+            is Array<*> -> value.mapNotNull { it?.toString() }.sorted()
+            else -> listOf(value.toString())
+        }
+
+        private fun clipsMatch(oldClip: android.content.ClipData?, newClip: android.content.ClipData?): Boolean {
+            if (oldClip == null || newClip == null) {
+                return oldClip == null && newClip == null
+            }
+            if (oldClip.itemCount != newClip.itemCount) return false
+            val oldDesc = oldClip.description
+            val newDesc = newClip.description
+            if (oldDesc.mimeTypeCount != newDesc.mimeTypeCount) return false
+            val oldTypes = (0 until oldDesc.mimeTypeCount).map { oldDesc.getMimeType(it) }.sorted()
+            val newTypes = (0 until newDesc.mimeTypeCount).map { newDesc.getMimeType(it) }.sorted()
+            if (oldTypes != newTypes) return false
+            for (index in 0 until oldClip.itemCount) {
+                val oldItem = oldClip.getItemAt(index)
+                val newItem = newClip.getItemAt(index)
+                if (oldItem.uri?.toString() != newItem.uri?.toString()) return false
+                if (oldItem.text?.toString() != newItem.text?.toString()) return false
+                if (oldItem.htmlText?.toString() != newItem.htmlText?.toString()) return false
+                if (oldItem.intent?.toUri(Intent.URI_INTENT_SCHEME) !=
+                    newItem.intent?.toUri(Intent.URI_INTENT_SCHEME)
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private fun launchIntentsMatch(oldIntent: Intent?, newIntent: Intent?): Boolean {
+            if (oldIntent == null || newIntent == null) {
+                return oldIntent == null && newIntent == null
+            }
+            if (!oldIntent.filterEquals(newIntent)) return false
+            return try {
+                if (!clipsMatch(oldIntent.clipData, newIntent.clipData)) return false
+                // filterEquals ignores extras and clipData; include the payload
+                // keys used by share/Open-with intents so a new payload with the
+                // same filter is not mistaken for the recreated activity's
+                // already-handled intent.
+                val oldExtras = oldIntent.extras
+                val newExtras = newIntent.extras
+                if (listKey(oldExtras?.get(Intent.EXTRA_STREAM)) !=
+                    listKey(newExtras?.get(Intent.EXTRA_STREAM))
+                ) {
+                    return false
+                }
+                if (listKey(oldExtras?.get(Intent.EXTRA_MIME_TYPES)) !=
+                    listKey(newExtras?.get(Intent.EXTRA_MIME_TYPES))
+                ) {
+                    return false
+                }
+                val payloadKeys = listOf(
+                    Intent.EXTRA_TEXT,
+                    Intent.EXTRA_HTML_TEXT,
+                    Intent.EXTRA_SUBJECT,
+                    Intent.EXTRA_TITLE,
+                )
+                for (key in payloadKeys) {
+                    if (oldExtras?.get(key)?.toString() != newExtras?.get(key)?.toString()) {
+                        return false
+                    }
+                }
+                true
+            } catch (_: Exception) {
+                // Unreadable/unsupported payload: treat as a different intent
+                // so it is handled rather than crashing or being dropped.
+                false
+            }
+        }
+
+        /**
+         * Tauri creates its plugins once per process, but Android can recreate
+         * the activity in it (e.g. a system font size change) and this plugin
+         * would go on working on the destroyed one. Put a new plugin in its
+         * place; Tauri loads it with the new activity's WebView. A [recreated]
+         * activity still has the intent the destroyed one handled; a new one
+         * brings its own.
+         *
+         * Called from MainActivity.onCreate after super.onCreate; the tracked
+         * MainActivity template is installed by scripts/prepare-android-project.ts.
+         */
+        fun replaceDestroyed(activity: Activity, recreated: Boolean) {
+            // PluginManager.onActivityCreate() returns early once initialized,
+            // leaving this reference on the destroyed Activity. The result
+            // launchers used by this plugin come from MainActivity instead;
+            // PluginHandle.validatePermissions() still reads this field.
+            if (activity is AppCompatActivity) {
+                PluginManager.activity = activity
+            }
+            val handle = destroyedHandle ?: return
+            destroyedHandle = null
+            val destroyed = handle.instance as NativeBridgePlugin
+            val plugin = NativeBridgePlugin(activity)
+            // Let Launcher result callbacks before the new WebView's load()
+            // use the current Activity for persistable URI permissions.
+            instance = plugin
+            val sameLaunchIntent = launchIntentsMatch(destroyed.activity.intent, activity.intent)
+            // Only skip the launch intent when the destroyed plugin really
+            // handled the same intent. If it was recreated before the old
+            // plugin had loaded, or a new intent arrived with the recreated
+            // activity, let the new plugin handle it.
+            plugin.launchIntentHandled = recreated &&
+                destroyed.launchIntentHandled &&
+                sameLaunchIntent
+            if (recreated) {
+                plugin.volumeKeysIntercepted = destroyed.volumeKeysIntercepted
+                plugin.pageTurnerKeysIntercepted = destroyed.pageTurnerKeysIntercepted
+                plugin.keyLearnMode = destroyed.keyLearnMode
+                // A book to open that the destroyed page hadn't taken yet.
+                synchronized(destroyed.pendingEventsLock) {
+                    plugin.pendingEvents.putAll(
+                        destroyed.pendingEvents.mapValues { it.value.toMutableList() },
+                    )
+                }
+            } else {
+                // A normal relaunch after finishing the old activity is a new
+                // session: drop the old session's queued events/callbacks.
+                pendingNasLoginInvoke = null
+                pendingDirectoryPickerInvoke = null
+            }
+            PluginManager.load(null, handle.name, plugin, handle.config)
+        }
+
+        fun onNasLoginResult(result: ActivityResult) {
+            val invoke = pendingNasLoginInvoke ?: return
+            pendingNasLoginInvoke = null
+            resolveNasLoginResult(invoke, result)
+        }
+
+        private fun resolveNasLoginResult(invoke: Invoke, result: ActivityResult) {
+            val cookies = JSArray()
+            var lastUrl = ""
+            if (result.resultCode == Activity.RESULT_OK) {
+                lastUrl = result.data?.getStringExtra(NasLoginActivity.EXTRA_LAST_URL)?.trim().orEmpty()
+                val raw = result.data?.getStringExtra(NasLoginActivity.EXTRA_RESULT)
+                if (!raw.isNullOrEmpty()) {
+                    try {
+                        val arr = JSONArray(raw)
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            val name = item.optString("name")
+                            val value = item.optString("value")
+                            val domain = item.optString("domain")
+                            if (name.isEmpty()) continue
+                            val entry = JSObject()
+                            entry.put("name", name)
+                            entry.put("value", value)
+                            if (domain.isNotEmpty()) {
+                                entry.put("domain", domain)
+                            }
+                            cookies.put(entry)
+                        }
+                    } catch (e: Exception) {
+                        Log.w("NativeBridge", "Failed to parse NAS login cookies: ${e.message}")
+                    }
+                }
+            }
+            val out = JSObject()
+            out.put("cookies", cookies)
+            if (lastUrl.isNotEmpty()) {
+                out.put("lastUrl", lastUrl)
+            }
+            invoke.resolve(out)
+        }
+
+        fun onDirectoryPickerResult(result: ActivityResult) {
+            val invoke = pendingDirectoryPickerInvoke ?: return
+            pendingDirectoryPickerInvoke = null
+            val plugin = instance
+            if (plugin != null) {
+                plugin.handleDirectorySelected(result.data?.data, invoke)
+            } else {
+                val out = JSObject()
+                out.put("cancelled", true)
+                out.put("uri", null)
+                out.put("path", null)
+                out.put("error", "Activity not ready")
+                invoke.resolve(out)
+            }
+        }
     }
 
     override fun load(webView: WebView) {
@@ -299,7 +515,10 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         webViewRef = webView
         super.load(webView)
         installKeyInterceptor(webView)
-        handleIntent(activity.intent)
+        if (!launchIntentHandled) {
+            handleIntent(activity.intent)
+            launchIntentHandled = true
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -532,57 +751,39 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
             invoke.reject("Invalid NAS login URL")
             return
         }
-        try {
-            val intent = Intent(activity, NasLoginActivity::class.java).apply {
-                putExtra(NasLoginActivity.EXTRA_URL, url)
-                args.title?.takeIf { it.isNotBlank() }?.let {
-                    putExtra(NasLoginActivity.EXTRA_TITLE, it)
-                }
-                args.userAgent?.takeIf { it.isNotBlank() }?.let {
-                    putExtra(NasLoginActivity.EXTRA_USER_AGENT, it)
-                }
+        val intent = Intent(activity, NasLoginActivity::class.java).apply {
+            putExtra(NasLoginActivity.EXTRA_URL, url)
+            args.title?.takeIf { it.isNotBlank() }?.let {
+                putExtra(NasLoginActivity.EXTRA_TITLE, it)
             }
-            startActivityForResult(invoke, intent, "handleNasLoginResult")
+            args.userAgent?.takeIf { it.isNotBlank() }?.let {
+                putExtra(NasLoginActivity.EXTRA_USER_AGENT, it)
+            }
+        }
+        val launcher = nasLoginLauncher
+        if (launcher == null) {
+            // Fallback for a stock generated MainActivity (tracked template
+            // not installed): PluginManager's launcher works until recreation.
+            try {
+                startActivityForResult(invoke, intent, "handleNasLoginResult")
+            } catch (e: Exception) {
+                invoke.reject("Failed to open NAS login: ${e.message}")
+            }
+            return
+        }
+        try {
+            pendingNasLoginInvoke?.reject("Superseded by a new NAS login request")
+            pendingNasLoginInvoke = invoke
+            launcher.launch(intent)
         } catch (e: Exception) {
+            pendingNasLoginInvoke = null
             invoke.reject("Failed to open NAS login: ${e.message}")
         }
     }
 
     @ActivityCallback
     private fun handleNasLoginResult(invoke: Invoke, result: ActivityResult) {
-        val cookies = JSArray()
-        var lastUrl = ""
-        if (result.resultCode == Activity.RESULT_OK) {
-            lastUrl = result.data?.getStringExtra(NasLoginActivity.EXTRA_LAST_URL)?.trim().orEmpty()
-            val raw = result.data?.getStringExtra(NasLoginActivity.EXTRA_RESULT)
-            if (!raw.isNullOrEmpty()) {
-                try {
-                    val arr = JSONArray(raw)
-                    for (i in 0 until arr.length()) {
-                        val item = arr.optJSONObject(i) ?: continue
-                        val name = item.optString("name")
-                        val value = item.optString("value")
-                        val domain = item.optString("domain")
-                        if (name.isEmpty()) continue
-                        val entry = JSObject()
-                        entry.put("name", name)
-                        entry.put("value", value)
-                        if (domain.isNotEmpty()) {
-                            entry.put("domain", domain)
-                        }
-                        cookies.put(entry)
-                    }
-                } catch (e: Exception) {
-                    Log.w("NativeBridge", "Failed to parse NAS login cookies: ${e.message}")
-                }
-            }
-        }
-        val out = JSObject()
-        out.put("cookies", cookies)
-        if (lastUrl.isNotEmpty()) {
-            out.put("lastUrl", lastUrl)
-        }
-        invoke.resolve(out)
+        resolveNasLoginResult(invoke, result)
     }
 
     @Command
@@ -1165,28 +1366,43 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         }
     }
 
-    // Tauri's Android `Plugin` base class has no `onActivityResult` override
-    // point (unlike `onNewIntent`, which is genuinely forwarded) — activity
-    // results are routed through `startActivityForResult(invoke, intent,
-    // callbackName)`, which registers `invoke` against `callbackName` and
-    // replays it into the matching `@ActivityCallback` method once the
-    // system picker returns. The previous implementation called the raw
-    // `Activity.startActivityForResult` + a same-named `handleActivityResult`
-    // that nothing ever invoked, so the picker promise on the JS side hung
-    // forever after the user chose a folder.
+    // Activity results are routed through launchers registered on MainActivity
+    // and forwarded to the plugin companion (see onDirectoryPickerResult and
+    // the tracked MainActivity.kt template). Tauri's PluginManager registers
+    // its own launchers only once, on the first Activity, so using
+    // startActivityForResult() here stops delivering results after a config
+    // change recreates the Activity.
     @Command
     fun select_directory(invoke: Invoke) {
-        try {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-            startActivityForResult(invoke, intent, "handleDirectoryPickerResult")
-        } catch (e: Exception) {
-            val result = JSObject()
-            result.put("cancelled", true)
-            result.put("uri", null)
-            result.put("path", null)
-            result.put("error", e.message)
-            invoke.resolve(result)
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        val launcher = directoryPickerLauncher
+        if (launcher == null) {
+            // Fallback for a stock generated MainActivity (tracked template
+            // not installed): PluginManager's launcher works until recreation.
+            try {
+                startActivityForResult(invoke, intent, "handleDirectoryPickerResult")
+            } catch (e: Exception) {
+                resolveDirectoryPickerError(invoke, e)
+            }
+            return
         }
+        try {
+            pendingDirectoryPickerInvoke?.reject("Superseded by a new directory picker request")
+            pendingDirectoryPickerInvoke = invoke
+            launcher.launch(intent)
+        } catch (e: Exception) {
+            pendingDirectoryPickerInvoke = null
+            resolveDirectoryPickerError(invoke, e)
+        }
+    }
+
+    private fun resolveDirectoryPickerError(invoke: Invoke, error: Exception) {
+        val result = JSObject()
+        result.put("cancelled", true)
+        result.put("uri", null)
+        result.put("path", null)
+        result.put("error", error.message)
+        invoke.resolve(result)
     }
 
     @ActivityCallback

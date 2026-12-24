@@ -170,7 +170,8 @@ pnpm android:init
 # 已有 build.gradle.kts，所以补丁必须在 init 后由 prepare 注入（幂等）。
 # prepare 会补上 native-bridge 的 foss/googleplay store 维度策略，并为
 # release 放行 usesCleartextTraffic（自建 http 词典服务器与有声书
-# 127.0.0.1 回环流都依赖明文 HTTP）。
+# 127.0.0.1 回环流都依赖明文 HTTP），还会用 tracked 模板替换生成的
+# MainActivity.kt（Activity 重建后把 native-bridge 插件重新绑定到新 Activity）。
 # 注意：android:init / android:prepare 需要 Node >= 22.6（--experimental-strip-types）。
 pnpm tauri icon ../data/icons/icon-manifest.json
 
