@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 
-// A tap on an image/table only opens the media viewer from the centre zone;
-// in the page-turn zones it turns the page like any other tap, so paging
-// through illustrated books doesn't keep opening the viewer by accident.
+// A touch tap on an image/table only opens the media viewer from the centre
+// zone; in the page-turn zones it turns the page like any other tap, so paging
+// through illustrated books doesn't keep opening the viewer by accident. A
+// mouse or pen click on the media is deliberate and opens it wherever it lands.
 const h = vi.hoisted(() => ({
   viewSettings: {} as Record<string, unknown>,
   viewState: { inited: true } as Record<string, unknown>,
@@ -82,6 +83,7 @@ const tap = async (
   screenX: number,
   media?: typeof MEDIA,
   windowX?: number,
+  pointerType?: string,
 ) => {
   await act(async () => {
     await handlePageFlip(
@@ -92,6 +94,7 @@ const tap = async (
           screenX,
           ...(windowX !== undefined && { windowX }),
           ...(media && { media }),
+          ...(pointerType && { pointerType }),
         },
       }),
     );
@@ -142,6 +145,40 @@ describe('usePagination media taps', () => {
     expect(openedMedia()).toEqual([]);
     expect(view.prev).toHaveBeenCalled();
     expect(h.setTTSPlayerVisible).not.toHaveBeenCalled();
+  });
+
+  test('a touch tap on an image in the left page-turn zone turns the page back', async () => {
+    const { result } = setup();
+    await tap(result.current.handlePageFlip, 100, MEDIA, undefined, 'touch');
+
+    expect(openedMedia()).toEqual([]);
+    expect(view.prev).toHaveBeenCalled();
+    expect(h.setTTSPlayerVisible).not.toHaveBeenCalled();
+  });
+
+  test('a mouse click on an image in the right page-turn zone opens the viewer', async () => {
+    const { result } = setup();
+    await tap(result.current.handlePageFlip, 900, MEDIA, undefined, 'mouse');
+
+    expect(openedMedia()).toEqual([{ type: 'iframe-open-media', bookKey: BOOK_KEY, ...MEDIA }]);
+    expect(view.next).not.toHaveBeenCalled();
+    expect(h.setHoveredBookKey).not.toHaveBeenCalled();
+  });
+
+  test('a mouse click on an image in the left page-turn zone opens the viewer', async () => {
+    const { result } = setup();
+    await tap(result.current.handlePageFlip, 100, MEDIA, undefined, 'mouse');
+
+    expect(openedMedia()).toEqual([{ type: 'iframe-open-media', bookKey: BOOK_KEY, ...MEDIA }]);
+    expect(view.prev).not.toHaveBeenCalled();
+  });
+
+  test('a pen click on an image in a page-turn zone opens the viewer', async () => {
+    const { result } = setup();
+    await tap(result.current.handlePageFlip, 900, MEDIA, undefined, 'pen');
+
+    expect(openedMedia()).toEqual([{ type: 'iframe-open-media', bookKey: BOOK_KEY, ...MEDIA }]);
+    expect(view.next).not.toHaveBeenCalled();
   });
 
   test('with tap-to-turn disabled, a tap anywhere on an image opens the viewer', async () => {

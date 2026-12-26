@@ -67,6 +67,11 @@ interface LayeredTurnTouchClaim {
   cleanupTimer?: ReturnType<typeof setTimeout>;
 }
 const layeredTurnTouchClaims = new Map<string, LayeredTurnTouchClaim>();
+// Pointer type of the latest pointerdown per book. Click events do not expose a
+// reliable pointerType on every engine (WebKit click is a plain MouseEvent), so
+// track it from pointerdown instead and let consumers tell a deliberate
+// mouse/pen media click from a touch tap.
+const pointerTypes = new Map<string, string>();
 const SYNTHESIZED_CLICK_SWIPE_DISTANCE_PX = 15;
 const SYNTHESIZED_CLICK_SUPPRESSION_MS = 750;
 const SYNTHESIZED_CLICK_POSITION_SLOP_PX = 15;
@@ -329,6 +334,10 @@ export const handleKeyup = (bookKey: string, event: KeyboardEvent) => {
   );
 };
 
+export const handlePointerDown = (bookKey: string, event: PointerEvent) => {
+  pointerTypes.set(bookKey, event.pointerType);
+};
+
 export const handleMousedown = (bookKey: string, event: MouseEvent) => {
   isMouseDown = true;
   longHoldTimeout = setTimeout(() => {
@@ -545,11 +554,14 @@ export const handleClick = (
 
     // In reflowable books a single tap on an image/table opens the image gallery
     // / table zoom (#4584) — it is the only gesture that does, since long-press
-    // fired mid-scroll and was removed (#5069). The tap is still reported as a
-    // single click carrying the media: usePagination opens the viewer only from
-    // the centre zone, so a tap in a page-turn zone keeps turning the page even
-    // when an illustration fills it. Fixed-layout books (PDF/comics/manga) keep
-    // plain tap-to-turn (media is null there).
+    // fired mid-scroll and was removed (#5069). The tap is reported as a single
+    // click carrying the media and the pointer type: touch taps open the viewer
+    // only from the centre zone so a tap in a page-turn zone keeps turning the
+    // page even when an illustration fills it, while mouse/pen clicks open it
+    // wherever they land (desktop clicks in a page-turn zone previously turned
+    // the page instead). Fixed-layout books (PDF/comics/manga) keep plain
+    // tap-to-turn (media is null there).
+    const pointerType = pointerTypes.get(bookKey);
     window.postMessage(
       {
         type: 'iframe-single-click',
@@ -563,7 +575,7 @@ export const handleClick = (
         // Window-space point, for consumers that hit-test the reader cell
         // (handwriting tap-to-edit); client coordinates are iframe-local.
         ...getWindowPoint(event),
-        ...(media && { media }),
+        ...(media && { media, ...(pointerType && { pointerType }) }),
         ...getKeyStatus(event),
       },
       '*',
