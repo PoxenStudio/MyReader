@@ -319,6 +319,18 @@ describe('getLayoutStyles branches (via getStyles)', () => {
     expect(css).toMatch(/line-height: 1\.6\s*[^!]/);
   });
 
+  it('renders sub-1.0 line-height without blocking it', () => {
+    const vs = makeViewSettings({ overrideLayout: true, lineHeight: 0.8 });
+    const css = getStyles(vs, theme);
+    expect(css).toContain('line-height: 0.8 !important');
+  });
+
+  it('renders sub-1.0 line-height without !important by default', () => {
+    const vs = makeViewSettings({ overrideLayout: false, lineHeight: 0.8 });
+    const css = getStyles(vs, theme);
+    expect(css).toMatch(/line-height: 0\.8\s*[^!]/);
+  });
+
   it('sets word-spacing and letter-spacing', () => {
     const vs = makeViewSettings({ wordSpacing: 2, letterSpacing: 1 });
     const css = getStyles(vs, theme);

@@ -50,4 +50,23 @@ describe('NumberInput', () => {
     fireEvent.submit(input.closest('form')!);
     expect(onChange).toHaveBeenCalledWith(72);
   });
+
+  it('clamps values below min to 0.8', () => {
+    const onChange = vi.fn();
+    render(
+      <NumberInput
+        {...defaultProps}
+        min={0.8}
+        max={3.0}
+        step={0.1}
+        value={1}
+        onChange={onChange}
+      />,
+    );
+
+    const input = screen.getByDisplayValue('1');
+    fireEvent.change(input, { target: { value: '0.3' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(onChange).toHaveBeenCalledWith(0.8);
+  });
 });

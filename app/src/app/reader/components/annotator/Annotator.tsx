@@ -62,6 +62,7 @@ import {
   buildTTSSentenceHighlight,
   decideAnnotationDraw,
   findAnnotationAtCfi,
+  getAnnotationUnderlinePadding,
   getHighlightColorHex,
   mergeRestyledAnnotation,
   removeBookNoteOverlays,
@@ -649,9 +650,12 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets }> = ({
       const strokeWidth = 2;
       const verticalCompensation = appService?.isMobile ? 0 : -1;
       const horizontalCompensation = appService?.isMobile ? -1 : 0;
-      const padding = viewSettings.vertical
-        ? (lineHeightValue - fontSizeValue) / 2 - strokeWidth + verticalCompensation
-        : (lineHeightValue - fontSizeValue) / 2 - strokeWidth + horizontalCompensation;
+      const padding = getAnnotationUnderlinePadding(
+        lineHeightValue,
+        fontSizeValue,
+        strokeWidth,
+        viewSettings.vertical ? verticalCompensation : horizontalCompensation,
+      );
       draw(Overlayer[kind], {
         writingMode,
         color: isBwEink ? einkFgColor : hexColor,

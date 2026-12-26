@@ -16,7 +16,7 @@ import { getMaxInlineSize } from '@/utils/config';
 import { lockScreenOrientation } from '@/utils/bridge';
 import { saveViewSettings } from '@/helpers/settings';
 import { getBookDirFromWritingMode, getBookLangCode } from '@/utils/book';
-import { MIGHT_BE_RTL_LANGS } from '@/services/constants';
+import { LINE_HEIGHT_LIMITS, MIGHT_BE_RTL_LANGS } from '@/services/constants';
 import { SettingsPanelPanelProp } from './SettingsDialog';
 import {
   BoxedList,
@@ -544,9 +544,9 @@ const LayoutPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRese
           value={lineHeight}
           onChange={setLineHeight}
           disabled={useBookLayout}
-          min={1.0}
-          max={3.0}
-          step={0.1}
+          min={LINE_HEIGHT_LIMITS.MIN}
+          max={LINE_HEIGHT_LIMITS.MAX}
+          step={LINE_HEIGHT_LIMITS.STEP}
           data-setting-id='settings.layout.lineSpacing'
         />
         {langCode !== 'zh' && (

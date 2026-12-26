@@ -73,6 +73,7 @@ import {
   MAX_ZOOM_LEVEL,
   MIN_ZOOM_LEVEL,
   ZOOM_STEP,
+  LINE_HEIGHT_LIMITS,
   SHOW_UNREAD_STATUS_BADGE,
   DEFAULT_STORAGE_QUOTA_BYTES,
   DOUBLE_CLICK_INTERVAL_THRESHOLD_MS,
@@ -467,6 +468,15 @@ describe('services/constants', () => {
       expect(typeof DEFAULT_BOOK_STYLE.letterSpacing).toBe('number');
       expect(typeof DEFAULT_BOOK_STYLE.textIndent).toBe('number');
       expect(DEFAULT_BOOK_STYLE.contrast).toBe(100);
+    });
+
+    it('allows sub-1.0 line-height while keeping the default in range', () => {
+      expect(LINE_HEIGHT_LIMITS.MIN).toBeLessThan(1);
+      expect(LINE_HEIGHT_LIMITS.MIN).toBeGreaterThan(0);
+      expect(DEFAULT_BOOK_STYLE.lineHeight).toBeGreaterThanOrEqual(LINE_HEIGHT_LIMITS.MIN);
+      expect(DEFAULT_BOOK_STYLE.lineHeight).toBeLessThanOrEqual(LINE_HEIGHT_LIMITS.MAX);
+      expect(LINE_HEIGHT_LIMITS.STEP).toBe(0.1);
+      expect(LINE_HEIGHT_LIMITS.MULTIPLIER).toBe(10);
     });
 
     it('has boolean style flags', () => {
