@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   buildTTSSentenceHighlight,
+  getAnnotationUnderlinePadding,
   getExternalDragHandle,
   getHighlightColorLabel,
   removeBookNoteOverlays,
@@ -11,6 +12,19 @@ import { Point } from '@/utils/sel';
 import { BookNote, HighlightColor, HighlightStyle, UserHighlightColor } from '@/types/book';
 import { SystemSettings } from '@/types/settings';
 import { FoliateView, NOTE_PREFIX } from '@/types/view';
+
+describe('getAnnotationUnderlinePadding', () => {
+  it('follows half-leading at normal line-height', () => {
+    expect(getAnnotationUnderlinePadding(24, 16, 2, 0)).toBe(2);
+    expect(getAnnotationUnderlinePadding(24, 16, 2, -1)).toBe(1);
+  });
+
+  it('clamps at zero for sub-1.0 line-height so the stroke stays below the glyphs', () => {
+    expect(getAnnotationUnderlinePadding(16, 16, 2, 0)).toBe(0);
+    expect(getAnnotationUnderlinePadding(12.8, 16, 2, 0)).toBe(0);
+    expect(getAnnotationUnderlinePadding(12.8, 16, 2, -1)).toBe(0);
+  });
+});
 
 describe('getExternalDragHandle', () => {
   const currentStart: Point = { x: 100, y: 200 };

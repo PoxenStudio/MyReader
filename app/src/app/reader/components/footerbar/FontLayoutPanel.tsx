@@ -6,19 +6,13 @@ import { useEnv } from '@/context/EnvContext';
 import { useReaderStore } from '@/store/readerStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { saveViewSettings } from '@/helpers/settings';
+import { LINE_HEIGHT_LIMITS } from '@/services/constants';
 import Slider from '@/components/Slider';
 
 const FONT_SIZE_LIMITS = {
   MIN: 8,
   MAX: 30,
   DEFAULT: 16,
-} as const;
-
-const LINE_HEIGHT_LIMITS = {
-  MIN: 8,
-  MAX: 24,
-  DEFAULT: 16,
-  MULTIPLIER: 10,
 } as const;
 
 const MARGIN_CONSTANTS = {
@@ -145,8 +139,8 @@ export const FontLayoutPanel: React.FC<FontLayoutPanelProps> = ({
           bubbleElement={<RxLineHeight size={marginIconSize} />}
           minLabel={_('Small')}
           maxLabel={_('Large')}
-          min={LINE_HEIGHT_LIMITS.MIN}
-          max={LINE_HEIGHT_LIMITS.MAX}
+          min={LINE_HEIGHT_LIMITS.MIN * LINE_HEIGHT_LIMITS.MULTIPLIER}
+          max={LINE_HEIGHT_LIMITS.MAX * LINE_HEIGHT_LIMITS.MULTIPLIER}
           onChange={handleLineHeightChange}
         />
       </div>
