@@ -273,10 +273,13 @@ export const usePagination = (
               const centerStartX = viewStartX + viewRect.width * 0.375;
               const centerEndX = viewStartX + viewRect.width * 0.625;
               const inCenter = tapX >= centerStartX && tapX <= centerEndX;
-              // A tap on an image/table opens the media viewer only where a tap
-              // wouldn't turn the page, so paging through illustrations doesn't
-              // keep opening it by accident.
-              if (msg.data.media && (viewSettings.disableClick || inCenter)) {
+              // A touch tap on an image/table opens the media viewer only where
+              // a tap wouldn't turn the page, so paging through illustrations
+              // doesn't keep opening it by accident. A mouse or pen click is
+              // deliberate and opens the viewer wherever it lands.
+              const pointerType = msg.data.pointerType;
+              const mouseLike = pointerType === 'mouse' || pointerType === 'pen';
+              if (msg.data.media && (viewSettings.disableClick || inCenter || mouseLike)) {
                 window.postMessage({ type: 'iframe-open-media', bookKey, ...msg.data.media }, '*');
                 return;
               }
