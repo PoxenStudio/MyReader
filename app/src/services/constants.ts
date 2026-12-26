@@ -873,6 +873,16 @@ export const MAX_ZOOM_LEVEL = 500;
 export const MIN_ZOOM_LEVEL = 50;
 export const ZOOM_STEP = 10;
 
+// Line-height multiplier shared by the Layout panel's number input and the
+// mobile footer slider. Allow sub-1.0 values for tight CJK leading; the
+// footer slider works in integer ticks (MULTIPLIER = 10 => 0.1 steps).
+export const LINE_HEIGHT_LIMITS = {
+  MIN: 0.8,
+  MAX: 3.0,
+  STEP: 0.1,
+  MULTIPLIER: 10,
+} as const;
+
 export const MAX_CONTRAST = 300;
 export const MIN_CONTRAST = 50;
 export const CONTRAST_STEP = 10;
