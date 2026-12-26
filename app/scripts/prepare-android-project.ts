@@ -10,6 +10,11 @@
 //   self-hosted MyDict/LAN servers used by this app, and the 127.0.0.1
 //   audiobook streaming server added in this PR. The app only talks to
 //   servers the user configured, so release keeps cleartext enabled.
+// - Tauri creates each plugin once per process while Android can recreate the
+//   activity in the same process (e.g. a system font size change). Replace the
+//   generated MainActivity.kt with our tracked template so the native bridge
+//   plugin is rebound to the new activity instead of staying on the destroyed
+//   one.
 //
 // Run after `tauri android init`:
 //   pnpm android:prepare
@@ -25,6 +30,107 @@ import { fileURLToPath } from 'node:url';
 const STORE_MARKER = 'missingDimensionStrategy("store"';
 const CLEARTEXT_FALSE = 'manifestPlaceholders["usesCleartextTraffic"] = "false"';
 const CLEARTEXT_TRUE = 'manifestPlaceholders["usesCleartextTraffic"] = "true"';
+const MAIN_ACTIVITY_TEMPLATE_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  'templates',
+  'android',
+  'MainActivity.kt',
+);
+const MAIN_ACTIVITY_PACKAGE_PLACEHOLDER = '{{PACKAGE}}';
+
+function findMainActivity(androidDir: string): string {
+  const javaDir = path.join(androidDir, 'app', 'src', 'main', 'java');
+  const found: string[] = [];
+
+  const walk = (dir: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (err) {
+      throw new Error(`cannot read ${dir}: ${(err as Error).message}`);
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile() && entry.name === 'MainActivity.kt') {
+        found.push(fullPath);
+      }
+    }
+  };
+
+  walk(javaDir);
+
+  if (found.length !== 1) {
+    throw new Error(
+      `${javaDir}: expected exactly one generated MainActivity.kt, found ${found.length} — tauri android init template changed`,
+    );
+  }
+  return found[0]!;
+}
+
+function patchMainActivity(androidDir: string): void {
+  const mainActivityPath = findMainActivity(androidDir);
+  let generated: string;
+  try {
+    generated = fs.readFileSync(mainActivityPath, 'utf8');
+  } catch (err) {
+    throw new Error(`cannot read ${mainActivityPath}: ${(err as Error).message}`);
+  }
+
+  const packageMatch = generated.match(/^package\s+([^\s]+)\s*$/m);
+  if (!packageMatch?.[1]) {
+    throw new Error(
+      `${mainActivityPath}: missing package declaration — tauri android init template changed`,
+    );
+  }
+
+  let template: string;
+  try {
+    template = fs.readFileSync(MAIN_ACTIVITY_TEMPLATE_PATH, 'utf8');
+  } catch (err) {
+    throw new Error(`cannot read ${MAIN_ACTIVITY_TEMPLATE_PATH}: ${(err as Error).message}`);
+  }
+  if (!template.includes(MAIN_ACTIVITY_PACKAGE_PLACEHOLDER)) {
+    throw new Error(
+      `${MAIN_ACTIVITY_TEMPLATE_PATH}: missing ${MAIN_ACTIVITY_PACKAGE_PLACEHOLDER} placeholder`,
+    );
+  }
+
+  const content = template.replace(MAIN_ACTIVITY_PACKAGE_PLACEHOLDER, packageMatch[1]);
+  if (content === generated) {
+    return;
+  }
+  if (!generated.includes('NativeBridgePlugin.replaceDestroyed')) {
+    const expectedVanilla = [
+      `package ${packageMatch[1]}`,
+      '',
+      'import android.os.Bundle',
+      'import androidx.activity.enableEdgeToEdge',
+      '',
+      'class MainActivity : TauriActivity() {',
+      '  override fun onCreate(savedInstanceState: Bundle?) {',
+      '    enableEdgeToEdge()',
+      '    super.onCreate(savedInstanceState)',
+      '  }',
+      '}',
+    ].join('\n');
+    if (generated.replace(/\r\n/g, '\n').trimEnd() !== expectedVanilla) {
+      throw new Error(
+        `${mainActivityPath}: unexpected generated MainActivity.kt — tauri android init template changed; update ${MAIN_ACTIVITY_TEMPLATE_PATH} to preserve its setup`,
+      );
+    }
+  }
+  console.error(`Installing tracked MainActivity template into ${mainActivityPath}`);
+  const tempPath = `${mainActivityPath}.tmp-${process.pid}`;
+  try {
+    fs.writeFileSync(tempPath, content);
+    fs.renameSync(tempPath, mainActivityPath);
+  } catch (err) {
+    fs.rmSync(tempPath, { force: true });
+    throw new Error(`cannot write ${mainActivityPath}: ${(err as Error).message}`);
+  }
+}
 
 export function patchAndroidProject(androidDir: string): void {
   const gradleFilePath = path.join(androidDir, 'app', 'build.gradle.kts');
@@ -68,6 +174,8 @@ export function patchAndroidProject(androidDir: string): void {
   } catch (err) {
     throw new Error(`cannot write ${gradleFilePath}: ${(err as Error).message}`);
   }
+
+  patchMainActivity(androidDir);
 }
 
 function main(): void {
