@@ -82,5 +82,7 @@
   "Library sync via {{count}} providers_other": "Library sync via {{count}} providers",
   "NAS login is already in progress": "NAS login is already in progress",
   "Failed to open NAS login window": "Failed to open NAS login window",
-  "Failed to read NAS login cookies": "Failed to read NAS login cookies"
+  "Failed to read NAS login cookies": "Failed to read NAS login cookies",
+  "Remove Blank Lines": "Remove Blank Lines",
+  "Hide empty lines between paragraphs in this book.": "Hide empty lines between paragraphs in this book."
 }
