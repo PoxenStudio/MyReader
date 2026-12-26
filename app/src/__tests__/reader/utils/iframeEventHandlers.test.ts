@@ -22,6 +22,10 @@ function mouseEvent(overrides: Partial<MouseEvent> = {}): MouseEvent {
   } as unknown as MouseEvent;
 }
 
+function pointerEvent(pointerType: string, target: EventTarget | null = null): PointerEvent {
+  return { pointerType, target } as unknown as PointerEvent;
+}
+
 function touchPoint(screenX: number, screenY: number): Touch {
   return { clientX: screenX, clientY: screenY, screenX, screenY } as Touch;
 }
@@ -117,8 +121,9 @@ describe('iframeEventHandlers click gestures', () => {
   });
 });
 
-// The iframe only reports WHAT was tapped; whether a media tap opens the viewer
-// or turns the page depends on the tap zone, which usePagination decides.
+// The iframe reports what was clicked and with which pointer type; whether a
+// touch tap opens the viewer or turns the page depends on the tap zone, which
+// usePagination decides.
 describe('single-tap on an image/table carries the media in reflowable books (#4584)', () => {
   let postSpy: ReturnType<typeof vi.spyOn>;
 
@@ -167,6 +172,31 @@ describe('single-tap on an image/table carries the media in reflowable books (#4
     const media = singleClickMedia()!;
     expect(media['elementType']).toBe('image');
     expect(media['src']).toBe(img.src);
+  });
+
+  test('reflowable: a mouse click carries the pointer type alongside the media', async () => {
+    const handlers = await importHandlers();
+    const img = document.createElement('img');
+    img.src = 'blob:http://localhost/abc';
+
+    handlers.handlePointerDown('book-1', pointerEvent('mouse', img));
+    tap(handlers, false, img);
+
+    const click = postedMessages().find((m) => m['type'] === 'iframe-single-click');
+    expect(click?.['pointerType']).toBe('mouse');
+    expect(singleClickMedia()!['elementType']).toBe('image');
+  });
+
+  test('reflowable: a touch tap carries the touch pointer type alongside the media', async () => {
+    const handlers = await importHandlers();
+    const img = document.createElement('img');
+    img.src = 'blob:http://localhost/abc';
+
+    handlers.handlePointerDown('book-1', pointerEvent('touch', img));
+    tap(handlers, false, img);
+
+    const click = postedMessages().find((m) => m['type'] === 'iframe-single-click');
+    expect(click?.['pointerType']).toBe('touch');
   });
 
   test('reflowable: tap on a table posts iframe-single-click carrying the table', async () => {

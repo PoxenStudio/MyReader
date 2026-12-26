@@ -1256,6 +1256,20 @@ export const applyScrollbarStyle = (document: Document, hideScrollbar: boolean) 
   }
 };
 
+// Hover affordance for reflowable media: the image/table zoom viewers open on
+// click, so show desktop pointers that the element is clickable. Scoped to
+// hover-capable fine pointers so touch screens don't get a stale cursor style.
+export const applyMediaCursorStyle = (document: Document) => {
+  const styleId = 'media-cursor-style';
+  if (document.getElementById(styleId)) return;
+  const style = document.createElement('style');
+  style.id = styleId;
+  style.textContent = `@media (hover: hover) and (pointer: fine) {
+  img, svg:has(image), table { cursor: zoom-in; }
+}`;
+  document.head.appendChild(style);
+};
+
 export const applyImageStyle = (document: Document) => {
   const win = document.defaultView ?? window;
   // Two-phase (read then write): reading getComputedStyle after a class/style
