@@ -5,6 +5,7 @@ import { latexTransformer } from './latex';
 import { mathmlTransformer } from './mathml';
 import { punctuationTransformer } from './punctuation';
 import { whitespaceTransformer } from './whitespace';
+import { blankLinesTransformer } from './blankLines';
 import { sanitizerTransformer } from './sanitizer';
 import { simpleccTransformer } from './simplecc';
 import { styleTransformer } from './style';
@@ -21,6 +22,7 @@ export const availableTransformers: Transformer[] = [
   languageTransformer,
   styleTransformer,
   whitespaceTransformer,
+  blankLinesTransformer,
   latexTransformer,
   sanitizerTransformer,
   simpleccTransformer,

@@ -170,6 +170,20 @@ describe('getFontStyles branches (via getStyles)', () => {
     expect(css).not.toContain('font-family: revert !important');
   });
 
+  it('normalizes body-copy font sizes when overrideFont is true', () => {
+    const vs = makeViewSettings({ overrideFont: true });
+    const css = getStyles(vs, theme);
+    expect(css).toMatch(
+      /p, li, div, pre, dd \{\s*font-size: max\(1rem, var\(--min-font-size, 8px\)\) !important;\s*\}/,
+    );
+  });
+
+  it('does not normalize body-copy font sizes when overrideFont is false', () => {
+    const vs = makeViewSettings({ overrideFont: false });
+    const css = getStyles(vs, theme);
+    expect(css).not.toContain('p, li, div, pre, dd');
+  });
+
   it('sets font-size according to defaultFontSize', () => {
     const vs = makeViewSettings({ defaultFontSize: 20 });
     const css = getStyles(vs, theme);
@@ -317,6 +331,19 @@ describe('getLayoutStyles branches (via getStyles)', () => {
     const css = getStyles(vs, theme);
     // Should have line-height: 1.6 without !important after it
     expect(css).toMatch(/line-height: 1\.6\s*[^!]/);
+  });
+
+  it('renders line-height 1.0 with !important when overrideLayout is true', () => {
+    const vs = makeViewSettings({ overrideLayout: true, lineHeight: 1.0 });
+    const css = getStyles(vs, theme);
+    expect(css).toContain('line-height: 1 !important');
+  });
+
+  it('renders line-height 1.0 without !important by default', () => {
+    const vs = makeViewSettings({ overrideLayout: false, lineHeight: 1.0 });
+    const css = getStyles(vs, theme);
+    expect(css).not.toContain('line-height: 1 !important');
+    expect(css).toMatch(/line-height: 1\s*;/);
   });
 
   it('sets word-spacing and letter-spacing', () => {

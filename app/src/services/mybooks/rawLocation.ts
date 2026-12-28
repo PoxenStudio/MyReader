@@ -669,6 +669,7 @@ const transformSignature = (settings: ViewSettings | null): string =>
     RAW_TEXT_VERSION,
     TRANSFORM_PIPELINE_VERSION,
     settings?.overrideLayout ? 1 : 0,
+    settings?.removeBlankLines ? 1 : 0,
     settings?.replaceQuotationMarks ? 1 : 0,
     settings?.vertical ? 1 : 0,
     settings?.convertChineseVariant ?? 'none',

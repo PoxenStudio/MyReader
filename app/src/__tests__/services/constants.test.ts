@@ -73,6 +73,7 @@ import {
   MAX_ZOOM_LEVEL,
   MIN_ZOOM_LEVEL,
   ZOOM_STEP,
+  LINE_HEIGHT_LIMITS,
   SHOW_UNREAD_STATUS_BADGE,
   DEFAULT_STORAGE_QUOTA_BYTES,
   DOUBLE_CLICK_INTERVAL_THRESHOLD_MS,
@@ -469,9 +470,19 @@ describe('services/constants', () => {
       expect(DEFAULT_BOOK_STYLE.contrast).toBe(100);
     });
 
+    it('keeps 1.0 as the line-height floor while keeping the default in range', () => {
+      expect(LINE_HEIGHT_LIMITS.MIN).toBe(1);
+      expect(LINE_HEIGHT_LIMITS.MAX).toBe(3);
+      expect(DEFAULT_BOOK_STYLE.lineHeight).toBeGreaterThanOrEqual(LINE_HEIGHT_LIMITS.MIN);
+      expect(DEFAULT_BOOK_STYLE.lineHeight).toBeLessThanOrEqual(LINE_HEIGHT_LIMITS.MAX);
+      expect(LINE_HEIGHT_LIMITS.STEP).toBe(0.1);
+      expect(LINE_HEIGHT_LIMITS.MULTIPLIER).toBe(10);
+    });
+
     it('has boolean style flags', () => {
       expect(typeof DEFAULT_BOOK_STYLE.fullJustification).toBe('boolean');
       expect(typeof DEFAULT_BOOK_STYLE.hyphenation).toBe('boolean');
+      expect(DEFAULT_BOOK_STYLE.removeBlankLines).toBe(false);
       expect(typeof DEFAULT_BOOK_STYLE.invertImgColorInDark).toBe('boolean');
       expect(typeof DEFAULT_BOOK_STYLE.overrideFont).toBe('boolean');
       expect(typeof DEFAULT_BOOK_STYLE.overrideLayout).toBe('boolean');

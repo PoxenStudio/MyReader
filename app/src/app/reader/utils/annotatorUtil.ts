@@ -346,6 +346,21 @@ export function decideAnnotationDraw(
 }
 
 /**
+ * Vertical offset from a text fragment's bottom edge for underline/squiggly
+ * overlays. Half-leading shifts the decoration down with the line box, but a
+ * sub-1.0 line-height makes it negative; clamping at 0 keeps the stroke below
+ * the glyphs instead of crossing them.
+ */
+export function getAnnotationUnderlinePadding(
+  lineHeightPx: number,
+  fontSizePx: number,
+  strokeWidth: number,
+  compensation: number,
+): number {
+  return Math.max(0, (lineHeightPx - fontSizePx) / 2 - strokeWidth + compensation);
+}
+
+/**
  * Index of the live (`!deletedAt`) annotation record at `cfi`, or -1. Used when
  * adding a note so it attaches to the existing highlight instead of creating a
  * second record at the same position.
