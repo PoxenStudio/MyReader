@@ -11,8 +11,9 @@ function makeAndroidProject(identifier = 'com.poxenstudio.myreader'): {
   gradlePath: string;
   mainActivityPath: string;
 } {
-  const androidDir = fs.mkdtempSync(path.join(os.tmpdir(), 'myreader-android-'));
-  tempDirs.push(androidDir);
+  const appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'myreader-android-'));
+  tempDirs.push(appDir);
+  const androidDir = path.join(appDir, 'src-tauri', 'gen', 'android');
 
   const gradlePath = path.join(androidDir, 'app', 'build.gradle.kts');
   fs.mkdirSync(path.dirname(gradlePath), { recursive: true });
@@ -24,6 +25,27 @@ function makeAndroidProject(identifier = 'com.poxenstudio.myreader'): {
       '        manifestPlaceholders["usesCleartextTraffic"] = "false"',
       '    }',
       '}',
+      '',
+    ].join('\n'),
+  );
+  fs.writeFileSync(
+    path.join(appDir, 'src-tauri', 'tauri.conf.json'),
+    JSON.stringify({
+      bundle: { fileAssociations: [{ ext: ['epub'], mimeType: 'application/epub+zip' }] },
+    }),
+  );
+  const manifestPath = path.join(androidDir, 'app', 'src', 'main', 'AndroidManifest.xml');
+  fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
+  fs.writeFileSync(
+    manifestPath,
+    [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
+      '    <application>',
+      '        <activity android:name=".MainActivity" android:exported="true">',
+      '        </activity>',
+      '    </application>',
+      '</manifest>',
       '',
     ].join('\n'),
   );

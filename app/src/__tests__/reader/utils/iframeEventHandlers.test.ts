@@ -18,8 +18,14 @@ function mouseEvent(overrides: Partial<MouseEvent> = {}): MouseEvent {
     altKey: false,
     metaKey: false,
     target: null,
+    preventDefault: vi.fn(),
+    stopImmediatePropagation: vi.fn(),
     ...overrides,
   } as unknown as MouseEvent;
+}
+
+function pointerEvent(pointerType: string, target: EventTarget | null = null): PointerEvent {
+  return { pointerType, target } as unknown as PointerEvent;
 }
 
 function touchPoint(screenX: number, screenY: number): Touch {
@@ -30,7 +36,9 @@ function touchEvent(touches: Touch[], changedTouches: Touch[] = touches): TouchE
   return {
     touches: touches as unknown as TouchList,
     changedTouches: changedTouches as unknown as TouchList,
-  } as TouchEvent;
+    timeStamp: 0,
+    preventDefault: vi.fn(),
+  } as unknown as TouchEvent;
 }
 
 function postedTypes(spy: ReturnType<typeof vi.spyOn>): string[] {
@@ -117,8 +125,9 @@ describe('iframeEventHandlers click gestures', () => {
   });
 });
 
-// The iframe only reports WHAT was tapped; whether a media tap opens the viewer
-// or turns the page depends on the tap zone, which usePagination decides.
+// The iframe reports what was clicked and with which pointer type; whether a
+// touch tap opens the viewer or turns the page depends on the tap zone, which
+// usePagination decides.
 describe('single-tap on an image/table carries the media in reflowable books (#4584)', () => {
   let postSpy: ReturnType<typeof vi.spyOn>;
 
@@ -167,6 +176,31 @@ describe('single-tap on an image/table carries the media in reflowable books (#4
     const media = singleClickMedia()!;
     expect(media['elementType']).toBe('image');
     expect(media['src']).toBe(img.src);
+  });
+
+  test('reflowable: a mouse click carries the pointer type alongside the media', async () => {
+    const handlers = await importHandlers();
+    const img = document.createElement('img');
+    img.src = 'blob:http://localhost/abc';
+
+    handlers.handlePointerDown('book-1', pointerEvent('mouse', img));
+    tap(handlers, false, img);
+
+    const click = postedMessages().find((m) => m['type'] === 'iframe-single-click');
+    expect(click?.['pointerType']).toBe('mouse');
+    expect(singleClickMedia()!['elementType']).toBe('image');
+  });
+
+  test('reflowable: a touch tap carries the touch pointer type alongside the media', async () => {
+    const handlers = await importHandlers();
+    const img = document.createElement('img');
+    img.src = 'blob:http://localhost/abc';
+
+    handlers.handlePointerDown('book-1', pointerEvent('touch', img));
+    tap(handlers, false, img);
+
+    const click = postedMessages().find((m) => m['type'] === 'iframe-single-click');
+    expect(click?.['pointerType']).toBe('touch');
   });
 
   test('reflowable: tap on a table posts iframe-single-click carrying the table', async () => {
@@ -241,6 +275,7 @@ describe('iframeEventHandlers touch forwarding', () => {
 
   beforeEach(() => {
     vi.resetModules();
+    vi.useFakeTimers();
     postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
   });
 
@@ -319,11 +354,23 @@ describe('iframeEventHandlers touch forwarding', () => {
     handleMousedown('book-1', mouseEvent({ screenX: 160, screenY: 300 }));
     handleMouseup('book-1', mouseEvent({ screenX: 160, screenY: 300 }));
     handleClick('book-1', { current: true }, false, mouseEvent({ screenX: 160, screenY: 300 }));
+    vi.advanceTimersByTime(0);
 
     const singleClicks = postSpy.mock.calls
       .map((call: unknown[]) => call[0] as { type: string; screenX?: number })
       .filter((message: { type: string }) => message.type === 'iframe-single-click');
     expect(singleClicks).toEqual([expect.objectContaining({ screenX: 160 })]);
+  });
+
+  test('tracks the raw touch lifetime independently of app interceptor ownership', async () => {
+    const { handleTouchStart, handleTouchEnd, isLayeredTurnTouchActive } = await importHandlers();
+    const point = touchPoint(200, 300);
+
+    expect(isLayeredTurnTouchActive('book-1')).toBe(false);
+    handleTouchStart('book-1', touchEvent([point]));
+    expect(isLayeredTurnTouchActive('book-1')).toBe(true);
+    handleTouchEnd('book-1', touchEvent([], [point]));
+    expect(isLayeredTurnTouchActive('book-1')).toBe(false);
   });
 
   test('a swipe suppresses its synthesized click', async () => {
@@ -346,6 +393,63 @@ describe('iframeEventHandlers touch forwarding', () => {
     handleMouseup('book-1', mouseEvent({ screenX: 120, screenY: 300 }));
     handleClick('book-1', { current: false }, false, mouseEvent({ screenX: 120, screenY: 300 }));
     vi.advanceTimersByTime(300);
+
+    expect(postedTypes(postSpy)).not.toContain('iframe-single-click');
+  });
+
+  test('a layered turn claimed below 15px suppresses its synthesized click', async () => {
+    vi.useFakeTimers();
+    const {
+      handleClick,
+      handleMousedown,
+      handleMouseup,
+      handleTouchStart,
+      handleTouchMove,
+      handleTouchEnd,
+      setLayeredTurnTouchClaimed,
+    } = await importHandlers();
+    const start = touchPoint(200, 300);
+    const end = touchPoint(194, 300);
+
+    handleTouchStart('book-1', touchEvent([start]));
+    handleTouchMove('book-1', touchEvent([end]));
+    setLayeredTurnTouchClaimed('book-1', true);
+    const touchEnd = touchEvent([], [end]);
+    handleTouchEnd('book-1', touchEnd);
+    handleMousedown('book-1', mouseEvent({ screenX: 194, screenY: 300 }));
+    handleMouseup('book-1', mouseEvent({ screenX: 194, screenY: 300 }));
+    const click = mouseEvent({ screenX: 194, screenY: 300 });
+    handleClick('book-1', { current: false }, false, click);
+    vi.advanceTimersByTime(300);
+
+    expect(postedTypes(postSpy)).not.toContain('iframe-single-click');
+    expect(touchEnd.preventDefault).toHaveBeenCalled();
+    expect(click.preventDefault).toHaveBeenCalled();
+    expect(click.stopImmediatePropagation).toHaveBeenCalled();
+  });
+
+  test('a native layered claim arriving after touchend still suppresses its click', async () => {
+    vi.useFakeTimers();
+    const {
+      handleClick,
+      handleMousedown,
+      handleMouseup,
+      handleTouchStart,
+      handleTouchMove,
+      handleTouchEnd,
+      setLayeredTurnTouchClaimed,
+    } = await importHandlers();
+    const start = touchPoint(200, 300);
+    const end = touchPoint(194, 300);
+
+    handleTouchStart('book-1', touchEvent([start]));
+    handleTouchMove('book-1', touchEvent([end]));
+    handleTouchEnd('book-1', touchEvent([], [end]));
+    handleMousedown('book-1', mouseEvent({ screenX: 194, screenY: 300 }));
+    handleMouseup('book-1', mouseEvent({ screenX: 194, screenY: 300 }));
+    handleClick('book-1', { current: true }, false, mouseEvent({ screenX: 194, screenY: 300 }));
+    setLayeredTurnTouchClaimed('book-1', true);
+    vi.advanceTimersByTime(0);
 
     expect(postedTypes(postSpy)).not.toContain('iframe-single-click');
   });
@@ -400,10 +504,12 @@ describe('iframeEventHandlers touch forwarding', () => {
     handleMousedown('book-1', mouseEvent({ screenX: 210, screenY: 300 }));
     handleMouseup('book-1', mouseEvent({ screenX: 210, screenY: 300 }));
     handleClick('book-1', { current: true }, false, mouseEvent({ screenX: 210, screenY: 300 }));
+    vi.advanceTimersByTime(0);
 
     handleMousedown('book-1', mouseEvent({ screenX: 120, screenY: 300 }));
     handleMouseup('book-1', mouseEvent({ screenX: 120, screenY: 300 }));
     handleClick('book-1', { current: true }, false, mouseEvent({ screenX: 120, screenY: 300 }));
+    vi.advanceTimersByTime(0);
 
     const singleClicks = postSpy.mock.calls
       .map((call: unknown[]) => call[0] as { type: string; screenX?: number })

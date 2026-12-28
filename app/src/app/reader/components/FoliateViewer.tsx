@@ -38,6 +38,7 @@ import { userRelocateSource } from '../utils/progressSource';
 import {
   applyFixedlayoutStyles,
   applyImageStyle,
+  applyMediaCursorStyle,
   applyScrollbarStyle,
   applyScrollModeClass,
   applyThemeModeClass,
@@ -59,11 +60,13 @@ import { useUICSS } from '@/hooks/useUICSS';
 import {
   handleKeydown,
   handleKeyup,
+  handlePointerDown,
   handleMousedown,
   handleMouseup,
   handleMousemove,
   handleAuxclick,
   handleClick,
+  handleClickCapture,
   handleWheel,
   handleTouchStart,
   handleTouchMove,
@@ -537,6 +540,9 @@ const FoliateViewer: React.FC<{
       }
 
       applyImageStyle(detail.doc);
+      if (!bookData?.isFixedLayout) {
+        applyMediaCursorStyle(detail.doc);
+      }
       applyScrollableStyle(detail.doc);
       applyTableTouchScroll(detail.doc);
       applyThemeModeClass(detail.doc, isDarkMode);
@@ -590,18 +596,26 @@ const FoliateViewer: React.FC<{
         detail.doc.isEventListenersAdded = true;
         detail.doc.addEventListener('keydown', handleKeydown.bind(null, bookKey));
         detail.doc.addEventListener('keyup', handleKeyup.bind(null, bookKey));
+        detail.doc.addEventListener('pointerdown', handlePointerDown.bind(null, bookKey));
         detail.doc.addEventListener('mousedown', handleMousedown.bind(null, bookKey));
         detail.doc.addEventListener('mouseup', handleMouseup.bind(null, bookKey));
         detail.doc.addEventListener('mousemove', handleMousemove.bind(null, bookKey));
         detail.doc.addEventListener('auxclick', handleAuxclick.bind(null, bookKey));
+        detail.doc.addEventListener('click', handleClickCapture.bind(null, bookKey), {
+          capture: true,
+        });
         detail.doc.addEventListener(
           'click',
           handleClick.bind(null, bookKey, doubleClickDisabled, !!bookData?.isFixedLayout),
         );
         detail.doc.addEventListener('wheel', handleWheel.bind(null, bookKey));
         detail.doc.addEventListener('touchstart', handleTouchStart.bind(null, bookKey));
-        detail.doc.addEventListener('touchmove', handleTouchMove.bind(null, bookKey));
-        detail.doc.addEventListener('touchend', handleTouchEnd.bind(null, bookKey));
+        detail.doc.addEventListener('touchmove', handleTouchMove.bind(null, bookKey), {
+          passive: false,
+        });
+        detail.doc.addEventListener('touchend', handleTouchEnd.bind(null, bookKey), {
+          passive: false,
+        });
         detail.doc.addEventListener('touchcancel', handleTouchCancel.bind(null, bookKey));
         registerBrightnessListeners(detail.doc);
         registerSpeedListeners(detail.doc);

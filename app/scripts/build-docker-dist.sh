@@ -30,6 +30,9 @@ DIST_DIR="myreader-dist"
 # copy the old bundle into the new one (myreader-dist/app/myreader-dist/).
 rm -rf "$DIST_DIR"
 
+echo "Copying vendor assets (pnpm setup-vendors)..."
+pnpm setup-vendors
+
 echo "Building standalone Next.js bundle (pnpm build-web-standalone)..."
 pnpm build-web-standalone
 

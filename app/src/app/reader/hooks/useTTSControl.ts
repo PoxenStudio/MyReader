@@ -115,6 +115,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
           const rect = rectOf();
           return JSON.stringify({
             overrideLayout: viewSettings.overrideLayout,
+            removeBlankLines: viewSettings.removeBlankLines,
             convertChineseVariant: viewSettings.convertChineseVariant,
             replaceQuotationMarks: viewSettings.replaceQuotationMarks,
             proofreadRules: viewSettings.proofreadRules,

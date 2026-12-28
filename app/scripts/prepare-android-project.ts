@@ -15,6 +15,14 @@
 //   generated MainActivity.kt with our tracked template so the native bridge
 //   plugin is rebound to the new activity instead of staying on the destroyed
 //   one.
+// - tauri-build's generated file-association intent filters only match the
+//   exact mimeType from tauri.conf.json, because the `<data pathPattern>`
+//   it also emits is ignored by Android unless the filter declares a scheme
+//   and host (IntentFilter.matchData only checks paths inside the
+//   `mDataSchemes != null` branch). File managers that pass a generic type
+//   (application/octet-stream, a wildcard MIME type, application/zip, ...)
+//   or no type at all never list MyReader in "Open with". Extra
+//   extension-based filters are injected into MainActivity here.
 //
 // Run after `tauri android init`:
 //   pnpm android:prepare
@@ -132,6 +140,133 @@ function patchMainActivity(androidDir: string): void {
   }
 }
 
+// Idempotency markers for the open-with intent-filter block we inject into
+// the generated AndroidManifest.xml (MainActivity).
+const OPEN_WITH_BLOCK_START = '<!-- mybooks-open-with-filters. AUTO-GENERATED. DO NOT REMOVE. -->';
+const OPEN_WITH_BLOCK_END = '<!-- /mybooks-open-with-filters -->';
+
+// Extensions are read from tauri.conf.json instead of duplicated here, so the
+// Android fallback filters can never drift from the associations tauri-build
+// turns into MIME filters.
+function readAssociatedExtensions(appDir: string): string[] {
+  const confPath = path.join(appDir, 'src-tauri', 'tauri.conf.json');
+  let conf: { bundle?: { fileAssociations?: { ext?: string[] }[] } };
+  try {
+    conf = JSON.parse(fs.readFileSync(confPath, 'utf8'));
+  } catch (err) {
+    throw new Error(`cannot read file associations from ${confPath}: ${(err as Error).message}`);
+  }
+  const extensions = new Set<string>();
+  for (const association of conf.bundle?.fileAssociations ?? []) {
+    for (const rawExt of association.ext ?? []) {
+      const ext = rawExt.trim().toLowerCase().replace(/^\./, '');
+      if (ext) extensions.add(ext);
+    }
+  }
+  if (extensions.size === 0) {
+    throw new Error(
+      `${confPath}: bundle.fileAssociations declares no extensions for Android open-with`,
+    );
+  }
+  return [...extensions];
+}
+
+function buildOpenWithFilters(extensions: string[], indent: string): string {
+  // aapt2 unescapes `\\.` to `\.` in the compiled manifest, and
+  // PatternMatcher's PATTERN_SIMPLE_GLOB reads that as a literal dot.
+  const pathPatternData = extensions.map((ext) => `<data android:pathPattern=".*\\\\.${ext}" />`);
+
+  const filter = (extraData: string[], withPathPatterns = true): string[] => [
+    '<intent-filter>',
+    '    <action android:name="android.intent.action.VIEW" />',
+    '    <category android:name="android.intent.category.DEFAULT" />',
+    '    <category android:name="android.intent.category.BROWSABLE" />',
+    '    <data android:scheme="content" />',
+    '    <data android:scheme="file" />',
+    '    <data android:host="*" />',
+    ...extraData.map((line) => `    ${line}`),
+    ...(withPathPatterns ? pathPatternData.map((line) => `    ${line}`) : []),
+    '</intent-filter>',
+  ];
+
+  const lines = [
+    OPEN_WITH_BLOCK_START,
+    '<!-- Android ignores a <data pathPattern> unless its filter also declares',
+    '     a scheme + host, so the tauri-build filters (mimeType only) match just',
+    '     their exact MIME type. This filter matches any MIME type by extension',
+    '     (file managers sending application/octet-stream / wildcard / zip). -->',
+    ...filter(['<data android:mimeType="*/*" />']),
+    '<!-- Same fallback for ACTION_VIEW intents with no MIME type at all: a',
+    '     filter that declares a mimeType never matches a typeless intent. -->',
+    ...filter([]),
+    '<!-- Some file managers label ebook formats application/octet-stream and',
+    '     hand out opaque content:// URIs (MediaStore / Downloads) with no file',
+    '     extension in the path, where pathPattern cannot help. Same trade-off as',
+    '     KOReader: match the generic type directly. -->',
+    ...filter(['<data android:mimeType="application/octet-stream" />'], false),
+    OPEN_WITH_BLOCK_END,
+  ];
+  return lines.map((line) => indent + line).join('\n');
+}
+
+function patchAndroidManifest(androidDir: string, extensions: string[]): void {
+  const manifestPath = path.join(androidDir, 'app', 'src', 'main', 'AndroidManifest.xml');
+  let manifest: string;
+  try {
+    manifest = fs.readFileSync(manifestPath, 'utf8');
+  } catch (err) {
+    throw new Error(`cannot read ${manifestPath}: ${(err as Error).message}`);
+  }
+
+  const startIdx = manifest.indexOf(OPEN_WITH_BLOCK_START);
+  if (startIdx !== -1) {
+    const endIdx = manifest.indexOf(OPEN_WITH_BLOCK_END, startIdx);
+    if (endIdx === -1) {
+      throw new Error(`${manifestPath}: "${OPEN_WITH_BLOCK_START}" without closing marker`);
+    }
+    const lineStart = manifest.lastIndexOf('\n', startIdx) + 1;
+    const indent = manifest.slice(lineStart, startIdx);
+    const block = buildOpenWithFilters(extensions, indent);
+    manifest =
+      manifest.slice(0, lineStart) + block + manifest.slice(endIdx + OPEN_WITH_BLOCK_END.length);
+  } else {
+    const activityMatch = /<activity\b[^>]*android:name="(?:[^"]*\.)?MainActivity"[^>]*>/.exec(
+      manifest,
+    );
+    if (!activityMatch) {
+      throw new Error(
+        `${manifestPath}: cannot find the MainActivity <activity> element — tauri android init template changed`,
+      );
+    }
+    const activityLineStart = manifest.lastIndexOf('\n', activityMatch.index) + 1;
+    const activityIndent = manifest.slice(activityLineStart, activityMatch.index);
+    const closeIdx = manifest.indexOf('</activity>', activityMatch.index + activityMatch[0].length);
+    if (closeIdx === -1) {
+      throw new Error(
+        `${manifestPath}: cannot find </activity> for MainActivity — tauri android init template changed`,
+      );
+    }
+    const closeLineStart = manifest.lastIndexOf('\n', closeIdx) + 1;
+    const block = buildOpenWithFilters(extensions, `${activityIndent}    `);
+    manifest = manifest.slice(0, closeLineStart) + block + '\n' + manifest.slice(closeLineStart);
+  }
+
+  // Fail loudly if the block did not land intact; shipping an APK without it
+  // would silently regress "Open with" for file managers that send a generic
+  // or missing MIME type.
+  for (const ext of extensions) {
+    if (!manifest.includes(`android:pathPattern=".*\\\\.${ext}"`)) {
+      throw new Error(`${manifestPath}: missing open-with pathPattern for .${ext} after patch`);
+    }
+  }
+
+  try {
+    fs.writeFileSync(manifestPath, manifest);
+  } catch (err) {
+    throw new Error(`cannot write ${manifestPath}: ${(err as Error).message}`);
+  }
+}
+
 export function patchAndroidProject(androidDir: string): void {
   const gradleFilePath = path.join(androidDir, 'app', 'build.gradle.kts');
   let gradleContent: string;
@@ -176,6 +311,9 @@ export function patchAndroidProject(androidDir: string): void {
   }
 
   patchMainActivity(androidDir);
+
+  const appDir = path.resolve(androidDir, '..', '..', '..');
+  patchAndroidManifest(androidDir, readAssociatedExtensions(appDir));
 }
 
 function main(): void {
