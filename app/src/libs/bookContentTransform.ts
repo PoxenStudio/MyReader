@@ -13,6 +13,7 @@ export const BOOK_CONTENT_TRANSFORMERS = [
   'punctuation',
   'footnote',
   'whitespace',
+  'blankLines',
   'language',
   // TeX runs are rendered after the text-normalizing stages, so their source
   // is not rewritten (punctuation, 简繁) mid-formula.

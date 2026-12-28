@@ -2180,6 +2180,7 @@
   "Download SVG": "下载 SVG",
   "Download PNG": "下载 PNG",
   "Download Markdown": "下载 Markdown",
+  "Export Conversation": "导出对话",
   "Reading Statistics": "阅读统计",
   "Account-wide reading time across all your devices": "账号累计阅读时长，包含所有设备",
   "Total Reading": "累计阅读",
@@ -2253,5 +2254,7 @@
   "Reedy": "Reedy 检索",
   "Drift Bottles": "漂流瓶",
   "No drift bottles yet": "还没有漂流瓶",
-  "Snapshot": "快照"
+  "Snapshot": "快照",
+  "Remove Blank Lines": "移除空行",
+  "Hide empty lines between paragraphs in this book.": "隐藏本书段落之间的空行。"
 }

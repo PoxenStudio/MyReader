@@ -317,6 +317,8 @@ export const DEFAULT_BOOK_STYLE: BookStyle = {
   textIndent: 0,
   fullJustification: true,
   hyphenation: true,
+  /* Hide runs of <br> and blank paragraphs. Set per book. */
+  removeBlankLines: false,
   theme: 'light',
   backgroundTextureId: 'none',
   backgroundOpacity: 0.6,
@@ -872,6 +874,17 @@ export const CHECK_UPDATE_INTERVAL_SEC = 24 * 60 * 60;
 export const MAX_ZOOM_LEVEL = 500;
 export const MIN_ZOOM_LEVEL = 50;
 export const ZOOM_STEP = 10;
+
+// Line-height multiplier shared by the Layout panel's number input and the
+// mobile footer slider. Keep 1.0 as the floor: a CSS line-height below 1.0
+// makes the line box shorter than the CJK em square and overlaps glyphs. The
+// footer slider works in integer ticks (MULTIPLIER = 10 => 0.1 steps).
+export const LINE_HEIGHT_LIMITS = {
+  MIN: 1.0,
+  MAX: 3.0,
+  STEP: 0.1,
+  MULTIPLIER: 10,
+} as const;
 
 export const MAX_CONTRAST = 300;
 export const MIN_CONTRAST = 50;

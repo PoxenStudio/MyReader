@@ -91,6 +91,7 @@ vi.mock('@/utils/style', () => ({
   applyTranslationStyle: () => {},
   applyFixedlayoutStyles: () => {},
   applyImageStyle: () => {},
+  applyMediaCursorStyle: () => {},
   applyScrollbarStyle: () => {},
   applyScrollModeClass: () => {},
   applyThemeModeClass: () => {},
