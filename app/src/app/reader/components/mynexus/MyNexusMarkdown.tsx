@@ -16,7 +16,7 @@ const MyNexusMarkdown: React.FC<MyNexusMarkdownProps> = ({ content }) => {
   );
 
   return (
-    <div className='mynexus-markdown'>
+    <div className='mynexus-markdown select-text'>
       <style jsx>{`
         .mynexus-markdown {
           overflow-wrap: anywhere;
