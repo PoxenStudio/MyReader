@@ -55,6 +55,33 @@ describe('prepare-android-project open-with filters', () => {
     writeFileSync(path.join(appDir, 'src-tauri', 'tauri.conf.json'), TAURI_CONF_FIXTURE);
     writeFileSync(path.join(androidDir, 'app', 'build.gradle.kts'), GRADLE_FIXTURE);
     writeFileSync(manifestPath, MANIFEST_FIXTURE);
+    const mainActivityPath = path.join(
+      androidDir,
+      'app',
+      'src',
+      'main',
+      'java',
+      'com',
+      'poxenstudio',
+      'myreader',
+      'MainActivity.kt',
+    );
+    mkdirSync(path.dirname(mainActivityPath), { recursive: true });
+    writeFileSync(
+      mainActivityPath,
+      `package com.poxenstudio.myreader
+
+import android.os.Bundle
+import androidx.activity.enableEdgeToEdge
+
+class MainActivity : TauriActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+  }
+}
+`,
+    );
   });
 
   afterEach(() => {
