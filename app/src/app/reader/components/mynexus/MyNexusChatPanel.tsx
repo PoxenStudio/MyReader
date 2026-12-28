@@ -2,8 +2,9 @@
 
 import clsx from 'clsx';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { IoCheckmark, IoCopyOutline, IoArrowUp } from 'react-icons/io5';
+import { IoCheckmark, IoCopyOutline, IoDownloadOutline, IoArrowUp } from 'react-icons/io5';
 
+import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useReaderStore } from '@/store/readerStore';
@@ -12,6 +13,11 @@ import { openMindmapWindow } from '@/helpers/mindmapWindow';
 import { writeTextToClipboard } from '@/utils/clipboard';
 import { getLocale } from '@/utils/misc';
 import { buildMessageContext, buildReadingContext } from '@/utils/mynexusContext';
+import {
+  buildAssistantMarkdown,
+  buildConversationMarkdown,
+  buildMarkdownFilename,
+} from '@/utils/mynexusExport';
 import { removeAiSelectionMarker } from '../../utils/aiSelectionMarker';
 import MyNexusMarkdown from './MyNexusMarkdown';
 import MyNexusMindmap from './MyNexusMindmap';
@@ -31,6 +37,7 @@ const formatMessageTime = (timestamp: number) =>
 
 const MyNexusChatPanel: React.FC<MyNexusChatPanelProps> = ({ bookKey }) => {
   const _ = useTranslation();
+  const { appService } = useEnv();
   const { getBookData } = useBookDataStore();
   const getView = useReaderStore((state) => state.getView);
   const book = bookKey ? getBookData(bookKey)?.book : null;
@@ -61,6 +68,42 @@ const MyNexusChatPanel: React.FC<MyNexusChatPanelProps> = ({ bookKey }) => {
   }, []);
 
   useEffect(() => () => clearTimeout(copyTimer.current), []);
+
+  const downloadMarkdown = useCallback(
+    async (baseName: string, content: string) => {
+      if (!appService || !content) return;
+      const safeName = buildMarkdownFilename(baseName);
+      try {
+        await appService.saveFile(safeName, content, { mimeType: 'text/markdown' });
+      } catch (e) {
+        console.error(
+          `[MyNexus] export file failed name=${safeName}: ${e instanceof Error ? e.message : e}`,
+        );
+      }
+    },
+    [appService],
+  );
+
+  const downloadMessage = useCallback(
+    (index: number, content: string) => {
+      if (!content) return;
+      const base = bookTitle || 'book';
+      void downloadMarkdown(`${base}-${_('AI Companion')}-${index + 1}`, content);
+    },
+    [bookTitle, downloadMarkdown, _],
+  );
+
+  const exportConversation = useCallback(() => {
+    if (loading) return;
+    const mindMapLabel = _('Mind Map');
+    const markdown = buildConversationMarkdown(bookTitle || _('AI Companion'), messages, {
+      aiCompanion: _('AI Companion'),
+      you: _('You'),
+      mindMap: mindMapLabel,
+    });
+    if (!markdown) return;
+    void downloadMarkdown(`${bookTitle || 'book'}-${_('AI Companion')}`, markdown);
+  }, [bookTitle, messages, loading, downloadMarkdown, _]);
 
   const scrollToBottom = useCallback(() => {
     requestAnimationFrame(() => {
@@ -114,6 +157,15 @@ const MyNexusChatPanel: React.FC<MyNexusChatPanelProps> = ({ bookKey }) => {
   }, [pendingSelection]);
 
   const isEmpty = messages.length === 0 && !loading;
+  const mindMapLabel = _('Mind Map');
+  const hasExportableMessages = messages.some((message, index) => {
+    if (loading && index === messages.length - 1) return false;
+    const body =
+      message.role === 'assistant'
+        ? buildAssistantMarkdown(message.content, message.mindmap, mindMapLabel)
+        : (message.content || '').trim();
+    return !!body;
+  });
 
   return (
     <div className='flex min-h-0 w-full flex-1 flex-col'>
@@ -200,111 +252,160 @@ const MyNexusChatPanel: React.FC<MyNexusChatPanelProps> = ({ bookKey }) => {
           </div>
         </div>
       )}
+      {hasExportableMessages && (
+        <div className='border-base-300/60 flex items-center justify-end border-b px-3 py-1'>
+          <button
+            type='button'
+            className='btn btn-ghost btn-xs gap-1'
+            title={_('Export Conversation')}
+            disabled={loading}
+            onClick={exportConversation}
+          >
+            <IoDownloadOutline size={13} />
+            {_('Export Conversation')}
+          </button>
+        </div>
+      )}
       <div ref={listRef} className='min-h-0 flex-1 overflow-y-auto px-3 py-3'>
         <div className='flex flex-col gap-3'>
-          {messages.map((message, index) => (
-            <div
-              key={index}
-              className={clsx(
-                'rounded-xl px-3 py-2',
-                message.role === 'user'
-                  ? 'bg-primary/15 max-w-[92%] self-end'
-                  : 'bg-base-300/40 w-full',
-              )}
-            >
-              {message.role === 'assistant' && (
-                <div className='text-base-content/60 mb-1 text-xs font-semibold'>✴</div>
-              )}
-              {message.role === 'assistant' &&
-              !message.content &&
-              !message.mindmap &&
-              loading &&
-              index === messages.length - 1 ? (
-                <span className='thinking-dots'>
-                  <span />
-                  <span />
-                  <span />
-                </span>
-              ) : message.role === 'assistant' ? (
-                <>
-                  <MyNexusMarkdown content={message.content} />
-                  {message.mindmap && (
-                    <MyNexusMindmap
-                      markdown={message.mindmap.markdown}
-                      title={message.mindmap.title}
-                      onExpand={() => {
-                        if (!bookId || !message.mindmap) return;
-                        console.log(
-                          `[MyNexus] mindmap expand book=${bookId} length=${message.mindmap.markdown.length}`,
-                        );
-                        void openMindmapWindow(bookId, {
-                          title: message.mindmap.title || _('Mind Map'),
-                          markdown: message.mindmap.markdown,
-                        });
-                      }}
-                    />
-                  )}
-                </>
-              ) : (
-                <div>
-                  {message.context?.selection?.text && (
-                    <details className='border-base-content/20 bg-base-100/50 mb-1.5 border-s-2 px-2 py-1'>
-                      <summary className='text-base-content/50 cursor-pointer text-[11px]'>
-                        ❝{' '}
-                        {[
-                          message.context.selection.chapter_title,
-                          message.context.selection.progress_fraction
-                            ? `${Math.round(message.context.selection.progress_fraction * 100)}%`
-                            : '',
-                          message.context.selection.page
-                            ? `p.${message.context.selection.page}`
-                            : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </summary>
-                      <div className='mt-1 text-xs break-words whitespace-pre-wrap italic'>
-                        {message.context.selection.text}
-                      </div>
-                    </details>
-                  )}
-                  <div className='break-words whitespace-pre-wrap'>{message.content}</div>
-                </div>
-              )}
-              {message.role === 'assistant' && message.createdAt && (
-                <div className='text-base-content/50 mt-1 text-xs'>
-                  {formatMessageTime(message.createdAt)}
-                </div>
-              )}
-              {message.role === 'user' && (
-                <div className='text-base-content/50 mt-1 flex items-center justify-end gap-1.5 text-xs'>
-                  {message.createdAt && <span>{formatMessageTime(message.createdAt)}</span>}
-                  <button
-                    type='button'
-                    className='hover:text-base-content cursor-pointer'
-                    title={_('Copy')}
-                    onClick={() => copyMessage(index, message.content)}
-                  >
-                    {copiedIndex === index ? (
-                      <IoCheckmark size={13} />
-                    ) : (
-                      <IoCopyOutline size={13} />
+          {messages.map((message, index) => {
+            const assistantMarkdown =
+              message.role === 'assistant'
+                ? buildAssistantMarkdown(message.content, message.mindmap, mindMapLabel)
+                : '';
+            return (
+              <div
+                key={index}
+                className={clsx(
+                  'rounded-xl px-3 py-2',
+                  message.role === 'user'
+                    ? 'bg-primary/15 max-w-[92%] self-end'
+                    : 'bg-base-300/40 w-full',
+                )}
+              >
+                {message.role === 'assistant' && (
+                  <div className='text-base-content/60 mb-1 text-xs font-semibold'>✴</div>
+                )}
+                {message.role === 'assistant' &&
+                !message.content &&
+                !message.mindmap &&
+                loading &&
+                index === messages.length - 1 ? (
+                  <span className='thinking-dots'>
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                ) : message.role === 'assistant' ? (
+                  <>
+                    <MyNexusMarkdown content={message.content} />
+                    {message.mindmap && (
+                      <MyNexusMindmap
+                        markdown={message.mindmap.markdown}
+                        title={message.mindmap.title}
+                        onExpand={() => {
+                          if (!bookId || !message.mindmap) return;
+                          console.log(
+                            `[MyNexus] mindmap expand book=${bookId} length=${message.mindmap.markdown.length}`,
+                          );
+                          void openMindmapWindow(bookId, {
+                            title: message.mindmap.title || _('Mind Map'),
+                            markdown: message.mindmap.markdown,
+                          });
+                        }}
+                      />
                     )}
-                  </button>
-                </div>
-              )}
-              {(message.citations ?? []).map((citation, citationIndex) => (
-                <details key={citationIndex} className='mt-2'>
-                  <summary className='cursor-pointer text-xs'>
-                    {_('Citation')} {citationIndex + 1}
-                  </summary>
-                  <div className='mt-1 text-xs break-words whitespace-pre-wrap'>
-                    {citation.content}
+                  </>
+                ) : (
+                  <div>
+                    {message.context?.selection?.text && (
+                      <details className='border-base-content/20 bg-base-100/50 mb-1.5 border-s-2 px-2 py-1'>
+                        <summary className='text-base-content/50 cursor-pointer text-[11px]'>
+                          ❝{' '}
+                          {[
+                            message.context.selection.chapter_title,
+                            message.context.selection.progress_fraction
+                              ? `${Math.round(message.context.selection.progress_fraction * 100)}%`
+                              : '',
+                            message.context.selection.page
+                              ? `p.${message.context.selection.page}`
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </summary>
+                        <div className='mt-1 text-xs break-words whitespace-pre-wrap italic'>
+                          {message.context.selection.text}
+                        </div>
+                      </details>
+                    )}
+                    <div className='break-words whitespace-pre-wrap select-text'>
+                      {message.content}
+                    </div>
                   </div>
-                </details>
-              ))}
-            </div>
-          ))}
+                )}
+                {message.role === 'assistant' && (
+                  <div className='text-base-content/50 mt-1 flex items-center gap-1.5 text-xs'>
+                    {message.createdAt && <span>{formatMessageTime(message.createdAt)}</span>}
+                    {assistantMarkdown && !(loading && index === messages.length - 1) && (
+                      <>
+                        <button
+                          type='button'
+                          className='hover:text-base-content cursor-pointer'
+                          title={_('Copy')}
+                          aria-label={_('Copy')}
+                          onClick={() => copyMessage(index, assistantMarkdown)}
+                        >
+                          {copiedIndex === index ? (
+                            <IoCheckmark size={13} />
+                          ) : (
+                            <IoCopyOutline size={13} />
+                          )}
+                        </button>
+                        <button
+                          type='button'
+                          className='hover:text-base-content cursor-pointer'
+                          title={_('Download Markdown')}
+                          aria-label={_('Download Markdown')}
+                          onClick={() => downloadMessage(index, assistantMarkdown)}
+                        >
+                          <IoDownloadOutline size={13} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+                {message.role === 'user' && (
+                  <div className='text-base-content/50 mt-1 flex items-center justify-end gap-1.5 text-xs'>
+                    {message.createdAt && <span>{formatMessageTime(message.createdAt)}</span>}
+                    <button
+                      type='button'
+                      className='hover:text-base-content cursor-pointer'
+                      title={_('Copy')}
+                      aria-label={_('Copy')}
+                      onClick={() => copyMessage(index, message.content)}
+                    >
+                      {copiedIndex === index ? (
+                        <IoCheckmark size={13} />
+                      ) : (
+                        <IoCopyOutline size={13} />
+                      )}
+                    </button>
+                  </div>
+                )}
+                {(message.citations ?? []).map((citation, citationIndex) => (
+                  <details key={citationIndex} className='mt-2'>
+                    <summary className='cursor-pointer text-xs'>
+                      {_('Citation')} {citationIndex + 1}
+                    </summary>
+                    <div className='mt-1 text-xs break-words whitespace-pre-wrap select-text'>
+                      {citation.content}
+                    </div>
+                  </details>
+                ))}
+              </div>
+            );
+          })}
           {error && <div className='text-error text-sm'>{error}</div>}
           {isEmpty && (
             <div className='text-base-content/50 py-8 text-center text-sm'>
