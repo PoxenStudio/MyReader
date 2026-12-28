@@ -25,6 +25,7 @@ import {
   getThemeCode,
   getStyles,
   applyImageStyle,
+  applyMediaCursorStyle,
   keepTextAlignment,
 } from '@/utils/style';
 import {
@@ -522,6 +523,29 @@ describe('applyImageStyle', () => {
     const img = document.querySelector('img')!;
     expect(img.classList.contains('has-text-siblings')).toBe(true);
     expect(img.classList.contains('has-text-siblings-baseline')).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// applyMediaCursorStyle
+// ---------------------------------------------------------------------------
+describe('applyMediaCursorStyle', () => {
+  beforeEach(() => {
+    document.getElementById('media-cursor-style')?.remove();
+  });
+
+  it('adds a hover-only zoom-in cursor for tappable media', () => {
+    applyMediaCursorStyle(document);
+    const css = document.getElementById('media-cursor-style')?.textContent ?? '';
+    expect(css).toContain('@media (hover: hover) and (pointer: fine)');
+    expect(css).toContain('img, svg:has(image), table');
+    expect(css).toContain('cursor: zoom-in');
+  });
+
+  it('is idempotent when applied to the same document more than once', () => {
+    applyMediaCursorStyle(document);
+    applyMediaCursorStyle(document);
+    expect(document.querySelectorAll('#media-cursor-style')).toHaveLength(1);
   });
 });
 

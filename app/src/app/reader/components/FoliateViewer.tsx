@@ -38,6 +38,7 @@ import { userRelocateSource } from '../utils/progressSource';
 import {
   applyFixedlayoutStyles,
   applyImageStyle,
+  applyMediaCursorStyle,
   applyScrollbarStyle,
   applyScrollModeClass,
   applyThemeModeClass,
@@ -59,6 +60,7 @@ import { useUICSS } from '@/hooks/useUICSS';
 import {
   handleKeydown,
   handleKeyup,
+  handlePointerDown,
   handleMousedown,
   handleMouseup,
   handleMousemove,
@@ -537,6 +539,9 @@ const FoliateViewer: React.FC<{
       }
 
       applyImageStyle(detail.doc);
+      if (!bookData?.isFixedLayout) {
+        applyMediaCursorStyle(detail.doc);
+      }
       applyScrollableStyle(detail.doc);
       applyTableTouchScroll(detail.doc);
       applyThemeModeClass(detail.doc, isDarkMode);
@@ -590,6 +595,7 @@ const FoliateViewer: React.FC<{
         detail.doc.isEventListenersAdded = true;
         detail.doc.addEventListener('keydown', handleKeydown.bind(null, bookKey));
         detail.doc.addEventListener('keyup', handleKeyup.bind(null, bookKey));
+        detail.doc.addEventListener('pointerdown', handlePointerDown.bind(null, bookKey));
         detail.doc.addEventListener('mousedown', handleMousedown.bind(null, bookKey));
         detail.doc.addEventListener('mouseup', handleMouseup.bind(null, bookKey));
         detail.doc.addEventListener('mousemove', handleMousemove.bind(null, bookKey));
