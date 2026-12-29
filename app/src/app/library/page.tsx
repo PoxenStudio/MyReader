@@ -126,6 +126,7 @@ import MetaList from './components/MetaList';
 import FolderBrowser from './components/FolderBrowser';
 import { useMetaList } from './hooks/useMetaList';
 import ReadingStatsView from '@/components/stats/ReadingStatsView';
+import BooklistsView from './components/booklists/BooklistsView';
 
 /** Skip tiny non-book artifacts during folder auto-scan (matches the manual import dialog default). */
 const AUTO_IMPORT_MIN_SIZE_BYTES = 20 * 1024;
@@ -179,9 +180,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   const { envConfig, appService } = useEnv();
   const { user, isAdmin } = useAuth();
   const source = searchParams?.get('source') || 'local';
-  // The reading-statistics page is a MyBooks-backed view that lives inside
-  // the library chrome but has no bookshelf of its own.
   const isStatsView = source === 'cloud' && searchParams?.get('type') === 'stats';
+  // The booklists page is another MyBooks-backed view that lives inside the
+  // library chrome without a bookshelf of its own. Both custom views skip the
+  // cloud-books fetch and selection mode.
+  const isBooklistsView = source === 'cloud' && searchParams?.get('type') === 'booklists';
+  const isCustomCloudView = isStatsView || isBooklistsView;
   const {
     library: libraryBooks,
     libraryLoaded: libraryLoadedFromDisk,
@@ -782,9 +786,9 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       return;
     }
 
-    if (type === 'stats') {
-      // The statistics view has no book list; keep the bookshelf state empty
-      // instead of asking MyBooks for a "stats" book type.
+    if (type === 'stats' || type === 'booklists') {
+      // These views have no book list; keep the bookshelf state empty instead
+      // of asking MyBooks for a "stats"/"booklists" book type.
       setCloudBooks([]);
       setCloudBooksTotal(0);
       setCloudBooksPage(1);
@@ -879,7 +883,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       const source = searchParams?.get('source') || 'local';
       const type = searchParams?.get('type') || 'all';
       const itemName = searchParams?.get('item');
-      if (source !== 'cloud' || type === 'stats') return;
+      if (source !== 'cloud' || type === 'stats' || type === 'booklists') return;
 
       setCloudBooksLoadingMore(true);
       setCloudBooksLoadMoreFailed(false);
@@ -941,7 +945,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   useEffect(() => {
     const source = searchParams?.get('source') || 'local';
     const type = searchParams?.get('type') || 'all';
-    if (source !== 'cloud' || type === 'stats' || cloudBooksPage <= 1) {
+    if (source !== 'cloud' || type === 'stats' || type === 'booklists' || cloudBooksPage <= 1) {
       return;
     }
 
@@ -1837,7 +1841,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   };
 
   const handleSetSelectMode = (selectMode: boolean) => {
-    if (isStatsView) return;
+    if (isCustomCloudView) return;
     if (selectMode && appService?.hasHaptics) {
       impactFeedback('medium');
     }
@@ -1870,17 +1874,20 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   // A shelf entered in selection mode would otherwise keep the Select All /
   // Deselect toolbar over a page that has no books.
   useEffect(() => {
-    if (!isStatsView) return;
+    if (!isCustomCloudView) return;
     setIsSelectMode(false);
     setIsSelectAll(false);
     setIsSelectNone(false);
-  }, [isStatsView]);
+  }, [isCustomCloudView]);
 
   if (!appService || !insets || checkOpenWithBooks || checkLastOpenBooks) {
     return <div className='full-height bg-base-200' />;
   }
 
-  const showBookshelf = !isStatsView && (libraryLoaded || libraryBooks.length > 0);
+  const showBookshelf = !isCustomCloudView && (libraryLoaded || libraryBooks.length > 0);
+  const booklistsBottomInset = appService?.hasSafeAreaInset
+    ? (insets?.bottom ?? 0) * 0.33
+    : 0;
 
   return (
     <div
@@ -1939,12 +1946,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         />
 
         <div className='flex flex-col flex-1 min-w-0 h-full relative'>
-          {!isStatsView && (loading || isSyncing) && (
+          {!isCustomCloudView && (loading || isSyncing) && (
             <div className='fixed inset-0 z-50 flex items-center justify-center'>
               <Spinner loading />
             </div>
           )}
-          {!isStatsView && currentGroupPath && (
+          {!isCustomCloudView && currentGroupPath && (
             <div
               className={`transition-all duration-300 ease-in-out ${
                 currentGroupPath ? 'opacity-100' : 'max-h-0 opacity-0'
@@ -1978,7 +1985,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
               </div>
             </div>
           )}
-          {!isStatsView && currentSeriesAuthorGroup && (
+          {!isCustomCloudView && currentSeriesAuthorGroup && (
             <GroupHeader
               groupBy={currentSeriesAuthorGroup.groupBy}
               groupName={currentSeriesAuthorGroup.groupName}
@@ -1988,6 +1995,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
             <div className='min-h-0 flex-1 overflow-y-auto p-4 sm:p-6'>
               <ReadingStatsView />
             </div>
+          )}
+          {isBooklistsView && (
+            <BooklistsView
+              handleBookDownload={handleBookDownload}
+              bottomInset={booklistsBottomInset}
+            />
           )}
           {showBookshelf && (
             <div aria-label={_('Your Bookshelf')} className='flex min-h-0 flex-grow flex-col'>
@@ -2165,7 +2178,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
               </div>
             </div>
           )}
-          {!!user && isAdmin && !isSelectMode && !isStatsView && <UploadFab />}
+          {!!user && isAdmin && !isSelectMode && !isCustomCloudView && <UploadFab />}
           <NowPlayingBar isSelectMode={isSelectMode} />
           <AudiobookMiniBar isSelectMode={isSelectMode} />
           <AudiobookPlayerSheet />

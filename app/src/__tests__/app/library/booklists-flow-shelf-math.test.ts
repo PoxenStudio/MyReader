@@ -1,0 +1,147 @@
+import { describe, expect, it } from 'vitest';
+import {
+  clamp,
+  clampPosition,
+  computeBookTransform,
+  computeShelfMetrics,
+  isSettled,
+  nearestIndex,
+  rubberBand,
+  snapTarget,
+  stepSpring,
+  visibleIndices,
+  wheelDeltaToBooks,
+} from '@/app/library/components/booklists/flowShelfMath';
+
+describe('flow shelf metrics', () => {
+  it('sizes the center book within bounds and leaves vertical room on short stages', () => {
+    const desktop = computeShelfMetrics(1000, 700);
+    expect(desktop.bookWidth).toBeGreaterThanOrEqual(132);
+    expect(desktop.bookWidth).toBeLessThanOrEqual(236);
+    expect(desktop.bookHeight).toBe(Math.round(desktop.bookWidth * 1.46));
+    expect(desktop.gap).toBeGreaterThan(40);
+    expect(desktop.thickness).toBeGreaterThanOrEqual(6);
+    expect(desktop.perspective).toBeGreaterThanOrEqual(760);
+    expect(desktop.radius).toBeGreaterThanOrEqual(4);
+
+    const short = computeShelfMetrics(600, 320);
+    expect(short.bookHeight).toBeLessThanOrEqual(Math.ceil(320 * 0.72) + 2);
+    expect(short.bookWidth).toBeLessThan(220);
+  });
+
+  it('never collapses on a zero-sized stage', () => {
+    const tiny = computeShelfMetrics(0, 0);
+    expect(tiny.bookWidth).toBeGreaterThan(0);
+    expect(tiny.bookHeight).toBeGreaterThan(0);
+    expect(tiny.radius).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('flow shelf transforms', () => {
+  const metrics = computeShelfMetrics(1000, 700);
+
+  it('centers the active book', () => {
+    const t = computeBookTransform(0, metrics);
+    expect(t.x).toBe(0);
+    expect(t.rotateY).toBe(0);
+    expect(t.zIndex).toBe(1000);
+    expect(t.opacity).toBe(1);
+  });
+
+  it('fans side books so their inner edges stay closer to the viewer', () => {
+    const right = computeBookTransform(1, metrics);
+    const left = computeBookTransform(-1, metrics);
+    // The first fan step is measured in screen space (gap); its world-space
+    // offset is larger because the receding book is perspective-shrunk.
+    expect(right.x).toBeGreaterThan(metrics.gap);
+    expect(left.x).toBeCloseTo(-right.x);
+    expect(right.rotateY).toBeGreaterThan(0);
+    expect(left.rotateY).toBeLessThan(0);
+    expect(right.z).toBeLessThan(0);
+    expect(right.y).toBeGreaterThan(0);
+    expect(right.zIndex).toBe(900);
+    expect(right.opacity).toBe(1);
+  });
+
+  it('keeps every fanned book on the same projected floor baseline', () => {
+    for (const offset of [1, 2, 3, 6]) {
+      const t = computeBookTransform(offset, metrics);
+      const bottomWorld = t.y + t.scale * (metrics.bookHeight / 2);
+      const bottomScreen =
+        bottomWorld * (metrics.perspective / Math.max(metrics.perspective - t.z, 1));
+      expect(bottomScreen).toBeCloseTo(metrics.bookHeight / 2, 1);
+    }
+  });
+
+  it('computes continuous transforms for fractional drag offsets', () => {
+    const half = computeBookTransform(0.5, metrics);
+    const one = computeBookTransform(1, metrics);
+    expect(half.x).toBeGreaterThan(0);
+    expect(half.x).toBeLessThan(one.x);
+    expect(half.rotateY).toBeGreaterThan(0);
+    expect(half.rotateY).toBeLessThan(one.rotateY);
+  });
+
+  it('fades books far outside the stage', () => {
+    const far = computeBookTransform(15, metrics);
+    expect(far.opacity).toBeLessThan(0.2);
+    expect(far.zIndex).toBeLessThan(computeBookTransform(1, metrics).zIndex);
+  });
+});
+
+describe('dragging and settling math', () => {
+  it('resists beyond both ends', () => {
+    expect(clampPosition(2, 5)).toBe(2);
+    expect(clampPosition(6, 5)).toBeCloseTo(4.56);
+    expect(clampPosition(6, 5)).toBeGreaterThan(4);
+    expect(clampPosition(6, 5)).toBeGreaterThan(clampPosition(5, 5));
+    expect(clampPosition(-1, 5)).toBeCloseTo(-0.28);
+    expect(clampPosition(-1, 5)).toBeLessThan(0);
+    expect(clampPosition(3, 1)).toBe(0);
+  });
+
+  it('computes nearest index with bounds', () => {
+    expect(nearestIndex(2.49, 5)).toBe(2);
+    expect(nearestIndex(2.51, 5)).toBe(3);
+    expect(nearestIndex(4.9, 5)).toBe(4);
+    expect(nearestIndex(-2, 5)).toBe(0);
+    expect(nearestIndex(0.2, 0)).toBe(0);
+  });
+
+  it('flings on a fast swipe and clamps to the ends', () => {
+    expect(snapTarget(1.1, 8, 5)).toBe(2);
+    expect(snapTarget(1.1, -8, 5)).toBe(0);
+    expect(snapTarget(0.2, -50, 5)).toBe(0);
+    expect(snapTarget(4.8, 50, 5)).toBe(4);
+    expect(snapTarget(3, 0, 1)).toBe(0);
+  });
+
+  it('converges a critically damped spring to the target', () => {
+    let state = { position: 0, velocity: 0 };
+    for (let i = 0; i < 240; i++) state = stepSpring(state, 3, 1 / 60);
+    expect(isSettled(state.position, 3, state.velocity)).toBe(true);
+    expect(state.position).toBe(3);
+    expect(state.velocity).toBe(0);
+    expect(stepSpring({ position: 1, velocity: 0 }, 3, 0)).toEqual({ position: 1, velocity: 0 });
+  });
+
+  it('maps wheel pixels to books proportionally', () => {
+    const metrics = computeShelfMetrics(1000, 700);
+    expect(wheelDeltaToBooks(metrics.gap, metrics)).toBeCloseTo(1);
+    expect(wheelDeltaToBooks(-metrics.gap / 2, metrics)).toBeCloseTo(-0.5);
+  });
+
+  it('returns visible ranges clamped to the list', () => {
+    expect(visibleIndices(0, 2, 5)).toEqual([0, 2]);
+    expect(visibleIndices(4, 2, 5)).toEqual([2, 4]);
+    expect(visibleIndices(2, 2, 5)).toEqual([0, 4]);
+    expect(visibleIndices(0, 2, 0)).toEqual([0, -1]);
+  });
+
+  it('rubber-bands linearly inside and dampens outside', () => {
+    expect(rubberBand(0.4, 0, 1)).toBe(0.4);
+    expect(rubberBand(-1, 0, 1, 0.25)).toBe(-0.25);
+    expect(rubberBand(2, 0, 1, 0.25)).toBe(1.25);
+    expect(clamp(5, 0, 3)).toBe(3);
+  });
+});

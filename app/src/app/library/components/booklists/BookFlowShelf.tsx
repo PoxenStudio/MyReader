@@ -1,0 +1,1008 @@
+'use client';
+
+import React, {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import clsx from 'clsx';
+import { impactFeedback } from '@tauri-apps/plugin-haptics';
+import { useEnv } from '@/context/EnvContext';
+import { useTranslation } from '@/hooks/useTranslation';
+import { booklistSfx } from '@/services/booklistSfx';
+import type { MyBooksBooklistCover } from '@/services/mybooksService';
+import BooklistCover from './BooklistCover';
+import {
+  clamp,
+  clampPosition,
+  computeBookTransform,
+  computeShelfMetrics,
+  isSettled,
+  nearestIndex,
+  snapTarget,
+  stepSpring,
+  visibleIndices,
+  wheelDeltaToBooks,
+  type ShelfMetrics,
+} from './flowShelfMath';
+
+export interface BookFlowShelfHandle {
+  goTo: (index: number) => void;
+  next: () => void;
+  prev: () => void;
+  toggleFlip: () => void;
+  getActiveIndex: () => number;
+}
+
+export interface ShelfBackRenderOptions {
+  flipped: boolean;
+  /** True when the centered cover is too small for the full metadata layout. */
+  compact: boolean;
+}
+
+export interface BookFlowShelfProps {
+  books: MyBooksBooklistCover[];
+  initialIndex?: number;
+  onActiveChange?: (index: number) => void;
+  renderBack: (
+    book: MyBooksBooklistCover,
+    index: number,
+    options: ShelfBackRenderOptions,
+  ) => React.ReactNode;
+  className?: string;
+}
+
+interface MotionState {
+  position: number;
+  velocity: number;
+  target: number;
+  lastFrameTime: number | null;
+  snapAnnounced: boolean;
+  /** Pointer is down on the stage (may still be an unmoved tap). */
+  pointerActive: boolean;
+  /** Pointer actually crossed the drag threshold. */
+  dragging: boolean;
+  pointerId: number | null;
+  pointerX: number;
+  pointerStartX: number;
+  pointerStartY: number;
+  dragStartPosition: number;
+  dragStartTime: number;
+  dragLastX: number;
+  dragLastTime: number;
+  dragVelocity: number;
+  moved: boolean;
+  downBookIndex: number | null;
+  wheelSnapTimer: number | null;
+}
+
+const DRAG_THRESHOLD_PX = 6;
+const TAP_MAX_MS = 500;
+const FLIP_MS = 500;
+const WHEEL_SNAP_MS = 140;
+const DRAG_VELOCITY_IDLE_MS = 80;
+const COMPACT_BOOK_WIDTH = 175;
+const WHEEL_LINE_PX = 40;
+
+const prefersReducedMotion = (): boolean => {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+};
+
+const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
+  ({ books, initialIndex = 0, onActiveChange, renderBack, className }, ref) => {
+    const _ = useTranslation();
+    const { appService } = useEnv();
+    const hapticsAvailableRef = useRef(!!appService?.hasHaptics);
+    hapticsAvailableRef.current = !!appService?.hasHaptics;
+
+    const startIndex = Math.max(0, Math.min(books.length - 1, Math.round(initialIndex)));
+    const initialMetrics = useMemo(() => computeShelfMetrics(1024, 560), []);
+    const [metrics, setMetrics] = useState<ShelfMetrics>(initialMetrics);
+    const [ready, setReady] = useState(false);
+    const [activeIndex, setActiveIndex] = useState(startIndex);
+    const [flippedId, setFlippedId] = useState<number | null>(null);
+    const [closingIds, setClosingIds] = useState<ReadonlySet<number>>(() => new Set());
+    const [range, setRange] = useState<[number, number]>(() =>
+      visibleIndices(startIndex, initialMetrics.radius, books.length),
+    );
+
+    const stageRef = useRef<HTMLDivElement | null>(null);
+    const booksRef = useRef(books);
+    const countRef = useRef(books.length);
+    const metricsRef = useRef(initialMetrics);
+    const rangeRef = useRef<[number, number]>(range);
+    const activeRef = useRef(startIndex);
+    const flippedIdRef = useRef<number | null>(null);
+    const closingTimersRef = useRef<Map<number, number>>(new Map());
+    const onActiveChangeRef = useRef(onActiveChange);
+    const bookElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+    const bookRefCallbacksRef = useRef<Map<number, (el: HTMLDivElement | null) => void>>(new Map());
+    const lastStyleRef = useRef<Map<number, string>>(new Map());
+    const rafRef = useRef<number | null>(null);
+    const frameRef = useRef<((time: number) => void) | null>(null);
+    const motionRef = useRef<MotionState>({
+      position: startIndex,
+      velocity: 0,
+      target: startIndex,
+      lastFrameTime: null,
+      snapAnnounced: true,
+      pointerActive: false,
+      dragging: false,
+      pointerId: null,
+      pointerX: 0,
+      pointerStartX: 0,
+      pointerStartY: 0,
+      dragStartPosition: startIndex,
+      dragStartTime: 0,
+      dragLastX: 0,
+      dragLastTime: 0,
+      dragVelocity: 0,
+      moved: false,
+      downBookIndex: null,
+      wheelSnapTimer: null,
+    });
+
+    booksRef.current = books;
+    countRef.current = books.length;
+    rangeRef.current = range;
+    onActiveChangeRef.current = onActiveChange;
+
+    const triggerHaptic = useCallback(() => {
+      if (!hapticsAvailableRef.current || typeof navigator === 'undefined') return;
+      try {
+        void impactFeedback('light').catch(() => {});
+      } catch {
+        // Haptics are best-effort; never let them break the shelf.
+      }
+    }, []);
+
+    const scheduleFrame = useCallback(() => {
+      if (rafRef.current !== null) return;
+      rafRef.current = window.requestAnimationFrame((time) => {
+        frameRef.current?.(time);
+      });
+    }, []);
+
+    const clearWheelTimer = useCallback((motion: MotionState) => {
+      if (motion.wheelSnapTimer !== null) {
+        window.clearTimeout(motion.wheelSnapTimer);
+        motion.wheelSnapTimer = null;
+      }
+    }, []);
+
+    // Keep a flipped book's back face mounted while its 180° closing
+    // transition plays, otherwise the cover turns into an empty silhouette
+    // between 180° and 90°.
+    const markClosing = useCallback((bookId: number) => {
+      if (closingTimersRef.current.has(bookId)) return;
+      setClosingIds((prev) => {
+        if (prev.has(bookId)) return prev;
+        const next = new Set(prev);
+        next.add(bookId);
+        return next;
+      });
+      const timer = window.setTimeout(() => {
+        closingTimersRef.current.delete(bookId);
+        setClosingIds((prev) => {
+          if (!prev.has(bookId)) return prev;
+          const next = new Set(prev);
+          next.delete(bookId);
+          return next;
+        });
+      }, FLIP_MS);
+      closingTimersRef.current.set(bookId, timer);
+    }, []);
+
+    const clearFlipped = useCallback(() => {
+      const current = flippedIdRef.current;
+      if (current === null) return;
+      flippedIdRef.current = null;
+      setFlippedId(null);
+      markClosing(current);
+    }, [markClosing]);
+
+    useEffect(() => {
+      return () => {
+        closingTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+        closingTimersRef.current.clear();
+      };
+    }, []);
+
+    const applyPosition = useCallback((position: number) => {
+      const metricsNow = metricsRef.current;
+      const booksNow = booksRef.current;
+      const [start, end] = rangeRef.current;
+      for (let index = start; index <= end; index++) {
+        const book = booksNow[index];
+        if (!book) continue;
+        const el = bookElsRef.current.get(book.book_id);
+        if (!el) continue;
+        const t = computeBookTransform(index - position, metricsNow);
+        const transform = `translate3d(${t.x.toFixed(2)}px, ${t.y.toFixed(2)}px, ${t.z.toFixed(2)}px) rotateY(${t.rotateY.toFixed(2)}deg) scale(${t.scale.toFixed(4)})`;
+        const styleKey = `${transform}|${t.opacity.toFixed(3)}|${t.zIndex}`;
+        if (lastStyleRef.current.get(book.book_id) === styleKey) continue;
+        lastStyleRef.current.set(book.book_id, styleKey);
+        el.style.transform = transform;
+        el.style.opacity = t.opacity.toFixed(3);
+        el.style.zIndex = String(t.zIndex);
+        if (t.opacity < 0.05) el.style.pointerEvents = 'none';
+        else el.style.pointerEvents = '';
+      }
+    }, []);
+
+    const syncActive = useCallback(
+      (position: number, options?: { silent?: boolean; speed?: number }) => {
+        const count = countRef.current;
+        if (count <= 0) return;
+        const index = nearestIndex(position, count);
+        if (index === activeRef.current) return;
+        activeRef.current = index;
+        setActiveIndex(index);
+        clearFlipped();
+        const nextRange = visibleIndices(index, metricsRef.current.radius, count);
+        if (nextRange[0] !== rangeRef.current[0] || nextRange[1] !== rangeRef.current[1]) {
+          rangeRef.current = nextRange;
+          setRange(nextRange);
+        }
+        onActiveChangeRef.current?.(index);
+        if (!options?.silent) {
+          const speed = options?.speed ?? Math.abs(motionRef.current.velocity);
+          booklistSfx.playTick(clamp(speed / 5, 0.35, 1));
+        }
+      },
+      [clearFlipped],
+    );
+
+    const applyPositionRef = useRef(applyPosition);
+    const syncActiveRef = useRef(syncActive);
+    const clearFlippedRef = useRef(clearFlipped);
+    applyPositionRef.current = applyPosition;
+    syncActiveRef.current = syncActive;
+    clearFlippedRef.current = clearFlipped;
+
+    // rAF driver: spring physics while settling, direct pointer mapping while dragging.
+    useEffect(() => {
+      frameRef.current = (time: number) => {
+        rafRef.current = null;
+        const motion = motionRef.current;
+        const count = countRef.current;
+        if (count <= 0) return;
+        const metricsNow = metricsRef.current;
+        const dt =
+          motion.lastFrameTime === null
+            ? 1 / 60
+            : Math.min(Math.max((time - motion.lastFrameTime) / 1000, 0), 1 / 30);
+        motion.lastFrameTime = time;
+
+        if (motion.dragging) {
+          const raw =
+            motion.dragStartPosition - (motion.pointerX - motion.pointerStartX) / metricsNow.gap;
+          motion.position = clampPosition(raw, count);
+          motion.velocity = 0;
+          motion.target = nearestIndex(motion.position, count);
+          syncActiveRef.current(motion.position, { speed: Math.abs(motion.dragVelocity) });
+          applyPositionRef.current(motion.position);
+          scheduleFrame();
+          return;
+        }
+
+        const next = stepSpring(
+          { position: motion.position, velocity: motion.velocity },
+          motion.target,
+          dt,
+        );
+        motion.position = next.position;
+        motion.velocity = next.velocity;
+        syncActiveRef.current(motion.position);
+        applyPositionRef.current(motion.position);
+
+        if (isSettled(motion.position, motion.target, motion.velocity)) {
+          motion.position = motion.target;
+          motion.velocity = 0;
+          applyPositionRef.current(motion.position);
+          if (!motion.snapAnnounced) {
+            motion.snapAnnounced = true;
+            booklistSfx.playSnap();
+            triggerHaptic();
+          }
+          return;
+        }
+        scheduleFrame();
+      };
+      return () => {
+        if (rafRef.current !== null) {
+          window.cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+        frameRef.current = null;
+      };
+    }, [scheduleFrame, triggerHaptic]);
+
+    // Measure + keep the metrics in sync with the stage size.
+    useLayoutEffect(() => {
+      const stage = stageRef.current;
+      if (!stage) return;
+      const measure = () => {
+        const rect = stage.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const next = computeShelfMetrics(rect.width, rect.height);
+          const prev = metricsRef.current;
+          const changed =
+            next.bookWidth !== prev.bookWidth ||
+            next.bookHeight !== prev.bookHeight ||
+            next.thickness !== prev.thickness ||
+            next.gap !== prev.gap ||
+            next.perspective !== prev.perspective ||
+            next.radius !== prev.radius ||
+            next.stageWidth !== prev.stageWidth ||
+            next.stageHeight !== prev.stageHeight;
+          if (changed) {
+            metricsRef.current = next;
+            setMetrics(next);
+            const count = countRef.current;
+            if (count > 0) {
+              const nextRange = visibleIndices(
+                nearestIndex(motionRef.current.position, count),
+                next.radius,
+                count,
+              );
+              if (nextRange[0] !== rangeRef.current[0] || nextRange[1] !== rangeRef.current[1]) {
+                rangeRef.current = nextRange;
+                setRange(nextRange);
+              }
+            }
+          }
+        }
+        setReady(true);
+      };
+      measure();
+      if (typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(measure);
+      observer.observe(stage);
+      return () => observer.disconnect();
+    }, []);
+
+    // Any re-render (new books, new range, new metrics) must re-apply the
+    // imperative transforms to freshly mounted nodes.
+    useLayoutEffect(() => {
+      applyPositionRef.current(motionRef.current.position);
+    });
+
+    // Wheel → continuous position, then snap once the wheel goes quiet.
+    useEffect(() => {
+      const stage = stageRef.current;
+      if (!stage) return;
+      const onWheel = (event: WheelEvent) => {
+        const count = countRef.current;
+        if (count <= 1) return;
+        // Leave Ctrl/Cmd+wheel (browser zoom) and trackpad pinch alone.
+        if (event.ctrlKey || event.metaKey) return;
+        const motion = motionRef.current;
+        if (motion.dragging) return;
+        event.preventDefault();
+        const metricsNow = metricsRef.current;
+        const dominant =
+          Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+        const unit =
+          event.deltaMode === 1 ? WHEEL_LINE_PX : event.deltaMode === 2 ? metricsNow.gap * 3 : 1;
+        const deltaPixels = dominant * unit;
+        if (!deltaPixels) return;
+        // A wheel gesture takes over from any running spring; cancel the
+        // frame so it cannot announce a snap in the middle of scrolling.
+        if (rafRef.current !== null) {
+          window.cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+        const deltaBooks = wheelDeltaToBooks(deltaPixels, metricsNow);
+        const next = clampPosition(motion.position + deltaBooks, count);
+        if (Math.abs(next - motion.position) < 0.0005) return;
+        motion.position = next;
+        motion.velocity = 0;
+        motion.target = next;
+        motion.snapAnnounced = false;
+        motion.lastFrameTime = null;
+        if (flippedIdRef.current !== null) {
+          clearFlippedRef.current();
+          booklistSfx.playFlip();
+        }
+        syncActiveRef.current(next, { speed: Math.abs(deltaBooks) * 6 });
+        applyPositionRef.current(next);
+        clearWheelTimer(motion);
+        motion.wheelSnapTimer = window.setTimeout(() => {
+          motion.wheelSnapTimer = null;
+          const target = snapTarget(motion.position, 0, countRef.current);
+          if (prefersReducedMotion()) {
+            motion.position = target;
+            motion.target = target;
+            motion.velocity = 0;
+            syncActiveRef.current(target);
+            applyPositionRef.current(target);
+            if (!motion.snapAnnounced) {
+              motion.snapAnnounced = true;
+              booklistSfx.playSnap();
+            }
+            return;
+          }
+          if (Math.abs(motion.position - target) < 0.0005) {
+            motion.position = target;
+            motion.target = target;
+            applyPositionRef.current(target);
+            if (!motion.snapAnnounced) {
+              motion.snapAnnounced = true;
+              booklistSfx.playSnap();
+            }
+            return;
+          }
+          motion.target = target;
+          motion.snapAnnounced = false;
+          motion.lastFrameTime = null;
+          scheduleFrame();
+        }, WHEEL_SNAP_MS);
+      };
+      stage.addEventListener('wheel', onWheel, { passive: false });
+      return () => stage.removeEventListener('wheel', onWheel);
+    }, [clearWheelTimer, scheduleFrame]);
+
+    useEffect(() => {
+      return () => {
+        clearWheelTimer(motionRef.current);
+      };
+    }, [clearWheelTimer]);
+
+    // If the books array grows/shrinks, clamp the shelf and keep React state
+    // (active index, rendered range, transforms) in sync with the new bounds.
+    useEffect(() => {
+      const motion = motionRef.current;
+      const count = books.length;
+      if (count <= 0) {
+        motion.position = 0;
+        motion.target = 0;
+        motion.velocity = 0;
+        motion.snapAnnounced = true;
+        activeRef.current = 0;
+        setActiveIndex(0);
+        clearFlippedRef.current();
+        if (rangeRef.current[0] !== 0 || rangeRef.current[1] !== -1) {
+          rangeRef.current = [0, -1];
+          setRange([0, -1]);
+        }
+        return;
+      }
+      const max = count - 1;
+      const hadPosition = motion.position;
+      motion.position = clamp(motion.position, 0, max);
+      motion.target = clamp(motion.target, 0, max);
+      if (motion.position !== hadPosition) motion.velocity = 0;
+      const nextActive = nearestIndex(motion.position, count);
+      if (nextActive !== activeRef.current) {
+        activeRef.current = nextActive;
+        setActiveIndex(nextActive);
+        clearFlippedRef.current();
+        onActiveChangeRef.current?.(nextActive);
+      }
+      const nextRange = visibleIndices(activeRef.current, metricsRef.current.radius, count);
+      if (nextRange[0] !== rangeRef.current[0] || nextRange[1] !== rangeRef.current[1]) {
+        rangeRef.current = nextRange;
+        setRange(nextRange);
+      }
+      applyPositionRef.current(motion.position);
+    }, [books.length]);
+
+    const setBookEl = useCallback((bookId: number, el: HTMLDivElement | null) => {
+      if (el) {
+        bookElsRef.current.set(bookId, el);
+      } else {
+        bookElsRef.current.delete(bookId);
+        lastStyleRef.current.delete(bookId);
+      }
+    }, []);
+
+    // Stable per-book ref callback so re-renders don't detach/reattach every
+    // book and wipe the lastStyleRef cache.
+    const getBookRef = useCallback(
+      (bookId: number) => {
+        let callback = bookRefCallbacksRef.current.get(bookId);
+        if (!callback) {
+          callback = (el: HTMLDivElement | null) => setBookEl(bookId, el);
+          bookRefCallbacksRef.current.set(bookId, callback);
+        }
+        return callback;
+      },
+      [setBookEl],
+    );
+
+    const goToInternal = useCallback(
+      (index: number, options?: { silent?: boolean }) => {
+        const count = countRef.current;
+        if (count <= 0) return;
+        const motion = motionRef.current;
+        const target = clamp(Math.round(index), 0, count - 1);
+        clearWheelTimer(motion);
+        motion.dragging = false;
+        motion.pointerActive = false;
+        motion.pointerId = null;
+        const alreadyThere =
+          Math.abs(motion.position - target) < 0.0005 &&
+          Math.abs(motion.velocity) < 0.02 &&
+          motion.target === target;
+        if (!alreadyThere) {
+          clearFlippedRef.current();
+        }
+        if (alreadyThere) return;
+        if (prefersReducedMotion()) {
+          motion.position = target;
+          motion.velocity = 0;
+          motion.target = target;
+          motion.snapAnnounced = true;
+          syncActiveRef.current(target, { silent: options?.silent });
+          applyPositionRef.current(target);
+          return;
+        }
+        motion.target = target;
+        motion.snapAnnounced = false;
+        motion.lastFrameTime = null;
+        scheduleFrame();
+      },
+      [clearWheelTimer, scheduleFrame],
+    );
+
+    const toggleFlipInternal = useCallback(() => {
+      const count = countRef.current;
+      if (count <= 0) return;
+      const motion = motionRef.current;
+      if (motion.dragging) return;
+      const index = nearestIndex(motion.position, count);
+      if (Math.abs(motion.position - index) > 0.08) return;
+      const book = booksRef.current[index];
+      if (!book) return;
+      booklistSfx.unlock();
+      const next = flippedIdRef.current === book.book_id ? null : book.book_id;
+      flippedIdRef.current = next;
+      setFlippedId(next);
+      if (next === null) markClosing(book.book_id);
+      booklistSfx.playFlip();
+      triggerHaptic();
+    }, [markClosing, triggerHaptic]);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        goTo: (index: number) => goToInternal(index),
+        next: () => {
+          const count = countRef.current;
+          if (count <= 0) return;
+          const motion = motionRef.current;
+          const base = motion.dragging
+            ? nearestIndex(motion.position, count)
+            : Math.round(motion.target);
+          goToInternal(base + 1);
+        },
+        prev: () => {
+          const count = countRef.current;
+          if (count <= 0) return;
+          const motion = motionRef.current;
+          const base = motion.dragging
+            ? nearestIndex(motion.position, count)
+            : Math.round(motion.target);
+          goToInternal(base - 1);
+        },
+        toggleFlip: toggleFlipInternal,
+        getActiveIndex: () => nearestIndex(motionRef.current.position, countRef.current),
+      }),
+      [goToInternal, toggleFlipInternal],
+    );
+
+    const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('button, a, input, [data-shelf-nodrag]')) return;
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      const motion = motionRef.current;
+      if (motion.pointerActive) return;
+      booklistSfx.unlock();
+      try {
+        event.currentTarget.focus({ preventScroll: true });
+      } catch {
+        // Focus options aren't supported in every environment.
+      }
+      motion.pointerActive = true;
+      motion.pointerId = event.pointerId;
+      motion.pointerX = event.clientX;
+      motion.pointerStartX = event.clientX;
+      motion.pointerStartY = event.clientY;
+      motion.dragLastX = event.clientX;
+      motion.dragStartTime = performance.now();
+      motion.dragLastTime = motion.dragStartTime;
+      motion.dragVelocity = 0;
+      motion.moved = false;
+      const bookEl = target.closest('[data-book-index]') as HTMLElement | null;
+      const rawIndex = bookEl?.dataset['bookIndex'];
+      motion.downBookIndex = rawIndex !== undefined ? Number(rawIndex) : null;
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Pointer capture isn't available in every environment (e.g. jsdom).
+      }
+    };
+
+    const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+      const motion = motionRef.current;
+      if (!motion.pointerActive || event.pointerId !== motion.pointerId) return;
+      const now = performance.now();
+      motion.pointerX = event.clientX;
+      const dx = event.clientX - motion.pointerStartX;
+      const dy = event.clientY - motion.pointerStartY;
+      if (!motion.moved && (Math.abs(dx) > DRAG_THRESHOLD_PX || Math.abs(dy) > DRAG_THRESHOLD_PX)) {
+        motion.moved = true;
+      }
+      if (!motion.dragging) {
+        if (Math.abs(dx) <= DRAG_THRESHOLD_PX) return;
+        // Start the drag from wherever the (possibly still settling) shelf
+        // currently is, so pressing and holding never freezes a spring.
+        motion.dragging = true;
+        clearWheelTimer(motion);
+        motion.dragStartPosition = motion.position;
+        motion.pointerStartX = event.clientX;
+        motion.dragLastX = event.clientX;
+        motion.dragLastTime = now;
+        motion.dragVelocity = 0;
+        motion.velocity = 0;
+        clearFlippedRef.current();
+        scheduleFrame();
+        return;
+      }
+      const dt = (now - motion.dragLastTime) / 1000;
+      if (dt > 0.001) {
+        const instant = -(event.clientX - motion.dragLastX) / dt / metricsRef.current.gap;
+        motion.dragVelocity = motion.dragVelocity * 0.65 + instant * 0.35;
+      }
+      motion.dragLastX = event.clientX;
+      motion.dragLastTime = now;
+    };
+
+    const finishDrag = (event: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+      const motion = motionRef.current;
+      if (!motion.pointerActive || event.pointerId !== motion.pointerId) return;
+      motion.pointerActive = false;
+      const wasDragging = motion.dragging;
+      motion.dragging = false;
+      motion.pointerId = null;
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // Ignore: capture may not have been acquired.
+      }
+      const count = countRef.current;
+      if (count <= 0) return;
+      const now = performance.now();
+      const elapsed = now - motion.dragStartTime;
+      const wasTap = !cancelled && !motion.moved && elapsed < TAP_MAX_MS;
+
+      if (!wasDragging) {
+        if (cancelled) return;
+        if (wasTap) {
+          const index = motion.downBookIndex;
+          const active = nearestIndex(motion.position, count);
+          if (index !== null && index !== active) {
+            goToInternal(index);
+          } else if (index === active && isSettled(motion.position, active, motion.velocity)) {
+            toggleFlipInternal();
+          }
+        }
+        // A tap on the stage while a spring/wheel snap is in flight leaves
+        // that navigation alone; it only acts once settled.
+        return;
+      }
+
+      if (prefersReducedMotion()) {
+        motion.position = snapTarget(motion.position, 0, count);
+        motion.target = motion.position;
+        motion.velocity = 0;
+        motion.snapAnnounced = true;
+        syncActiveRef.current(motion.position);
+        applyPositionRef.current(motion.position);
+        return;
+      }
+      const idleMs = now - motion.dragLastTime;
+      const velocity =
+        cancelled || idleMs > DRAG_VELOCITY_IDLE_MS ? 0 : clamp(motion.dragVelocity, -12, 12);
+      motion.target = snapTarget(motion.position, velocity, count);
+      motion.velocity = velocity;
+      motion.snapAnnounced = false;
+      motion.lastFrameTime = null;
+      scheduleFrame();
+    };
+
+    const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+      // Let focused descendants (e.g. the back-face Read button) handle their
+      // own keys instead of flipping the book underneath them.
+      if (event.target !== event.currentTarget) return;
+      const count = countRef.current;
+      if (count <= 0) return;
+      const motion = motionRef.current;
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        if (motion.dragging) return;
+        booklistSfx.unlock();
+        const base = Math.round(motion.target);
+        goToInternal(event.key === 'ArrowLeft' ? base - 1 : base + 1);
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        toggleFlipInternal();
+      } else if (event.key === 'Escape' && flippedIdRef.current !== null) {
+        event.preventDefault();
+        clearFlipped();
+      }
+    };
+
+    const renderedBooks = useMemo(() => {
+      const items: { book: MyBooksBooklistCover; index: number }[] = [];
+      for (let index = range[0]; index <= range[1]; index++) {
+        const book = books[index];
+        if (book) items.push({ book, index });
+      }
+      return items;
+    }, [books, range]);
+
+    const activeBook = books[activeIndex];
+    const compactBack = metrics.bookWidth < COMPACT_BOOK_WIDTH;
+    const stageStyle = {
+      perspective: `${metrics.perspective}px`,
+      '--bf-h': `${metrics.bookHeight}px`,
+    } as React.CSSProperties;
+
+    return (
+      <div
+        ref={stageRef}
+        dir='ltr'
+        className={clsx(
+          'bookflow-stage relative flex h-full w-full items-center justify-center overflow-hidden outline-none',
+          className,
+        )}
+        style={stageStyle}
+        tabIndex={0}
+        role='region'
+        aria-roledescription={_('Book Flow Shelf')}
+        aria-label={_('Book Flow Shelf')}
+        onKeyDown={handleKeyDown}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={(event) => finishDrag(event, false)}
+        onPointerCancel={(event) => finishDrag(event, true)}
+        onLostPointerCapture={(event) => finishDrag(event, true)}
+      >
+        <div className='bookflow-floor' aria-hidden />
+        <div className={clsx('bookflow-track', !ready && 'opacity-0')}>
+          {renderedBooks.map(({ book, index }) => {
+            const flipped = flippedId === book.book_id;
+            const showBack = flipped || index === activeIndex || closingIds.has(book.book_id);
+            const distance = Math.abs(index - activeIndex);
+            return (
+              <div
+                key={book.book_id}
+                data-book-index={index}
+                ref={getBookRef(book.book_id)}
+                className={clsx('bookflow-book', index === activeIndex && 'is-active')}
+                style={
+                  {
+                    width: `${metrics.bookWidth}px`,
+                    height: `${metrics.bookHeight}px`,
+                    marginLeft: `${-metrics.bookWidth / 2}px`,
+                    marginTop: `${-metrics.bookHeight / 2}px`,
+                    '--bf-t': `${metrics.thickness}px`,
+                  } as React.CSSProperties
+                }
+              >
+                <div className={clsx('bookflow-flip', flipped && 'is-flipped')}>
+                  <div className='bookflow-face bookflow-front'>
+                    <BooklistCover
+                      book={book}
+                      eager={distance <= 1}
+                      preferThumb={distance > 1}
+                      decorative
+                      className='bookflow-cover'
+                    />
+                  </div>
+                  {showBack && (
+                    <div
+                      className='bookflow-face bookflow-back'
+                      aria-hidden={!flipped}
+                      inert={!flipped}
+                    >
+                      {renderBack(book, index, { flipped, compact: compactBack })}
+                    </div>
+                  )}
+                  <div className='bookflow-edge bookflow-spine' aria-hidden />
+                  <div className='bookflow-edge bookflow-pages' aria-hidden />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div className='sr-only' aria-live='polite'>
+          {activeBook ? activeBook.title : ''}
+        </div>
+
+        <style jsx>{`
+          .bookflow-stage {
+            background-color: oklch(var(--b2));
+            background-image: radial-gradient(oklch(var(--bc) / 0.13) 1px, transparent 1.3px);
+            background-size: 18px 18px;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: pan-y;
+            cursor: grab;
+          }
+          .bookflow-stage:active {
+            cursor: grabbing;
+          }
+          .bookflow-stage:focus-visible {
+            outline: none;
+            box-shadow: inset 0 0 0 2px oklch(var(--bc) / 0.18);
+          }
+          .bookflow-floor {
+            position: absolute;
+            left: 50%;
+            top: calc(50% + var(--bf-h) * 0.5);
+            width: min(76%, 720px);
+            height: 76px;
+            transform: translate(-50%, -50%);
+            background: radial-gradient(
+              ellipse at center,
+              rgba(0, 0, 0, 0.22) 0%,
+              rgba(0, 0, 0, 0.11) 36%,
+              rgba(0, 0, 0, 0) 72%
+            );
+            pointer-events: none;
+            transition: opacity 300ms ease;
+          }
+          .bookflow-track {
+            position: absolute;
+            inset: 0;
+            transform-style: preserve-3d;
+            transition: opacity 220ms ease;
+          }
+          .bookflow-book {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform-style: preserve-3d;
+            transform-origin: center center;
+            will-change: transform, opacity;
+            backface-visibility: visible;
+          }
+          .bookflow-flip {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            transform-style: preserve-3d;
+            transition: transform 480ms cubic-bezier(0.2, 0.78, 0.26, 1);
+          }
+          .bookflow-flip.is-flipped {
+            transform: rotateY(180deg);
+          }
+          .bookflow-face {
+            position: absolute;
+            inset: 0;
+            backface-visibility: hidden;
+            -webkit-backface-visibility: hidden;
+            overflow: hidden;
+            border-radius: 2px 6px 6px 2px;
+          }
+          .bookflow-front {
+            transform: translateZ(calc(var(--bf-t) / 2));
+            background-color: oklch(var(--b3));
+            box-shadow:
+              0 20px 34px -14px rgba(0, 0, 0, 0.5),
+              0 3px 8px rgba(0, 0, 0, 0.18),
+              inset 7px 0 12px -8px rgba(0, 0, 0, 0.55),
+              inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+          }
+          .bookflow-front :global(.bookflow-cover) {
+            border-radius: 0;
+          }
+          .bookflow-front::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(
+              90deg,
+              rgba(0, 0, 0, 0.24) 0%,
+              rgba(0, 0, 0, 0) 7%,
+              rgba(255, 255, 255, 0.06) 82%,
+              rgba(255, 255, 255, 0.14) 100%
+            );
+            pointer-events: none;
+          }
+          .bookflow-back {
+            transform: rotateY(180deg) translateZ(calc(var(--bf-t) / 2));
+            /* After the 180° flip the spine edge sits on the right; the back
+               face's own rotation cancels the flip, so square that side here. */
+            border-radius: 6px 2px 2px 6px;
+            background-color: oklch(var(--b1));
+            color: oklch(var(--bc));
+            box-shadow:
+              0 20px 34px -14px rgba(0, 0, 0, 0.5),
+              inset 0 0 0 1px oklch(var(--bc) / 0.12),
+              inset -7px 0 12px -8px rgba(0, 0, 0, 0.35);
+          }
+          .bookflow-edge {
+            position: absolute;
+            top: 0;
+            height: 100%;
+            pointer-events: none;
+          }
+          .bookflow-spine {
+            left: 0;
+            width: var(--bf-t);
+            transform-origin: 0 50%;
+            transform: translateZ(calc(var(--bf-t) * -0.5)) rotateY(-90deg);
+            background: linear-gradient(
+              90deg,
+              rgba(0, 0, 0, 0.58) 0%,
+              rgba(255, 255, 255, 0.16) 32%,
+              rgba(0, 0, 0, 0.34) 68%,
+              rgba(255, 255, 255, 0.08) 100%
+            );
+            border-radius: 2px 0 0 2px;
+          }
+          .bookflow-pages {
+            right: 0;
+            top: 3px;
+            width: var(--bf-t);
+            height: calc(100% - 6px);
+            transform-origin: 100% 50%;
+            transform: translateZ(calc(var(--bf-t) * -0.5)) rotateY(90deg);
+            background: repeating-linear-gradient(
+              90deg,
+              oklch(var(--b1)) 0px,
+              oklch(var(--b1)) 1px,
+              oklch(var(--bc) / 0.22) 1.5px,
+              oklch(var(--b2)) 2.5px
+            );
+            border-radius: 0 2px 2px 0;
+          }
+          .bookflow-book.is-active .bookflow-front {
+            box-shadow:
+              0 26px 46px -16px rgba(0, 0, 0, 0.55),
+              0 4px 10px rgba(0, 0, 0, 0.2),
+              inset 7px 0 12px -8px rgba(0, 0, 0, 0.55),
+              inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+          }
+          @media (max-width: 640px) {
+            .bookflow-stage {
+              background-size: 14px 14px;
+            }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .bookflow-flip {
+              transition: none;
+            }
+            .bookflow-floor,
+            .bookflow-track {
+              transition: none;
+            }
+          }
+          :global(html[data-eink='true']) .bookflow-stage {
+            background-image: none;
+          }
+          :global(html[data-eink='true']) .bookflow-front,
+          :global(html[data-eink='true']) .bookflow-back {
+            box-shadow: none;
+          }
+        `}</style>
+      </div>
+    );
+  },
+);
+
+BookFlowShelf.displayName = 'BookFlowShelf';
+
+export default memo(BookFlowShelf);
