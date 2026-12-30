@@ -62,12 +62,17 @@ interface OffsetLayout {
 /**
  * Fanned layout for a book `abs` indices away from the centered one.
  *
- * Side covers keep their inner edges close to the center cover and tighten
- * their screen-space pitch as they recede (a continuous row of standing
- * books, like the reference video), which perspective-corrected spacing
- * cannot express with a plain `x = index * gap` line.
+ * Side books turn inward toward the viewer (outer edge nearer, inner edge
+ * receding). Spacing is solved from the projected silhouette of the rotated
+ * book block — front face and page block — so neighboring covers keep a
+ * constant visible gap instead of overlapping as they recede.
  */
-function layoutOffset(abs: number, bookWidth: number, perspective: number): OffsetLayout {
+function layoutOffset(
+  abs: number,
+  bookWidth: number,
+  thickness: number,
+  perspective: number,
+): OffsetLayout {
   if (abs <= 0) {
     return { screenCenter: 0, worldX: 0, z: 0, angle: 0, scale: 1, screenScale: 1 };
   }
@@ -75,8 +80,8 @@ function layoutOffset(abs: number, bookWidth: number, perspective: number): Offs
   const frac = abs - whole;
   const target = frac > 0 ? whole + 1 : whole;
 
+  let prevOuter = bookWidth / 2;
   let prevScreen = 0;
-  let prevHalfWidth = bookWidth / 2;
   let prevWorldX = 0;
   let prevZ = 0;
   let prevAngle = 0;
@@ -85,12 +90,35 @@ function layoutOffset(abs: number, bookWidth: number, perspective: number): Offs
 
   for (let distance = 1; distance <= target; distance++) {
     const angle = Math.min(distance * ANGLE_PER_UNIT, MAX_ANGLE);
+    const rad = angle * DEG_TO_RAD;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
     const z = -Math.min(distance, DEPTH_UNITS) * bookWidth * DEPTH_FACTOR;
-    const screenScale = perspective / (perspective - z);
-    const halfWidth = (bookWidth / 2) * Math.cos(angle * DEG_TO_RAD) * screenScale;
-    const screenCenter = prevScreen + prevHalfWidth + halfWidth + bookWidth * FAN_GAP_RATIO;
-    const worldX = screenCenter / screenScale;
     const scale = 1 - Math.min(distance, 2) * 0.015;
+    const halfWidth = (bookWidth / 2) * scale;
+    const halfThickness = (thickness / 2) * scale;
+
+    // Right-side book rotated inward by -angle: inner front corner is the
+    // left edge (local -halfWidth, +halfThickness).
+    const innerX = -halfWidth * cos - halfThickness * sin;
+    const innerZ = -halfWidth * sin + halfThickness * cos;
+    const innerScreen = prevOuter + bookWidth * FAN_GAP_RATIO;
+    const innerK = perspective / Math.max(perspective - (z + innerZ), 1);
+    const worldX = innerScreen / innerK - innerX;
+
+    // The outer silhouette is the farther of the front cover corner and the
+    // pages-block corner at the outer edge.
+    const frontOuterX = halfWidth * cos - halfThickness * sin;
+    const frontOuterZ = halfWidth * sin + halfThickness * cos;
+    const pagesOuterX = halfWidth * cos + halfThickness * sin;
+    const pagesOuterZ = halfWidth * sin - halfThickness * cos;
+    const frontOuterScreen =
+      (worldX + frontOuterX) * (perspective / Math.max(perspective - (z + frontOuterZ), 1));
+    const pagesOuterScreen =
+      (worldX + pagesOuterX) * (perspective / Math.max(perspective - (z + pagesOuterZ), 1));
+    const outer = Math.max(frontOuterScreen, pagesOuterScreen);
+    const screenCenter = (innerScreen + outer) / 2;
+    const screenScale = perspective / Math.max(perspective - z, 1);
 
     if (distance === whole && frac === 0) {
       return { screenCenter, worldX, z, angle, scale, screenScale };
@@ -107,8 +135,8 @@ function layoutOffset(abs: number, bookWidth: number, perspective: number): Offs
       };
     }
 
+    prevOuter = outer;
     prevScreen = screenCenter;
-    prevHalfWidth = halfWidth;
     prevWorldX = worldX;
     prevZ = z;
     prevAngle = angle;
@@ -142,7 +170,7 @@ export function computeShelfMetrics(stageWidth: number, stageHeight: number): Sh
   const thickness = Math.round(clamp(bookWidth * 0.055, 6, 16));
   const perspective = Math.round(clamp(width * 1.55, 760, 1800));
 
-  const neighbor = layoutOffset(1, bookWidth, perspective);
+  const neighbor = layoutOffset(1, bookWidth, thickness, perspective);
   // Drag/wheel distance → book index: use the projected center pitch so a
   // one-cover swipe corresponds to one index step.
   const gap = Math.max(40, Math.round(neighbor.screenCenter));
@@ -151,7 +179,7 @@ export function computeShelfMetrics(stageWidth: number, stageHeight: number): Sh
   let radius = 4;
   while (
     radius < MAX_RADIUS &&
-    layoutOffset(radius, bookWidth, perspective).screenCenter < fadeEnd
+    layoutOffset(radius, bookWidth, thickness, perspective).screenCenter < fadeEnd
   ) {
     radius++;
   }
@@ -193,10 +221,10 @@ export function nearestIndex(position: number, count: number): number {
  * Where a book sits when the shelf is at float `position`.
  *
  * Side books fan out around the centered cover like real books standing in a
- * row: their inner edge (nearest the center) stays closer to the viewer and
- * their outer edge recedes, so the rotation shares the offset's sign. `y`
- * lifts each receding book so the projected bottom edge stays on one floor
- * baseline instead of floating toward the horizon.
+ * row: their outer edge (away from the center) stays closer to the viewer and
+ * their inner edge recedes toward the center, so the rotation is opposite to
+ * the offset's sign. `y` lifts each receding book so the projected bottom edge
+ * stays on one floor baseline instead of floating toward the horizon.
  */
 export function computeBookTransform(offset: number, metrics: ShelfMetrics): ShelfBookTransform {
   const abs = Math.abs(offset);
@@ -205,7 +233,7 @@ export function computeBookTransform(offset: number, metrics: ShelfMetrics): She
     return { x: 0, y: 0, z: 0, rotateY: 0, scale: 1, opacity: 1, zIndex: 1000 };
   }
 
-  const layout = layoutOffset(abs, metrics.bookWidth, metrics.perspective);
+  const layout = layoutOffset(abs, metrics.bookWidth, metrics.thickness, metrics.perspective);
   const x = sign * layout.worldX;
   const { z, scale } = layout;
   // Same transform order as the rendered element (scale → rotate → translate)
@@ -220,7 +248,7 @@ export function computeBookTransform(offset: number, metrics: ShelfMetrics): She
     x,
     y,
     z,
-    rotateY: sign * layout.angle,
+    rotateY: -sign * layout.angle,
     scale,
     opacity,
     zIndex: 1000 - Math.round(abs * 100),

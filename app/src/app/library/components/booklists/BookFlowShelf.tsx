@@ -948,6 +948,8 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
             top: 0;
             height: 100%;
             pointer-events: none;
+            backface-visibility: hidden;
+            -webkit-backface-visibility: hidden;
           }
           .bookflow-spine {
             left: 0;

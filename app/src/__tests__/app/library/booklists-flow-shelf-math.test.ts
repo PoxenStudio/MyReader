@@ -48,15 +48,15 @@ describe('flow shelf transforms', () => {
     expect(t.opacity).toBe(1);
   });
 
-  it('fans side books so their inner edges stay closer to the viewer', () => {
+  it('fans side books inward with their outer edges closer to the viewer', () => {
     const right = computeBookTransform(1, metrics);
     const left = computeBookTransform(-1, metrics);
     // The first fan step is measured in screen space (gap); its world-space
     // offset is larger because the receding book is perspective-shrunk.
     expect(right.x).toBeGreaterThan(metrics.gap);
     expect(left.x).toBeCloseTo(-right.x);
-    expect(right.rotateY).toBeGreaterThan(0);
-    expect(left.rotateY).toBeLessThan(0);
+    expect(right.rotateY).toBeLessThan(0);
+    expect(left.rotateY).toBeGreaterThan(0);
     expect(right.z).toBeLessThan(0);
     expect(right.y).toBeGreaterThan(0);
     expect(right.zIndex).toBe(900);
@@ -78,8 +78,8 @@ describe('flow shelf transforms', () => {
     const one = computeBookTransform(1, metrics);
     expect(half.x).toBeGreaterThan(0);
     expect(half.x).toBeLessThan(one.x);
-    expect(half.rotateY).toBeGreaterThan(0);
-    expect(half.rotateY).toBeLessThan(one.rotateY);
+    expect(half.rotateY).toBeLessThan(0);
+    expect(half.rotateY).toBeGreaterThan(one.rotateY);
   });
 
   it('fades books far outside the stage', () => {
