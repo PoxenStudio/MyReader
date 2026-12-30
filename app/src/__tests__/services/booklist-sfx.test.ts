@@ -6,6 +6,66 @@ const importFresh = async () => {
   return mod.booklistSfx;
 };
 
+interface FakeSource {
+  buffer: AudioBuffer | null;
+  playbackRate: { value: number };
+  connect: ReturnType<typeof vi.fn>;
+  start: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+}
+
+class FakeAudioContext {
+  state: AudioContextState = 'running';
+  currentTime = 0;
+  destination = {};
+  sources: FakeSource[] = [];
+  filters: {
+    type: string;
+    frequency: { setValueAtTime: ReturnType<typeof vi.fn> };
+    Q: { value: number };
+    connect: ReturnType<typeof vi.fn>;
+  }[] = [];
+  slowBuffer = { duration: 0.67 } as AudioBuffer;
+  fastBuffer = { duration: 1.99 } as AudioBuffer;
+  resume = vi.fn(async () => {
+    this.state = 'running';
+  });
+  decodeAudioData = vi.fn(async (data: ArrayBuffer) =>
+    data.byteLength === 100 ? this.slowBuffer : this.fastBuffer,
+  );
+  createGain = vi.fn(() => ({
+    gain: {
+      value: 1,
+      setValueAtTime: vi.fn(),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn(),
+    },
+    connect: vi.fn(),
+  }));
+  createBufferSource = vi.fn(() => {
+    const source: FakeSource = {
+      buffer: null,
+      playbackRate: { value: 1 },
+      connect: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+    };
+    this.sources.push(source);
+    return source;
+  });
+  createBiquadFilter = vi.fn(() => {
+    const filter = {
+      type: 'lowpass',
+      frequency: { setValueAtTime: vi.fn() },
+      Q: { value: 1 },
+      connect: vi.fn(),
+    };
+    this.filters.push(filter);
+    return filter;
+  });
+}
+
 describe('booklistSfx', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -13,6 +73,7 @@ describe('booklistSfx', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     localStorage.clear();
   });
 
@@ -66,6 +127,49 @@ describe('booklistSfx', () => {
       sfx.setEnabled(false);
       sfx.unlock();
       expect(ctor).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete win.AudioContext;
+      else win.AudioContext = previous;
+    }
+  });
+
+  it('decodes the slow/fast clips and uses them for flip, tick, and settle', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      return {
+        ok: true,
+        arrayBuffer: async () => new ArrayBuffer(url.includes('slow') ? 100 : 200),
+      } as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const instances: FakeAudioContext[] = [];
+    class Ctor extends FakeAudioContext {
+      constructor() {
+        super();
+        instances.push(this);
+      }
+    }
+    const win = window as unknown as { AudioContext?: unknown };
+    const previous = win.AudioContext;
+    win.AudioContext = Ctor;
+    try {
+      const sfx = await importFresh();
+      sfx.unlock();
+      sfx.playFlip();
+      await vi.waitFor(() => expect(instances[0]?.sources.length).toBe(1));
+
+      const ctx = instances[0]!;
+      expect(fetchMock).toHaveBeenCalledWith('/assets/book-page-flip-slow.mp3');
+      expect(fetchMock).toHaveBeenCalledWith('/assets/book-page-flip-fast.mp3');
+      expect(ctx.sources[0]!.buffer).toBe(ctx.slowBuffer);
+      expect(ctx.sources[0]!.start).toHaveBeenCalled();
+
+      sfx.playTick(0.8);
+      sfx.playSnap();
+      expect(ctx.sources[1]!.buffer).toBe(ctx.fastBuffer);
+      expect(ctx.sources[1]!.start).toHaveBeenCalledWith(0, expect.any(Number), expect.any(Number));
+      expect(ctx.sources[2]!.buffer).toBe(ctx.slowBuffer);
+      expect(ctx.filters).toHaveLength(1);
     } finally {
       if (previous === undefined) delete win.AudioContext;
       else win.AudioContext = previous;

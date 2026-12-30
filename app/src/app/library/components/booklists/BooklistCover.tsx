@@ -1,9 +1,9 @@
 'use client';
 
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { MdMenuBook } from 'react-icons/md';
-import { useResolvedCoverUrl } from '@/hooks/useResolvedCoverUrl';
+import { useResolvedCoverUrlState } from '@/hooks/useResolvedCoverUrl';
 import { resolveMyBooksCoverUrl } from '@/utils/bookConverter';
 import type { MyBooksBooklistCover } from '@/services/mybooksService';
 
@@ -11,7 +11,7 @@ interface BooklistCoverProps {
   book: Pick<MyBooksBooklistCover, 'book_id' | 'title' | 'img' | 'thumb'>;
   className?: string;
   eager?: boolean;
-  /** Prefer the 240x320 thumbnail (cards, e-ink grid, far side of the shelf). */
+  /** Prefer the 240x320 thumbnail (cards, e-ink grid). Keep this prop static per instance. */
   preferThumb?: boolean;
   /** Hide the image from assistive tech when adjacent text already names it. */
   decorative?: boolean;
@@ -24,23 +24,63 @@ interface BooklistCoverProps {
  */
 const BooklistCover: React.FC<BooklistCoverProps> = memo(
   ({ book, className, eager, preferThumb = false, decorative = false }) => {
-    const [candidateIndex, setCandidateIndex] = useState(0);
-    const [failed, setFailed] = useState(false);
-
     const primary = book.img?.trim() ?? '';
     const thumb = book.thumb?.trim() ?? '';
     const ordered = preferThumb ? [thumb, primary] : [primary, thumb];
     const candidates = ordered.filter((value, index) => value && ordered.indexOf(value) === index);
     const candidatesKey = candidates.join('|');
 
-    useEffect(() => {
-      setCandidateIndex(0);
-      setFailed(false);
-    }, [book.book_id, candidatesKey]);
+    const [selection, setSelection] = useState(() => ({
+      key: candidatesKey,
+      index: 0,
+      failed: false,
+    }));
+    const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+    const imgRef = useRef<HTMLImageElement | null>(null);
 
-    const rawPath = candidates[candidateIndex] ?? null;
+    // Reset candidate state during render when the candidate list changes so
+    // we never paint a frame with an index from the previous list.
+    const current =
+      selection.key === candidatesKey ? selection : { key: candidatesKey, index: 0, failed: false };
+    const rawPath = candidates[current.index] ?? null;
     const resolvedUrl = resolveMyBooksCoverUrl(rawPath);
-    const url = useResolvedCoverUrl(resolvedUrl, book.title, String(book.book_id));
+    const resolved = useResolvedCoverUrlState(resolvedUrl, book.title, String(book.book_id));
+    const url = current.failed || resolved.failed ? null : resolved.url;
+    const hasSource = rawPath !== null;
+    const hasFallback = current.index + 1 < candidates.length;
+
+    const advanceCandidate = useCallback(() => {
+      setSelection((prev) => {
+        const base =
+          prev.key === candidatesKey ? prev : { key: candidatesKey, index: 0, failed: false };
+        if (base.index + 1 < candidates.length) {
+          return { key: candidatesKey, index: base.index + 1, failed: false };
+        }
+        return { key: candidatesKey, index: base.index, failed: true };
+      });
+    }, [candidates.length, candidatesKey]);
+
+    useEffect(() => {
+      if (resolved.failed && hasFallback) {
+        advanceCandidate();
+      }
+    }, [advanceCandidate, hasFallback, resolved.failed]);
+
+    // Cached/hydrated images can finish before React's onLoad is attached.
+    useEffect(() => {
+      const img = imgRef.current;
+      if (!url || !img || !img.complete || img.naturalWidth === 0) return;
+      const absoluteUrl =
+        typeof window !== 'undefined' ? new URL(url, window.location.href).href : url;
+      if (img.currentSrc === absoluteUrl) setLoadedUrl(url);
+    }, [url]);
+
+    // While a remote cover URL is resolving (or a fallback candidate is about
+    // to be tried), show only the neutral surface instead of flashing the
+    // placeholder icon/title. The placeholder is reserved for a real failure.
+    const showPlaceholder =
+      !url && (!hasSource || current.failed || (resolved.failed && !hasFallback));
+    const loaded = !!url && loadedUrl === url;
 
     return (
       <div
@@ -50,20 +90,22 @@ const BooklistCover: React.FC<BooklistCoverProps> = memo(
           className,
         )}
       >
-        {url && !failed ? (
+        {url ? (
           <img
+            ref={imgRef}
             src={url}
             alt={decorative ? '' : book.title}
             draggable={false}
             decoding='async'
             loading={eager ? 'eager' : 'lazy'}
-            className='h-full w-full object-cover select-none'
-            onError={() => {
-              if (candidateIndex + 1 < candidates.length) setCandidateIndex(candidateIndex + 1);
-              else setFailed(true);
-            }}
+            className={clsx(
+              'h-full w-full object-cover select-none transition-opacity duration-150 motion-reduce:transition-none',
+              loaded ? 'opacity-100' : 'opacity-0',
+            )}
+            onLoad={() => setLoadedUrl(url)}
+            onError={advanceCandidate}
           />
-        ) : (
+        ) : showPlaceholder ? (
           <div
             aria-hidden={decorative || undefined}
             className='flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-center'
@@ -73,7 +115,7 @@ const BooklistCover: React.FC<BooklistCoverProps> = memo(
               {book.title}
             </span>
           </div>
-        )}
+        ) : null}
       </div>
     );
   },

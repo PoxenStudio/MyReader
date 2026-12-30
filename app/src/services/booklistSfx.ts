@@ -1,17 +1,26 @@
 /**
- * Synthesized sound effects for the booklist 3D flow shelf.
+ * Sound effects for the booklist 3D flow shelf.
  *
- * No audio assets ship with the app: every effect is generated with Web Audio
- * (short oscillators + a filtered noise buffer), so the bundle cost is zero
- * and there are no licensing concerns. The context is created lazily on the
- * first user gesture (browsers require a gesture before an AudioContext can
- * run), and each playback graph is fire-and-forget — it stops on its own and
- * is garbage-collected.
+ * Two short clips are sliced from a page-turn recording: the slow page turn
+ * backs a cover flip, and the fast page riffle supplies short ticks (and a
+ * soft settle tail). Decoding through the shared Web Audio graph keeps latency
+ * low and routes every effect through the single mute/volume gain node. The
+ * context is created lazily on the first user gesture; if assets or the Audio
+ * API are unavailable, every method is a safe no-op.
  */
 
 const STORAGE_KEY = 'readest:booklist-sfx';
 const DEFAULT_VOLUME = 0.6;
 const MASTER_SCALE = 0.75;
+
+const SAMPLE_URLS = {
+  slow: '/assets/book-page-flip-slow.mp3',
+  fast: '/assets/book-page-flip-fast.mp3',
+} as const;
+
+type SampleKey = keyof typeof SAMPLE_URLS;
+const SAMPLE_KEYS: SampleKey[] = ['slow', 'fast'];
+const PENDING_PLAY_MAX_MS = 800;
 
 export interface BooklistSfxSettings {
   enabled: boolean;
@@ -38,20 +47,15 @@ function readStoredSettings(): BooklistSfxSettings {
   }
 }
 
-interface NoiseBurstOptions {
-  when: number;
-  duration: number;
-  level: number;
-  filterType: BiquadFilterType;
-  frequency: number;
-  endFrequency?: number;
-  q?: number;
-}
-
 class BooklistSfx {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  private noiseBuffer: AudioBuffer | null = null;
+  private rawSamples: Partial<Record<SampleKey, Promise<ArrayBuffer | null>>> = {};
+  private sampleBuffers: Partial<Record<SampleKey, AudioBuffer>> = {};
+  private decodePromise: Promise<void> | null = null;
+  private samplesSettled = false;
+  private pendingFlipAt: number | null = null;
+  private pendingSnapAt: number | null = null;
   private resumeRequested = false;
   private settings: BooklistSfxSettings = readStoredSettings();
 
@@ -89,11 +93,9 @@ class BooklistSfx {
         master.gain.value = this.targetGain();
         master.connect(this.ctx.destination);
         this.master = master;
-        this.noiseBuffer = this.createNoiseBuffer(this.ctx);
       } catch {
         this.ctx = null;
         this.master = null;
-        this.noiseBuffer = null;
         return;
       }
     }
@@ -108,100 +110,51 @@ class BooklistSfx {
           this.resumeRequested = false;
         });
     }
+    // Retry a clip that failed to load on a previous gesture.
+    if (this.samplesSettled && (!this.sampleBuffers.slow || !this.sampleBuffers.fast)) {
+      this.samplesSettled = false;
+      this.decodePromise = null;
+    }
+    void this.ensureBuffers();
   }
 
-  /** Soft mechanical click for each book boundary crossed while sliding. */
-  playTick(intensity: number = 0.5): void {
-    const output = this.getOutput();
-    if (!output) return;
-    const { ctx, master } = output;
-    const now = ctx.currentTime;
-    const level = 0.08 + 0.16 * clamp01(intensity);
-    const pitch = 1150 + Math.random() * 380;
-
-    const osc = ctx.createOscillator();
-    const oscGain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(pitch, now);
-    osc.frequency.exponentialRampToValueAtTime(pitch * 0.55, now + 0.03);
-    oscGain.gain.setValueAtTime(0.0001, now);
-    oscGain.gain.exponentialRampToValueAtTime(level, now + 0.004);
-    oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
-    osc.connect(oscGain);
-    oscGain.connect(master);
-    osc.start(now);
-    osc.stop(now + 0.05);
-
-    this.playNoiseBurst(ctx, master, {
-      when: now,
-      duration: 0.022,
-      level: level * 0.7,
-      filterType: 'bandpass',
-      frequency: 2600,
-      q: 1.1,
-    });
-  }
-
-  /** Lower thunk when the shelf settles on a book. */
-  playSnap(): void {
-    const output = this.getOutput();
-    if (!output) return;
-    const { ctx, master } = output;
-    const now = ctx.currentTime;
-
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(190, now);
-    osc.frequency.exponentialRampToValueAtTime(82, now + 0.09);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.2, now + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
-    osc.connect(gain);
-    gain.connect(master);
-    osc.start(now);
-    osc.stop(now + 0.13);
-
-    this.playNoiseBurst(ctx, master, {
-      when: now,
-      duration: 0.05,
-      level: 0.09,
-      filterType: 'lowpass',
-      frequency: 700,
-      q: 0.7,
-    });
-  }
-
-  /** Papery swish + a soft card click when a cover flips over. */
+  /** Slow paper flip for turning the active cover over. */
   playFlip(): void {
     const output = this.getOutput();
     if (!output) return;
-    const { ctx, master } = output;
-    const now = ctx.currentTime;
+    const buffer = this.sampleBuffers.slow;
+    if (buffer) {
+      this.playSlowFlip(output.ctx, output.master, buffer);
+      return;
+    }
+    if (this.samplesSettled) return;
+    // The first gesture starts decoding; play as soon as the clip is ready
+    // instead of dropping the first flip silently.
+    this.pendingFlipAt = Date.now();
+    void this.ensureBuffers();
+  }
 
-    this.playNoiseBurst(ctx, master, {
-      when: now,
-      duration: 0.2,
-      level: 0.11,
-      filterType: 'bandpass',
-      frequency: 2200,
-      endFrequency: 650,
-      q: 0.9,
-    });
+  /** A short riffled-page tick for each book boundary crossed while sliding. */
+  playTick(intensity: number = 0.5): void {
+    const output = this.getOutput();
+    if (!output) return;
+    const buffer = this.sampleBuffers.fast;
+    if (!buffer) return;
+    this.playFastTick(output.ctx, output.master, buffer, intensity);
+  }
 
-    const clickAt = now + 0.17;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(680, clickAt);
-    osc.frequency.exponentialRampToValueAtTime(360, clickAt + 0.03);
-    gain.gain.setValueAtTime(0.0001, clickAt);
-    gain.gain.exponentialRampToValueAtTime(0.06, clickAt + 0.004);
-    gain.gain.exponentialRampToValueAtTime(0.0001, clickAt + 0.04);
-    osc.connect(gain);
-    gain.connect(master);
-    osc.start(clickAt);
-    osc.stop(clickAt + 0.05);
+  /** Soft paper settle when the shelf comes to rest on a book. */
+  playSnap(): void {
+    const output = this.getOutput();
+    if (!output) return;
+    const buffer = this.sampleBuffers.slow ?? this.sampleBuffers.fast;
+    if (buffer) {
+      this.playSettle(output.ctx, output.master, buffer);
+      return;
+    }
+    if (this.samplesSettled) return;
+    this.pendingSnapAt = Date.now();
+    void this.ensureBuffers();
   }
 
   private getOutput(): { ctx: AudioContext; master: GainNode } | null {
@@ -215,6 +168,129 @@ class BooklistSfx {
     if (ctx.state !== 'running' && !this.resumeRequested) return null;
     if (typeof document !== 'undefined' && document.hidden) return null;
     return { ctx, master };
+  }
+
+  private fetchSample(key: SampleKey): Promise<ArrayBuffer | null> {
+    const existing = this.rawSamples[key];
+    if (existing) return existing;
+    if (typeof fetch !== 'function') return Promise.resolve(null);
+    const request = fetch(SAMPLE_URLS[key])
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.arrayBuffer();
+      })
+      .catch(() => null)
+      .then((data) => {
+        if (!data) delete this.rawSamples[key];
+        return data;
+      });
+    this.rawSamples[key] = request;
+    return request;
+  }
+
+  private ensureBuffers(): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx) return Promise.resolve();
+    if (this.decodePromise) return this.decodePromise;
+    this.decodePromise = Promise.all(
+      SAMPLE_KEYS.map(async (key) => {
+        if (this.sampleBuffers[key]) return;
+        const data = await this.fetchSample(key);
+        if (!data) return;
+        try {
+          this.sampleBuffers[key] = await ctx.decodeAudioData(data);
+        } catch {
+          // Decode failure leaves this clip unavailable; the other still plays.
+        }
+      }),
+    ).then(() => {
+      this.samplesSettled = true;
+      this.flushPending();
+    });
+    return this.decodePromise;
+  }
+
+  private flushPending(): void {
+    const now = Date.now();
+    const flipAt = this.pendingFlipAt;
+    this.pendingFlipAt = null;
+    const snapAt = this.pendingSnapAt;
+    this.pendingSnapAt = null;
+    const output = this.getOutput();
+    if (!output) return;
+    if (flipAt !== null && now - flipAt <= PENDING_PLAY_MAX_MS) {
+      const buffer = this.sampleBuffers.slow;
+      if (buffer) this.playSlowFlip(output.ctx, output.master, buffer);
+    }
+    if (snapAt !== null && now - snapAt <= PENDING_PLAY_MAX_MS) {
+      const buffer = this.sampleBuffers.slow ?? this.sampleBuffers.fast;
+      if (buffer) this.playSettle(output.ctx, output.master, buffer);
+    }
+  }
+
+  private playSlowFlip(ctx: AudioContext, master: GainNode, buffer: AudioBuffer): void {
+    const now = ctx.currentTime;
+    const rate = 0.98 + Math.random() * 0.06;
+    const duration = buffer.duration / rate;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.9, now + 0.008);
+    gain.gain.setValueAtTime(0.9, now + Math.max(0.008, duration - 0.03));
+    gain.gain.linearRampToValueAtTime(0.0001, now + duration);
+    source.connect(gain);
+    gain.connect(master);
+    source.start(now);
+    source.stop(now + duration + 0.02);
+  }
+
+  private playFastTick(
+    ctx: AudioContext,
+    master: GainNode,
+    buffer: AudioBuffer,
+    intensity: number,
+  ): void {
+    const now = ctx.currentTime;
+    const clamped = clamp01(intensity);
+    const slice = 0.11 + clamped * 0.03;
+    const maxOffset = Math.max(0, buffer.duration - slice - 0.02);
+    const offset = Math.random() * maxOffset;
+    const rate = 0.95 + Math.random() * 0.1;
+    const level = 0.26 + clamped * 0.34;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(level, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + slice / rate);
+    source.connect(gain);
+    gain.connect(master);
+    source.start(now, offset, slice);
+  }
+
+  private playSettle(ctx: AudioContext, master: GainNode, buffer: AudioBuffer): void {
+    const now = ctx.currentTime;
+    const duration = Math.min(0.24, buffer.duration);
+    const offset = Math.max(0, buffer.duration - duration - 0.01);
+    const rate = 0.92;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1800, now);
+    filter.Q.value = 0.7;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.5, now + 0.018);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration / rate);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    source.start(now, offset, duration);
   }
 
   private targetGain(): number {
@@ -233,47 +309,6 @@ class BooklistSfx {
     } catch {
       // Private-mode / quota failures must never break the shelf interaction.
     }
-  }
-
-  private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
-    const length = Math.max(1, Math.floor(ctx.sampleRate * 0.5));
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    // Deterministic LCG noise: sounds identical across runs and avoids
-    // seeding from Math.random, which is irrelevant for a one-time buffer.
-    let seed = 0x2f6e2b1;
-    for (let i = 0; i < length; i++) {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      data[i] = (seed / 0xffffffff) * 2 - 1;
-    }
-    return buffer;
-  }
-
-  private playNoiseBurst(ctx: AudioContext, master: GainNode, options: NoiseBurstOptions): void {
-    const buffer = this.noiseBuffer;
-    if (!buffer) return;
-    const { when, duration, level, filterType, frequency, endFrequency, q = 0.8 } = options;
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = filterType;
-    filter.frequency.setValueAtTime(frequency, when);
-    if (endFrequency) {
-      filter.frequency.exponentialRampToValueAtTime(endFrequency, when + duration);
-    }
-    filter.Q.value = q;
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, when);
-    gain.gain.exponentialRampToValueAtTime(level, when + Math.min(0.008, duration * 0.25));
-    gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(master);
-    const offset = Math.random() * Math.max(0, buffer.duration - duration - 0.02);
-    src.start(when, offset, duration + 0.01);
   }
 }
 

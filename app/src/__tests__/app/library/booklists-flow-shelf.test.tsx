@@ -262,6 +262,46 @@ describe('BookFlowShelf', () => {
     expect(sfxSpies.snap).toHaveBeenCalled();
   });
 
+  it('keeps full cover URLs stable while books approach the center', () => {
+    const shelves: MyBooksBooklistCover[] = [
+      {
+        book_id: 11,
+        title: 'One',
+        img: '/get/cover/11.jpg',
+        thumb: '/get/thumb_240_320/11.jpg',
+        href: '/book/11',
+      },
+      {
+        book_id: 12,
+        title: 'Two',
+        img: '/get/cover/12.jpg',
+        thumb: '/get/thumb_240_320/12.jpg',
+        href: '/book/12',
+      },
+      {
+        book_id: 13,
+        title: 'Three',
+        img: '/get/cover/13.jpg',
+        thumb: '/get/thumb_240_320/13.jpg',
+        href: '/book/13',
+      },
+    ];
+    render(<BookFlowShelf books={shelves} renderBack={renderBack} />);
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+    const coverSrc = (index: number) =>
+      stage.querySelector(`[data-book-index="${index}"] img`)?.getAttribute('src');
+
+    expect(coverSrc(2)).toBe('/get/cover/13.jpg');
+
+    act(() => {
+      fireEvent.keyDown(stage, { key: 'ArrowRight' });
+    });
+    runFrames();
+
+    expect(coverSrc(2)).toBe('/get/cover/13.jpg');
+    expect(coverSrc(1)).toBe('/get/cover/12.jpg');
+  });
+
   it('supports imperative next/prev and exposes the active index', () => {
     const ref = { current: null as BookFlowShelfHandle | null };
     renderShelf(ref);

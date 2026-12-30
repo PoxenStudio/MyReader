@@ -84,7 +84,6 @@ interface MotionState {
 
 const DRAG_THRESHOLD_PX = 6;
 const TAP_MAX_MS = 500;
-const FLIP_MS = 500;
 const WHEEL_SNAP_MS = 140;
 const DRAG_VELOCITY_IDLE_MS = 80;
 const COMPACT_BOOK_WIDTH = 175;
@@ -108,7 +107,6 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
     const [ready, setReady] = useState(false);
     const [activeIndex, setActiveIndex] = useState(startIndex);
     const [flippedId, setFlippedId] = useState<number | null>(null);
-    const [closingIds, setClosingIds] = useState<ReadonlySet<number>>(() => new Set());
     const [range, setRange] = useState<[number, number]>(() =>
       visibleIndices(startIndex, initialMetrics.radius, books.length),
     );
@@ -120,11 +118,12 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
     const rangeRef = useRef<[number, number]>(range);
     const activeRef = useRef(startIndex);
     const flippedIdRef = useRef<number | null>(null);
-    const closingTimersRef = useRef<Map<number, number>>(new Map());
     const onActiveChangeRef = useRef(onActiveChange);
     const bookElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
     const bookRefCallbacksRef = useRef<Map<number, (el: HTMLDivElement | null) => void>>(new Map());
-    const lastStyleRef = useRef<Map<number, string>>(new Map());
+    const lastStyleRef = useRef<
+      Map<number, { transform: string; opacity: string; zIndex: string; pointerEvents: string }>
+    >(new Map());
     const rafRef = useRef<number | null>(null);
     const frameRef = useRef<((time: number) => void) | null>(null);
     const motionRef = useRef<MotionState>({
@@ -177,42 +176,11 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
       }
     }, []);
 
-    // Keep a flipped book's back face mounted while its 180° closing
-    // transition plays, otherwise the cover turns into an empty silhouette
-    // between 180° and 90°.
-    const markClosing = useCallback((bookId: number) => {
-      if (closingTimersRef.current.has(bookId)) return;
-      setClosingIds((prev) => {
-        if (prev.has(bookId)) return prev;
-        const next = new Set(prev);
-        next.add(bookId);
-        return next;
-      });
-      const timer = window.setTimeout(() => {
-        closingTimersRef.current.delete(bookId);
-        setClosingIds((prev) => {
-          if (!prev.has(bookId)) return prev;
-          const next = new Set(prev);
-          next.delete(bookId);
-          return next;
-        });
-      }, FLIP_MS);
-      closingTimersRef.current.set(bookId, timer);
-    }, []);
-
     const clearFlipped = useCallback(() => {
       const current = flippedIdRef.current;
       if (current === null) return;
       flippedIdRef.current = null;
       setFlippedId(null);
-      markClosing(current);
-    }, [markClosing]);
-
-    useEffect(() => {
-      return () => {
-        closingTimersRef.current.forEach((timer) => window.clearTimeout(timer));
-        closingTimersRef.current.clear();
-      };
     }, []);
 
     const applyPosition = useCallback((position: number) => {
@@ -225,15 +193,29 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
         const el = bookElsRef.current.get(book.book_id);
         if (!el) continue;
         const t = computeBookTransform(index - position, metricsNow);
-        const transform = `translate3d(${t.x.toFixed(2)}px, ${t.y.toFixed(2)}px, ${t.z.toFixed(2)}px) rotateY(${t.rotateY.toFixed(2)}deg) scale(${t.scale.toFixed(4)})`;
-        const styleKey = `${transform}|${t.opacity.toFixed(3)}|${t.zIndex}`;
-        if (lastStyleRef.current.get(book.book_id) === styleKey) continue;
-        lastStyleRef.current.set(book.book_id, styleKey);
-        el.style.transform = transform;
-        el.style.opacity = t.opacity.toFixed(3);
-        el.style.zIndex = String(t.zIndex);
-        if (t.opacity < 0.05) el.style.pointerEvents = 'none';
-        else el.style.pointerEvents = '';
+        const next = {
+          transform: `translate3d(${t.x.toFixed(2)}px, ${t.y.toFixed(2)}px, ${t.z.toFixed(2)}px) rotateY(${t.rotateY.toFixed(2)}deg) scale(${t.scale.toFixed(4)})`,
+          opacity: t.opacity.toFixed(3),
+          zIndex: String(t.zIndex),
+          pointerEvents: t.opacity < 0.05 ? 'none' : '',
+        };
+        const last = lastStyleRef.current.get(book.book_id);
+        if (
+          last &&
+          last.transform === next.transform &&
+          last.opacity === next.opacity &&
+          last.zIndex === next.zIndex &&
+          last.pointerEvents === next.pointerEvents
+        ) {
+          continue;
+        }
+        if (!last || last.transform !== next.transform) el.style.transform = next.transform;
+        if (!last || last.opacity !== next.opacity) el.style.opacity = next.opacity;
+        if (!last || last.zIndex !== next.zIndex) el.style.zIndex = next.zIndex;
+        if (!last || last.pointerEvents !== next.pointerEvents) {
+          el.style.pointerEvents = next.pointerEvents;
+        }
+        lastStyleRef.current.set(book.book_id, next);
       }
     }, []);
 
@@ -566,10 +548,9 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
       const next = flippedIdRef.current === book.book_id ? null : book.book_id;
       flippedIdRef.current = next;
       setFlippedId(next);
-      if (next === null) markClosing(book.book_id);
       booklistSfx.playFlip();
       triggerHaptic();
-    }, [markClosing, triggerHaptic]);
+    }, [triggerHaptic]);
 
     useImperativeHandle(
       ref,
@@ -782,8 +763,6 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
         <div className={clsx('bookflow-track', !ready && 'opacity-0')}>
           {renderedBooks.map(({ book, index }) => {
             const flipped = flippedId === book.book_id;
-            const showBack = flipped || index === activeIndex || closingIds.has(book.book_id);
-            const distance = Math.abs(index - activeIndex);
             return (
               <div
                 key={book.book_id}
@@ -800,25 +779,18 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
                   } as React.CSSProperties
                 }
               >
+                <div className='bookflow-book-shadow' aria-hidden />
                 <div className={clsx('bookflow-flip', flipped && 'is-flipped')}>
                   <div className='bookflow-face bookflow-front'>
-                    <BooklistCover
-                      book={book}
-                      eager={distance <= 1}
-                      preferThumb={distance > 1}
-                      decorative
-                      className='bookflow-cover'
-                    />
+                    <BooklistCover book={book} eager decorative className='bookflow-cover' />
                   </div>
-                  {showBack && (
-                    <div
-                      className='bookflow-face bookflow-back'
-                      aria-hidden={!flipped}
-                      inert={!flipped}
-                    >
-                      {renderBack(book, index, { flipped, compact: compactBack })}
-                    </div>
-                  )}
+                  <div
+                    className='bookflow-face bookflow-back'
+                    aria-hidden={!flipped}
+                    inert={!flipped}
+                  >
+                    {renderBack(book, index, { flipped, compact: compactBack })}
+                  </div>
                   <div className='bookflow-edge bookflow-spine' aria-hidden />
                   <div className='bookflow-edge bookflow-pages' aria-hidden />
                 </div>
@@ -867,6 +839,7 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
             position: absolute;
             inset: 0;
             transform-style: preserve-3d;
+            -webkit-transform-style: preserve-3d;
             transition: opacity 220ms ease;
           }
           .bookflow-book {
@@ -874,15 +847,41 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
             left: 50%;
             top: 50%;
             transform-style: preserve-3d;
+            -webkit-transform-style: preserve-3d;
             transform-origin: center center;
-            will-change: transform, opacity;
+            will-change: transform;
             backface-visibility: visible;
+          }
+          .bookflow-book-shadow {
+            position: absolute;
+            left: 4%;
+            right: 4%;
+            bottom: -7%;
+            height: 20%;
+            border-radius: 50%;
+            background: radial-gradient(
+              ellipse at center,
+              rgba(0, 0, 0, 0.42) 0%,
+              rgba(0, 0, 0, 0.2) 42%,
+              rgba(0, 0, 0, 0) 74%
+            );
+            transform: translateZ(calc(var(--bf-t) * -0.65));
+            pointer-events: none;
+          }
+          .bookflow-book.is-active .bookflow-book-shadow {
+            background: radial-gradient(
+              ellipse at center,
+              rgba(0, 0, 0, 0.5) 0%,
+              rgba(0, 0, 0, 0.22) 45%,
+              rgba(0, 0, 0, 0) 76%
+            );
           }
           .bookflow-flip {
             position: relative;
             width: 100%;
             height: 100%;
             transform-style: preserve-3d;
+            -webkit-transform-style: preserve-3d;
             transition: transform 480ms cubic-bezier(0.2, 0.78, 0.26, 1);
           }
           .bookflow-flip.is-flipped {
@@ -900,8 +899,9 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
             transform: translateZ(calc(var(--bf-t) / 2));
             background-color: oklch(var(--b3));
             box-shadow:
-              0 20px 34px -14px rgba(0, 0, 0, 0.5),
-              0 3px 8px rgba(0, 0, 0, 0.18),
+              0 22px 34px -16px rgba(0, 0, 0, 0.58),
+              0 8px 14px -8px rgba(0, 0, 0, 0.32),
+              0 2px 5px rgba(0, 0, 0, 0.24),
               inset 7px 0 12px -8px rgba(0, 0, 0, 0.55),
               inset 0 0 0 1px rgba(255, 255, 255, 0.07);
           }
@@ -929,7 +929,8 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
             background-color: oklch(var(--b1));
             color: oklch(var(--bc));
             box-shadow:
-              0 20px 34px -14px rgba(0, 0, 0, 0.5),
+              0 22px 34px -16px rgba(0, 0, 0, 0.58),
+              0 8px 14px -8px rgba(0, 0, 0, 0.32),
               inset 0 0 0 1px oklch(var(--bc) / 0.12),
               inset -7px 0 12px -8px rgba(0, 0, 0, 0.35);
           }
@@ -944,14 +945,46 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
             width: var(--bf-t);
             transform-origin: 0 50%;
             transform: translateZ(calc(var(--bf-t) * -0.5)) rotateY(-90deg);
-            background: linear-gradient(
+            background-color: oklch(var(--b3));
+            background-color: color-mix(
+              in oklab,
+              oklch(var(--b3)) 42%,
+              oklch(var(--bc)) 58%
+            );
+            background-image: linear-gradient(
               90deg,
-              rgba(0, 0, 0, 0.58) 0%,
-              rgba(255, 255, 255, 0.16) 32%,
-              rgba(0, 0, 0, 0.34) 68%,
-              rgba(255, 255, 255, 0.08) 100%
+              rgba(0, 0, 0, 0.5) 0%,
+              rgba(255, 255, 255, 0.22) 24%,
+              rgba(255, 255, 255, 0.07) 42%,
+              rgba(0, 0, 0, 0.32) 74%,
+              rgba(0, 0, 0, 0.5) 100%
             );
             border-radius: 2px 0 0 2px;
+            overflow: hidden;
+            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+          }
+          .bookflow-spine::before,
+          .bookflow-spine::after {
+            content: '';
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 12px;
+            background: linear-gradient(
+              180deg,
+              rgba(255, 255, 255, 0.22) 0,
+              rgba(255, 255, 255, 0.22) 2px,
+              rgba(0, 0, 0, 0.5) 2px,
+              rgba(0, 0, 0, 0.5) 5px,
+              rgba(0, 0, 0, 0) 5px
+            );
+          }
+          .bookflow-spine::before {
+            top: 14%;
+          }
+          .bookflow-spine::after {
+            bottom: 14%;
+            transform: scaleY(-1);
           }
           .bookflow-pages {
             right: 0;
@@ -968,11 +1001,13 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
               oklch(var(--b2)) 2.5px
             );
             border-radius: 0 2px 2px 0;
+            box-shadow: inset 1px 0 3px rgba(0, 0, 0, 0.22);
           }
           .bookflow-book.is-active .bookflow-front {
             box-shadow:
-              0 26px 46px -16px rgba(0, 0, 0, 0.55),
-              0 4px 10px rgba(0, 0, 0, 0.2),
+              0 28px 46px -16px rgba(0, 0, 0, 0.6),
+              0 10px 18px -8px rgba(0, 0, 0, 0.34),
+              0 3px 6px rgba(0, 0, 0, 0.24),
               inset 7px 0 12px -8px rgba(0, 0, 0, 0.55),
               inset 0 0 0 1px rgba(255, 255, 255, 0.09);
           }
@@ -996,6 +1031,13 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
           :global(html[data-eink='true']) .bookflow-front,
           :global(html[data-eink='true']) .bookflow-back {
             box-shadow: none;
+          }
+          :global(html[data-eink='true']) .bookflow-book-shadow {
+            display: none;
+          }
+          :global(html[data-eink='true']) .bookflow-spine::before,
+          :global(html[data-eink='true']) .bookflow-spine::after {
+            display: none;
           }
         `}</style>
       </div>

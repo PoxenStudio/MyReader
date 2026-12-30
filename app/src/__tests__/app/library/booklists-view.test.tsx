@@ -110,7 +110,7 @@ vi.mock('@/utils/event', () => ({
 }));
 
 vi.mock('@/hooks/useResolvedCoverUrl', () => ({
-  useResolvedCoverUrl: (url: string | null) => url,
+  useResolvedCoverUrlState: (url: string | null) => ({ url, loading: false, failed: false }),
 }));
 
 import BooklistsView from '@/app/library/components/booklists/BooklistsView';
