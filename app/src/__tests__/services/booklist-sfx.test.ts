@@ -133,6 +133,150 @@ describe('booklistSfx', () => {
     }
   });
 
+  it('preloads both clips without creating an AudioContext', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => ({
+      ok: true,
+      arrayBuffer: async () => new ArrayBuffer(String(input).includes('slow') ? 100 : 200),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const ctor = vi.fn();
+    const win = window as unknown as { AudioContext?: unknown };
+    const previous = win.AudioContext;
+    win.AudioContext = ctor;
+    try {
+      const sfx = await importFresh();
+      sfx.preload();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(ctor).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete win.AudioContext;
+      else win.AudioContext = previous;
+    }
+  });
+
+  it('does not retry failed clip loads on every gesture', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        ({
+          ok: false,
+          status: 404,
+          arrayBuffer: async () => new ArrayBuffer(0),
+        }) as Response,
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const instances: FakeAudioContext[] = [];
+    class Ctor extends FakeAudioContext {
+      constructor() {
+        super();
+        instances.push(this);
+      }
+    }
+    const win = window as unknown as { AudioContext?: unknown };
+    const previous = win.AudioContext;
+    win.AudioContext = Ctor;
+    try {
+      const sfx = await importFresh();
+      sfx.unlock();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      sfx.unlock();
+      sfx.unlock();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(() => sfx.playFlip()).not.toThrow();
+      expect(instances[0]?.sources).toHaveLength(0);
+    } finally {
+      if (previous === undefined) delete win.AudioContext;
+      else win.AudioContext = previous;
+    }
+  });
+
+  it('retries a failed decode once after explicit re-enable with a fresh buffer', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => ({
+      ok: true,
+      arrayBuffer: async () => new ArrayBuffer(String(input).includes('slow') ? 100 : 200),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const instances: FakeAudioContext[] = [];
+    let slowDecodeAttempts = 0;
+    class Ctor extends FakeAudioContext {
+      constructor() {
+        super();
+        this.decodeAudioData = vi.fn(async (data: ArrayBuffer) => {
+          if (data.byteLength === 100) {
+            slowDecodeAttempts++;
+            if (slowDecodeAttempts === 1) throw new Error('bad decode');
+            return this.slowBuffer;
+          }
+          return this.fastBuffer;
+        });
+        instances.push(this);
+      }
+    }
+    const win = window as unknown as { AudioContext?: unknown };
+    const previous = win.AudioContext;
+    win.AudioContext = Ctor;
+    try {
+      const sfx = await importFresh();
+      sfx.unlock();
+      await vi.waitFor(() => expect(instances[0]?.decodeAudioData).toHaveBeenCalledTimes(2));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      sfx.playFlip();
+      expect(instances[0]?.sources).toHaveLength(0);
+
+      sfx.setEnabled(false);
+      sfx.setEnabled(true);
+      sfx.playFlip();
+      await vi.waitFor(() => expect(slowDecodeAttempts).toBe(2));
+      await vi.waitFor(() => expect(instances[0]?.sources).toHaveLength(1));
+      expect(instances[0]?.sources[0]?.buffer).toBe(instances[0]?.slowBuffer);
+    } finally {
+      if (previous === undefined) delete win.AudioContext;
+      else win.AudioContext = previous;
+    }
+  });
+
+  it('plays only the pending flip when flip and settle were both queued', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => ({
+      ok: true,
+      arrayBuffer: async () => new ArrayBuffer(String(input).includes('slow') ? 100 : 200),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    let releaseDecode = () => {};
+    const decodeGate = new Promise<void>((resolve) => {
+      releaseDecode = resolve;
+    });
+    const instances: FakeAudioContext[] = [];
+    class Ctor extends FakeAudioContext {
+      constructor() {
+        super();
+        this.decodeAudioData = vi.fn(async (data: ArrayBuffer) => {
+          await decodeGate;
+          return data.byteLength === 100 ? this.slowBuffer : this.fastBuffer;
+        });
+        instances.push(this);
+      }
+    }
+    const win = window as unknown as { AudioContext?: unknown };
+    const previous = win.AudioContext;
+    win.AudioContext = Ctor;
+    try {
+      const sfx = await importFresh();
+      sfx.unlock();
+      sfx.playFlip();
+      sfx.playSnap();
+      await vi.waitFor(() => expect(instances[0]?.decodeAudioData).toHaveBeenCalledTimes(2));
+      releaseDecode();
+
+      await vi.waitFor(() => expect(instances[0]?.sources).toHaveLength(1));
+      expect(instances[0]?.sources[0]?.buffer).toBe(instances[0]?.slowBuffer);
+      expect(instances[0]?.filters).toHaveLength(0);
+    } finally {
+      if (previous === undefined) delete win.AudioContext;
+      else win.AudioContext = previous;
+    }
+  });
+
   it('decodes the slow/fast clips and uses them for flip, tick, and settle', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

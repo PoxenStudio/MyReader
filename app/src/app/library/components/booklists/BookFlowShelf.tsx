@@ -44,6 +44,8 @@ export interface ShelfBackRenderOptions {
   flipped: boolean;
   /** True when the centered cover is too small for the full metadata layout. */
   compact: boolean;
+  /** False while the back face is hidden; controls must not be tabbable then. */
+  interactive: boolean;
 }
 
 export interface BookFlowShelfProps {
@@ -789,7 +791,11 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
                     aria-hidden={!flipped}
                     inert={!flipped}
                   >
-                    {renderBack(book, index, { flipped, compact: compactBack })}
+                    {renderBack(book, index, {
+                      flipped,
+                      compact: compactBack,
+                      interactive: flipped,
+                    })}
                   </div>
                   <div className='bookflow-edge bookflow-spine' aria-hidden />
                   <div className='bookflow-edge bookflow-pages' aria-hidden />
@@ -933,6 +939,9 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
               0 8px 14px -8px rgba(0, 0, 0, 0.32),
               inset 0 0 0 1px oklch(var(--bc) / 0.12),
               inset -7px 0 12px -8px rgba(0, 0, 0, 0.35);
+          }
+          .bookflow-back[aria-hidden='true'] {
+            pointer-events: none;
           }
           .bookflow-edge {
             position: absolute;

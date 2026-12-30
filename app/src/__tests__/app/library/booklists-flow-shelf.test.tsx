@@ -44,10 +44,16 @@ const books: MyBooksBooklistCover[] = [
   { book_id: 4, title: 'Four', img: '/get/cover/4.jpg', thumb: '', href: '/book/4' },
 ];
 
-const renderBack = (book: MyBooksBooklistCover) => (
+const renderBack = (
+  book: MyBooksBooklistCover,
+  _index: number,
+  options: { flipped: boolean; compact: boolean; interactive: boolean },
+) => (
   <div data-testid={`back-${book.book_id}`}>
     {book.title} back
-    <button type='button'>Back Action</button>
+    <button type='button' tabIndex={options.interactive ? undefined : -1}>
+      Back Action
+    </button>
   </div>
 );
 
@@ -180,6 +186,18 @@ describe('BookFlowShelf', () => {
     expect(bookEl.querySelector('.bookflow-flip')?.className).not.toContain('is-flipped');
     expect(screen.getByTestId('back-1')).toBeTruthy();
     runFrames();
+  });
+
+  it('keeps every hidden back face inert and out of the tab order', () => {
+    renderShelf();
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+    const backs = Array.from(stage.querySelectorAll('.bookflow-back'));
+    expect(backs.length).toBeGreaterThan(0);
+    for (const face of backs) {
+      expect(face.getAttribute('aria-hidden')).toBe('true');
+      expect(face.hasAttribute('inert')).toBe(true);
+      expect(face.querySelector('button')?.tabIndex).toBe(-1);
+    }
   });
 
   it('does not cancel an in-flight snap when the stage is tapped', () => {

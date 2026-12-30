@@ -114,6 +114,12 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
     };
   }, []);
 
+  // Fetch the audio clips while the detail view mounts so the first gesture
+  // only pays decode time (and never drops its first flip sound).
+  useEffect(() => {
+    if (!isEink) booklistSfx.preload();
+  }, [isEink]);
+
   useEffect(() => {
     const seq = ++loadSeqRef.current;
     detailCacheRef.current.clear();
@@ -305,6 +311,7 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
       const author = detail?.author?.trim();
       const title = detail?.title || book.title;
       const compact = options.compact;
+      const interactive = options.interactive;
 
       return (
         <div
@@ -362,6 +369,7 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
           <button
             type='button'
             disabled={openingId !== null}
+            tabIndex={interactive ? undefined : -1}
             aria-label={_('Read Now: {{title}}', { title })}
             onClick={(event) => {
               event.stopPropagation();

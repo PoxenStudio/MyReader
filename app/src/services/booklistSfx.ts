@@ -20,7 +20,7 @@ const SAMPLE_URLS = {
 
 type SampleKey = keyof typeof SAMPLE_URLS;
 const SAMPLE_KEYS: SampleKey[] = ['slow', 'fast'];
-const PENDING_PLAY_MAX_MS = 800;
+const PENDING_PLAY_MAX_MS = 300;
 
 export interface BooklistSfxSettings {
   enabled: boolean;
@@ -67,13 +67,29 @@ class BooklistSfx {
     this.settings.enabled = enabled;
     this.persist();
     this.applyGain();
-    if (enabled) this.unlock();
+    if (enabled) {
+      // Explicitly re-enabling gives a previously failed clip one fresh chance.
+      if (this.samplesSettled && (!this.sampleBuffers.slow || !this.sampleBuffers.fast)) {
+        this.rawSamples = {};
+        this.decodePromise = null;
+        this.samplesSettled = false;
+      }
+      this.unlock();
+    }
   }
 
   setVolume(volume: number): void {
     this.settings.volume = clamp01(volume);
     this.persist();
     this.applyGain();
+  }
+
+  /** Fetch the clips ahead of the first gesture (no AudioContext required). */
+  preload(): void {
+    if (typeof window === 'undefined') return;
+    if (!this.settings.enabled) return;
+    void this.fetchSample('slow');
+    void this.fetchSample('fast');
   }
 
   /** Call from a user-gesture handler (pointerdown/keydown) before playback. */
@@ -109,11 +125,6 @@ class BooklistSfx {
         .catch(() => {
           this.resumeRequested = false;
         });
-    }
-    // Retry a clip that failed to load on a previous gesture.
-    if (this.samplesSettled && (!this.sampleBuffers.slow || !this.sampleBuffers.fast)) {
-      this.samplesSettled = false;
-      this.decodePromise = null;
     }
     void this.ensureBuffers();
   }
@@ -197,8 +208,11 @@ class BooklistSfx {
         if (this.sampleBuffers[key]) return;
         const data = await this.fetchSample(key);
         if (!data) return;
+        // decodeAudioData detaches its input; drop our fetched copy and hand
+        // it a slice so a failed decode never poisons a later explicit retry.
+        delete this.rawSamples[key];
         try {
-          this.sampleBuffers[key] = await ctx.decodeAudioData(data);
+          this.sampleBuffers[key] = await ctx.decodeAudioData(data.slice(0));
         } catch {
           // Decode failure leaves this clip unavailable; the other still plays.
         }
@@ -218,11 +232,15 @@ class BooklistSfx {
     this.pendingSnapAt = null;
     const output = this.getOutput();
     if (!output) return;
+    let playedFlip = false;
     if (flipAt !== null && now - flipAt <= PENDING_PLAY_MAX_MS) {
       const buffer = this.sampleBuffers.slow;
-      if (buffer) this.playSlowFlip(output.ctx, output.master, buffer);
+      if (buffer) {
+        this.playSlowFlip(output.ctx, output.master, buffer);
+        playedFlip = true;
+      }
     }
-    if (snapAt !== null && now - snapAt <= PENDING_PLAY_MAX_MS) {
+    if (!playedFlip && snapAt !== null && now - snapAt <= PENDING_PLAY_MAX_MS) {
       const buffer = this.sampleBuffers.slow ?? this.sampleBuffers.fast;
       if (buffer) this.playSettle(output.ctx, output.master, buffer);
     }

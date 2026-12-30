@@ -28,7 +28,7 @@ const BooklistCover: React.FC<BooklistCoverProps> = memo(
     const thumb = book.thumb?.trim() ?? '';
     const ordered = preferThumb ? [thumb, primary] : [primary, thumb];
     const candidates = ordered.filter((value, index) => value && ordered.indexOf(value) === index);
-    const candidatesKey = candidates.join('|');
+    const candidatesKey = `${book.book_id}|${candidates.join('|')}`;
 
     const [selection, setSelection] = useState(() => ({
       key: candidatesKey,
@@ -38,8 +38,8 @@ const BooklistCover: React.FC<BooklistCoverProps> = memo(
     const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
     const imgRef = useRef<HTMLImageElement | null>(null);
 
-    // Reset candidate state during render when the candidate list changes so
-    // we never paint a frame with an index from the previous list.
+    // Reset candidate state during render when the book or candidate list
+    // changes so we never paint a frame with state from the previous one.
     const current =
       selection.key === candidatesKey ? selection : { key: candidatesKey, index: 0, failed: false };
     const rawPath = candidates[current.index] ?? null;

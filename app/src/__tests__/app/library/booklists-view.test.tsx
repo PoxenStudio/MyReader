@@ -73,6 +73,7 @@ const sfxState = vi.hoisted(() => ({
   volume: 0.6,
   setEnabled: vi.fn(),
   setVolume: vi.fn(),
+  preload: vi.fn(),
   unlock: vi.fn(),
   playTick: vi.fn(),
   playSnap: vi.fn(),
@@ -89,6 +90,7 @@ vi.mock('@/services/booklistSfx', () => ({
       sfxState.volume = volume;
       sfxState.setVolume(volume);
     },
+    preload: () => sfxState.preload(),
     unlock: () => sfxState.unlock(),
     playTick: (...args: unknown[]) => sfxState.playTick(...args),
     playSnap: () => sfxState.playSnap(),
@@ -306,6 +308,21 @@ describe('BooklistsView', () => {
 
     expect(sfxState.setEnabled).toHaveBeenCalledWith(false);
     expect(await screen.findByRole('button', { name: 'Enable sound effects' })).toBeTruthy();
+  });
+
+  it('preloads sound clips and keeps hidden back-face controls untabbable', async () => {
+    navState.params = new URLSearchParams('source=cloud&type=booklists&list=7');
+    renderView();
+
+    await screen.findByRole('button', { name: 'Mute sound effects' });
+    expect(sfxState.preload).toHaveBeenCalled();
+
+    const hiddenFaces = Array.from(document.querySelectorAll('.bookflow-back[aria-hidden="true"]'));
+    expect(hiddenFaces.length).toBeGreaterThan(0);
+    for (const face of hiddenFaces) {
+      expect(face.hasAttribute('inert')).toBe(true);
+      expect(face.querySelector('button')?.getAttribute('tabindex')).toBe('-1');
+    }
   });
 
   it('falls back to a flat cover grid in e-ink mode', async () => {
