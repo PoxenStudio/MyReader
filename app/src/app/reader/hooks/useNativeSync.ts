@@ -12,7 +12,13 @@ import { debounce } from '@/utils/debounce';
 import { eventDispatcher } from '@/utils/event';
 import { getBookHash } from '@/utils/book';
 import { getIndexFromCfi } from '@/utils/cfi';
-import { BookConfig, BookConfigRecord, BookNote, RawLocationAnchor } from '@/types/book';
+import {
+  BookConfig,
+  BookConfigRecord,
+  BookNote,
+  BookNoteRecord,
+  RawLocationAnchor,
+} from '@/types/book';
 import type { FoliateView } from '@/types/view';
 import * as CFI from 'foliate-js/epubcfi.js';
 import { pullSync, pushSync, SyncApiError } from '@/services/mybooks/syncClient';
@@ -192,6 +198,25 @@ const booknoteStamp = (config?: BookConfig | null): string => {
   for (const n of notes) max = Math.max(max, n.updatedAt ?? 0, n.deletedAt ?? 0);
   return `${notes.length}:${max}`;
 };
+
+const remoteNoteOwner = (remote: Partial<BookNoteRecord>): string | undefined => {
+  const rawUid: unknown = remote.uid;
+  const uid =
+    typeof rawUid === 'number'
+      ? rawUid
+      : typeof rawUid === 'string' && rawUid.trim() !== ''
+        ? Number(rawUid)
+        : NaN;
+  if (Number.isSafeInteger(uid) && uid > 0) return String(uid);
+  if (remote.author) return UNKNOWN_FOREIGN_AUTHOR_UID;
+  return remote.userId;
+};
+
+// A note's sync identity is (owner uid, id): IDs are generated client-side, so
+// two accounts can hold records with the same id and one user's tombstone must
+// not shadow another user's live note.
+const noteIdentity = (owner: string | null | undefined, id: string): string =>
+  `${owner || ''}\u0000${id}`;
 
 const isValidRawAnchor = (value: unknown): value is RawLocationAnchor => {
   if (!value || typeof value !== 'object') return false;
@@ -983,60 +1008,48 @@ export const useNativeSync = (bookKey: string) => {
       // `own=1` pulls only cover this account's own notes, so a note pulled
       // in earlier from another user (via showOtherAnnotations) is out of
       // scope for that query and must be left alone.
-      const remoteNoteIds = new Set(remoteNotes.map((n) => n.id));
+      const remoteNoteKeys = new Set(
+        remoteNotes.map((n) => noteIdentity(remoteNoteOwner(n) ?? ownerId, n.id)),
+      );
       const syncWatermark = fresh.lastSyncedAtNotes ?? 0;
 
-      const byId = new Map<string, BookNote>();
+      const byKey = new Map<string, BookNote>();
       for (const n of fresh.booknotes ?? []) {
         const isOwn = !n.userId || (ownerId !== null && n.userId === ownerId);
         const inScope = showOtherAnnotations || isOwn;
         const ts = Math.max(n.updatedAt ?? 0, n.deletedAt ?? 0);
+        const key = noteIdentity(n.userId || ownerId, n.id);
         // Handwriting is never swept for being absent from a server snapshot:
         // ink is expensive to recreate, deletions always arrive as tombstones,
         // and an absent ink row means "not pushed yet" far more often than
         // "deleted elsewhere". A full server wipe must not erase local drawings.
         const staleOnServer =
-          inScope && n.type !== 'ink' && !remoteNoteIds.has(n.id) && ts <= syncWatermark;
+          inScope && n.type !== 'ink' && !remoteNoteKeys.has(key) && ts <= syncWatermark;
         if (staleOnServer) continue;
-        byId.set(n.id, n);
+        byKey.set(key, n);
       }
       for (const remote of remoteNotes) {
-        const local = byId.get(remote.id);
+        const remoteOwner = remoteNoteOwner(remote) ?? ownerId;
+        const key = noteIdentity(remoteOwner, remote.id);
+        const local = byKey.get(key);
         const remoteTs = Math.max(remote.updatedAt ?? 0, remote.deletedAt ?? 0);
         const localTs = local ? Math.max(local.updatedAt ?? 0, local.deletedAt ?? 0) : -1;
         if (remoteTs >= localTs) {
           const remoteLostInk =
             !!local?.ink?.length && !remote.deletedAt && (!remote.ink || remote.ink.length === 0);
-          // The wire field is `uid` (a number, but tolerate a numeric string
-          // from older serializers), not `user_id`. A row without a usable
-          // uid must not become unowned — that would make someone else's note
-          // look like ours; when it carries an author it is explicitly
-          // foreign, otherwise the note's previous stamp is kept.
-          const rawUid: unknown = remote.uid;
-          const remoteUid =
-            typeof rawUid === 'number'
-              ? rawUid
-              : typeof rawUid === 'string' && rawUid.trim() !== ''
-                ? Number(rawUid)
-                : NaN;
-          byId.set(remote.id, {
+          byKey.set(key, {
             ...local,
             ...remote,
             // A live row without strokes must not wipe local ink: servers with
             // a nullable column may hand back `ink: null` / `[]`, and an old
             // client may push the note without the field.
             ...(remoteLostInk ? { ink: local.ink } : {}),
-            userId:
-              Number.isSafeInteger(remoteUid) && remoteUid > 0
-                ? String(remoteUid)
-                : remote.author
-                  ? UNKNOWN_FOREIGN_AUTHOR_UID
-                  : (remote.userId ?? local?.userId),
+            userId: remoteOwner ?? local?.userId,
             author: remote.author,
           } as BookNote);
         }
       }
-      merged.booknotes = Array.from(byId.values());
+      merged.booknotes = Array.from(byKey.values());
       // Do not move the "safe to sweep" watermark past notes the server has
       // never seen: a local edit that has not been pushed yet would be swept
       // as stale on the next pull (silent data loss).
@@ -1047,7 +1060,11 @@ export const useNativeSync = (bookKey: string) => {
         const isOwn = !n.userId || (ownerId !== null && n.userId === ownerId);
         const inScope = showOtherAnnotations || isOwn;
         const ts = Math.max(n.updatedAt ?? 0, n.deletedAt ?? 0);
-        return inScope && !remoteNoteIds.has(n.id) && ts > syncWatermark;
+        return (
+          inScope &&
+          !remoteNoteKeys.has(noteIdentity(n.userId || ownerId, n.id)) &&
+          ts > syncWatermark
+        );
       });
       merged.lastSyncedAtNotes = hasUnpushedLocalNotes ? syncWatermark : now;
       // Only an applied remote location is "synced". Otherwise keep the old

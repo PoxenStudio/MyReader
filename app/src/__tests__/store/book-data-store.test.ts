@@ -243,6 +243,21 @@ describe('bookDataStore', () => {
       expect(config!.booknotes![0]!.note).toBe('last');
     });
 
+    test('keeps same id/type/cfi notes authored by different users', () => {
+      const data = makeBookData('book1', { booknotes: [] });
+      useBookDataStore.setState({ booksData: { book1: data } });
+
+      const notes: BookNote[] = [
+        makeBookNote({ id: 'n1', type: 'annotation', cfi: 'cfi1', note: 'admin', userId: '1' }),
+        makeBookNote({ id: 'n1', type: 'annotation', cfi: 'cfi1', note: 'horky', userId: '2' }),
+      ];
+
+      useBookDataStore.getState().updateBooknotes('book1', notes);
+
+      const config = useBookDataStore.getState().getConfig('book1');
+      expect(config!.booknotes).toHaveLength(2);
+    });
+
     test('returns the updated config', () => {
       const data = makeBookData('book1');
       useBookDataStore.setState({ booksData: { book1: data } });

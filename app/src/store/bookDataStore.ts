@@ -175,15 +175,16 @@ export const useBookDataStore = create<BookDataState>((set, get) => ({
       const id = getBookHash(key);
       const book = state.booksData[id];
       if (!book) return state;
+      const noteKey = (item: BookNote) =>
+        `${item.userId ?? ''}-${item.id}-${item.type}-${item.cfi}`;
       const dedupedBooknotes = Array.from(
-        new Map(booknotes.map((item) => [`${item.id}-${item.type}-${item.cfi}`, item])).values(),
+        new Map(booknotes.map((item) => [noteKey(item), item])).values(),
       );
       // Handwriting is easy to lose and hard to redraw: a caller that built
       // its list before the latest drawing must not delete that drawing. Ink
       // deletions are tombstones (kept in the list), so an ink note missing
       // from the incoming array is a stale snapshot, not a deletion. Prefer
       // the newer revision when both sides have the same id.
-      const noteKey = (item: BookNote) => `${item.id}-${item.type}-${item.cfi}`;
       const mergedByKey = new Map(dedupedBooknotes.map((item) => [noteKey(item), item]));
       for (const current of book.config?.booknotes ?? []) {
         if (current.type !== 'ink') continue;

@@ -939,6 +939,48 @@ describe('useNativeSync', () => {
     expect(merged?.booknotes?.[0]).toMatchObject({ id: 'n1', userId: 'foreign' });
   });
 
+  test('keeps another user’s live note when a same-id tombstone from a different owner is returned', async () => {
+    h.mybooksStatus.currentUserId = 2;
+    h.pullSyncMock.mockResolvedValue({
+      configs: null,
+      notes: [
+        { id: 'dupe', uid: 2, updatedAt: 300, deletedAt: 400, deleted_at: 400, note: 'deleted' },
+        { id: 'dupe', uid: 1, updatedAt: 100, author: { nickname: 'Admin' }, note: 'admin note' },
+      ],
+    } as unknown as Awaited<ReturnType<typeof h.pullSyncMock>>);
+
+    renderHook(() => useNativeSync('book-key'));
+    await flushMicrotasks();
+
+    const merged = h.setConfigMock.mock.calls
+      .map((call) => call[1] as { booknotes?: BookNote[] })
+      .find((config) => config?.booknotes);
+    const adminNote = merged?.booknotes?.find((note) => note.userId === '1');
+    expect(adminNote).toMatchObject({ id: 'dupe', note: 'admin note' });
+    expect(adminNote?.deletedAt).toBeFalsy();
+  });
+
+  test('does not let another user’s same-id tombstone overwrite the reader’s own live note', async () => {
+    h.mybooksStatus.currentUserId = 1;
+    h.pullSyncMock.mockResolvedValue({
+      configs: null,
+      notes: [
+        { id: 'dupe', uid: 1, updatedAt: 100, author: { nickname: 'Admin' }, note: 'admin note' },
+        { id: 'dupe', uid: 2, updatedAt: 300, deletedAt: 400, deleted_at: 400, note: 'deleted' },
+      ],
+    } as unknown as Awaited<ReturnType<typeof h.pullSyncMock>>);
+
+    renderHook(() => useNativeSync('book-key'));
+    await flushMicrotasks();
+
+    const merged = h.setConfigMock.mock.calls
+      .map((call) => call[1] as { booknotes?: BookNote[] })
+      .find((config) => config?.booknotes);
+    const ownNote = merged?.booknotes?.find((note) => note.userId === '1');
+    expect(ownNote).toMatchObject({ id: 'dupe', note: 'admin note' });
+    expect(ownNote?.deletedAt).toBeFalsy();
+  });
+
   test('drops a locally-cached note the server no longer returns, once it was already synced', async () => {
     // Bug: pullNow's merge only ever adds/updates ids present in the
     // response — it never reconciles a local note whose id is *missing*
