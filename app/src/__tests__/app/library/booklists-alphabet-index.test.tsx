@@ -268,4 +268,35 @@ describe('BooklistAlphabetIndex', () => {
       expect.objectContaining({ letter: 'J', startIndex: 4 }),
     );
   });
+
+  it('follows the global mouse Y with a curved magnified rail', () => {
+    render(<BooklistAlphabetIndex groups={groups} activeLetter={null} onSelect={vi.fn()} />);
+    const nav = getNav();
+    vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue({
+      top: 0,
+      left: 0,
+      right: 36,
+      bottom: 270,
+      width: 36,
+      height: 270,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    const inner = (letter: string) =>
+      nav.querySelector(`[data-index-letter="${letter}"] [data-index-inner]`) as HTMLElement;
+
+    fireEvent.pointerMove(window, { pointerType: 'mouse', clientY: 135 });
+    expect(inner('N').style.transform).toContain('translate3d(-18.00px');
+    expect(inner('N').style.transform).toContain('scale(1.380)');
+    expect(inner('A').style.transform).toBe('');
+
+    fireEvent.pointerMove(window, { pointerType: 'mouse', clientY: 5 });
+    expect(inner('A').style.transform).toContain('translate3d(-18.00px');
+    expect(inner('N').style.transform).toBe('');
+
+    fireEvent.pointerOut(window, { pointerType: 'mouse', relatedTarget: null });
+    expect(inner('A').style.transform).toBe('');
+  });
 });
