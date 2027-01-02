@@ -213,6 +213,10 @@ describe('BooklistAlphabetIndex', () => {
     });
     // Index 4 => letter E, which has no books.
     fireEvent.pointerMove(nav, { pointerId: 2, pointerType: 'touch', clientY: 45 });
+    // Empty letters must not replace the last valid bubble with "E · 0 books".
+    const bubbleText = screen.getByTestId('alphabet-index-bubble').textContent ?? '';
+    expect(bubbleText).toContain('百年孤独');
+    expect(bubbleText).not.toContain('0 books');
     fireEvent.pointerUp(nav, { pointerId: 2, pointerType: 'touch', clientY: 45 });
     expect(onSelect).toHaveBeenLastCalledWith(
       'B',

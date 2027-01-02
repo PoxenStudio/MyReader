@@ -118,7 +118,7 @@ vi.mock('@/hooks/useResolvedCoverUrl', () => ({
 }));
 
 import BooklistsView from '@/app/library/components/booklists/BooklistsView';
-import { clearBooklistMemoryCache } from '@/services/booklistCache';
+import { clearBooklistMemoryCache, writeBooklistListCache } from '@/services/booklistCache';
 
 const coverBook = (id: number, title: string) => ({
   book_id: id,
@@ -244,6 +244,26 @@ describe('BooklistsView', () => {
     backSpy.mockRestore();
   });
 
+  it('continues public pagination from the cached page count', async () => {
+    authState.status = 'logged_out';
+    const cachedItems = Array.from({ length: 40 }, (_, index) =>
+      makeBooklist({ id: index + 1, name: `Cached Shelf ${index + 1}` }),
+    );
+    await writeBooklistListCache('public', cachedItems, 45);
+    publicSpy.mockResolvedValue({
+      booklists: [makeBooklist({ id: 41, name: 'Third Page Shelf' })],
+      total: 45,
+    });
+
+    renderView();
+    expect(await screen.findByText('Cached Shelf 1')).toBeTruthy();
+    expect(publicSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load More' }));
+    await waitFor(() => expect(publicSpy).toHaveBeenCalledWith(3, 20));
+    expect(await screen.findByText('Third Page Shelf')).toBeTruthy();
+  });
+
   it('shows only public booklists when logged out', async () => {
     authState.status = 'logged_out';
     renderView();
@@ -265,7 +285,8 @@ describe('BooklistsView', () => {
     expect(publicSpy).toHaveBeenCalledWith(1, 20);
   });
 
-  it('keeps the cached public tab after logging out while public is selected', async () => {
+  it('refetches the public tab after logging out while public is selected', async () => {
+    localStorage.setItem('mybooks_user_info', JSON.stringify({ id: 9, is_login: true }));
     const view = renderView();
     expect(await screen.findByText('My Shelf')).toBeTruthy();
     fireEvent.click(screen.getByText('Public'));
@@ -273,12 +294,13 @@ describe('BooklistsView', () => {
     expect(publicSpy).toHaveBeenCalledTimes(1);
 
     authState.status = 'logged_out';
+    localStorage.removeItem('mybooks_user_info');
     view.rerender(<BooklistsView handleBookDownload={handleBookDownload} />);
 
-    // Public lists are retained across account changes (per host), so the
-    // cached tab renders immediately without a second request.
+    // Public tab responses are viewer-filtered by the server, so logging out
+    // must not reuse the signed-in viewer's cached copy.
     expect(await screen.findByText('Public Shelf')).toBeTruthy();
-    expect(publicSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(publicSpy).toHaveBeenCalledTimes(2));
   });
 
   it('shows a module-disabled message with a retry button', async () => {

@@ -31,6 +31,7 @@ import {
 } from '@/services/mybooksService';
 import {
   deleteBooklistDetailCache,
+  getBooklistCacheContext,
   isBookSummaryCacheFresh,
   peekBooklistDetailCache,
   peekBookSummaryCache,
@@ -40,6 +41,7 @@ import {
   summarizeMyBooksBook,
   writeBooklistDetailCache,
   writeBookSummaryCache,
+  type BooklistCacheContext,
   type CachedBooklistDetail,
   type CachedBookSummary,
 } from '@/services/booklistCache';
@@ -164,6 +166,9 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
   const pendingCenterBookIdRef = useRef<number | null>(null);
   const flipIntentBookIdRef = useRef<number | null>(null);
   const hydratedSummaryIdsRef = useRef<Set<number>>(new Set());
+  /** Cache scope captured when the current load starts, so logout/account
+   * switches during cleanup cannot misattribute late reads or writes. */
+  const cacheContextRef = useRef<BooklistCacheContext | null>(null);
   const visibleBooklistRef = useRef<MyBooksBooklist | null>(booklist);
   visibleBooklistRef.current = booklist;
   const prevBooklistIdRef = useRef(booklistId);
@@ -222,6 +227,8 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
   }, [isEink]);
 
   useEffect(() => {
+    const cacheContext = getBooklistCacheContext();
+    cacheContextRef.current = cacheContext;
     const seq = ++loadSeqRef.current;
     const abortController = new AbortController();
     const requestSignal = abortController.signal;
@@ -285,14 +292,17 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
       for (const book of list) {
         if (hydratedSummaryIdsRef.current.has(book.book_id)) continue;
         hydratedSummaryIdsRef.current.add(book.book_id);
-        const peek = peekBookSummaryCache(book.book_id);
+        const peek = peekBookSummaryCache(book.book_id, cacheContext);
         if (peek) peeked.push(peek);
         else pendingIds.push(book.book_id);
       }
       mergeSummaries(peeked);
       if (pendingIds.length === 0) return;
       void (async () => {
-        const loaded = await readBookSummaryCaches(pendingIds, { ignoreTtl: true });
+        const loaded = await readBookSummaryCaches(pendingIds, {
+          ignoreTtl: true,
+          context: cacheContext,
+        });
         if (!isCurrent() || loaded.size === 0) return;
         mergeSummaries(loaded.values());
       })();
@@ -313,7 +323,7 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
           booksTotal,
           updateTime,
         },
-        undefined,
+        cacheContext,
         { persist },
       );
       if (persist) {
@@ -332,7 +342,7 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
       // 1. Paint any cached shelf immediately, then revalidate page 1 (SWR).
       let cachedDetail: CachedBooklistDetail | null = null;
       try {
-        cachedDetail = await readBooklistDetailCache(booklistId);
+        cachedDetail = await readBooklistDetailCache(booklistId, cacheContext);
       } catch {
         cachedDetail = null;
       }
@@ -350,7 +360,7 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
         const first = await page1Promise;
         if (!isCurrent()) return;
         if (!first) {
-          await deleteBooklistDetailCache(booklistId);
+          await deleteBooklistDetailCache(booklistId, cacheContext);
           if (!isCurrent()) return;
           setError('This booklist no longer exists');
           setLoading(false);
@@ -463,7 +473,7 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
           err instanceof MyBooksApiError &&
           (err.err === 'booklist.not_found' || err.err === 'permission.denied');
         if (cacheInvalid) {
-          await deleteBooklistDetailCache(booklistId);
+          await deleteBooklistDetailCache(booklistId, cacheContext);
           if (!isCurrent()) return;
           setError(getBooklistErrorKey(err, 'Failed to load this booklist'));
           setLoading(false);
@@ -500,6 +510,7 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
   }, [booklistId, reloadToken]);
 
   const requestBookDetail = useCallback(async (bookId: number, track: boolean) => {
+    const cacheContext = cacheContextRef.current ?? getBooklistCacheContext();
     const cached = detailCacheRef.current.get(bookId);
     if (cached && cached !== 'pending' && !track) return cached;
     if (cached === 'pending' && !track) return null;
@@ -525,8 +536,9 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
 
     let fallbackSummary: CachedBookSummary | null = null;
     if (!track) {
-      const peek = peekBookSummaryCache(bookId);
-      const cachedSummary = peek ?? (await readBookSummaryCache(bookId, { ignoreTtl: true }));
+      const peek = peekBookSummaryCache(bookId, cacheContext);
+      const cachedSummary =
+        peek ?? (await readBookSummaryCache(bookId, { ignoreTtl: true, context: cacheContext }));
       if (loadSeqRef.current !== generation || !mountedRef.current) return null;
       const fullNow = detailCacheRef.current.get(bookId);
       if (fullNow && fullNow !== 'pending') return fullNow;
@@ -570,7 +582,7 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
           return next;
         });
         markFailed(false);
-        void writeBookSummaryCache(summarizeMyBooksBook(detail));
+        void writeBookSummaryCache(summarizeMyBooksBook(detail), cacheContext);
         return detail;
       }
       detailCacheRef.current.delete(bookId);
@@ -603,7 +615,7 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
       window.clearTimeout(primaryTimer);
       window.clearTimeout(neighborTimer);
     };
-  }, [activeIndex, orderedBooks, isEink, requestBookDetail]);
+  }, [activeIndex, orderedBooks, isEink, reloadToken, requestBookDetail]);
 
   useEffect(() => {
     setSfx(booklistSfx.getSettings());

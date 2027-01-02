@@ -320,17 +320,27 @@ describe('booklistCache', () => {
       expect((await readBooklistListCache('mine', aliceContext))?.total).toBe(3);
     });
 
-    it('allows the public tab without a logged-in user and shares it across login states per host', async () => {
+    it('allows the public tab without a logged-in user and isolates it per viewer', async () => {
       await writeBooklistListCache('public', [makeBooklist(5)], 12, guestContext);
       expect((await readBooklistListCache('public', guestContext))?.total).toBe(12);
       expect(await readBooklistListCache('public', guestContext)).toMatchObject({
         key: `${hostA}|public|list:public`,
       });
+      // Logged-in responses are viewer-filtered by the server, so one
+      // viewer's cached public tab must never leak to another viewer.
+      expect(await readBooklistListCache('public', aliceContext)).toBeNull();
+
+      await writeBooklistListCache('public', [makeBooklist(6)], 6, aliceContext);
+      expect(
+        (await readBooklistListCache('public', aliceContext))?.booklists.map(
+          (booklist) => booklist.id,
+        ),
+      ).toEqual([6]);
+      expect(await readBooklistListCache('public', bobContext)).toBeNull();
 
       clearBooklistMemoryCache();
-      const aliceRead = await readBooklistListCache('public', aliceContext);
-      expect(aliceRead?.booklists.map((booklist) => booklist.id)).toEqual([5]);
-
+      expect((await readBooklistListCache('public', guestContext))?.total).toBe(12);
+      expect((await readBooklistListCache('public', aliceContext))?.total).toBe(6);
       expect(await readBooklistListCache('public', aliceOtherHostContext)).toBeNull();
     });
 
@@ -343,16 +353,17 @@ describe('booklistCache', () => {
       expect(await readBooklistListCache('liked', guestContext)).toBeNull();
     });
 
-    it('isolates mine and liked caches between users while keeping public shared', async () => {
+    it('isolates mine, liked and public caches between users', async () => {
       await writeBooklistListCache('mine', [makeBooklist(1)], 1, aliceContext);
       await writeBooklistListCache('liked', [makeBooklist(2)], 2, aliceContext);
       await writeBooklistListCache('public', [makeBooklist(3)], 3, aliceContext);
 
       expect(await readBooklistListCache('mine', bobContext)).toBeNull();
       expect(await readBooklistListCache('liked', bobContext)).toBeNull();
-      expect((await readBooklistListCache('public', bobContext))?.total).toBe(3);
+      expect(await readBooklistListCache('public', bobContext)).toBeNull();
       expect((await readBooklistListCache('mine', aliceContext))?.total).toBe(1);
       expect((await readBooklistListCache('liked', aliceContext))?.total).toBe(2);
+      expect((await readBooklistListCache('public', aliceContext))?.total).toBe(3);
     });
 
     it('isolates caches per host even for the same user', async () => {
@@ -865,7 +876,7 @@ describe('booklistCache', () => {
     });
 
     it('clearBooklistMemoryCache({ keepPublic: true }) keeps public entries and drops user-scoped ones', async () => {
-      await writeBooklistListCache('public', [makeBooklist(1)], 1, aliceContext);
+      await writeBooklistListCache('public', [makeBooklist(1)], 1, guestContext);
       await writeBooklistListCache('mine', [makeBooklist(2)], 2, aliceContext);
       await writeBooklistDetailCache(makeDetailInput(7), aliceContext);
       await writeBooklistDetailCache(makeDetailInput(8), guestContext);
@@ -879,7 +890,8 @@ describe('booklistCache', () => {
       persistence.failing = true;
       clearBooklistMemoryCache({ keepPublic: true });
 
-      expect((await readBooklistListCache('public', aliceContext))?.total).toBe(1);
+      expect((await readBooklistListCache('public', guestContext))?.total).toBe(1);
+      expect(await readBooklistListCache('public', aliceContext)).toBeNull();
       expect(await readBooklistListCache('mine', aliceContext)).toBeNull();
       expect(await readBooklistDetailCache(7, aliceContext)).toBeNull();
       expect((await readBooklistDetailCache(8, guestContext))?.booklistId).toBe(8);
@@ -891,7 +903,7 @@ describe('booklistCache', () => {
       expect(persistence.stores.summaries.size).toBe(summaryStoreSize);
 
       clearBooklistMemoryCache({ keepPublic: false });
-      expect(await readBooklistListCache('public', aliceContext)).toBeNull();
+      expect(await readBooklistListCache('public', guestContext)).toBeNull();
       expect(peekBookSummaryCache(43, guestContext)).toBeNull();
     });
 
@@ -910,7 +922,7 @@ describe('booklistCache', () => {
   });
 
   describe('scope safety while the reader id is unresolved', () => {
-    it('skips detail and summary caching while a non-guest token has no resolved reader id', async () => {
+    it('skips detail, summary and viewer-scoped public list caching while a non-guest token has no resolved reader id', async () => {
       localStorage.setItem('mybooks_host', hostA);
       localStorage.setItem('token', 'mybooks:9:123');
       expect(getBooklistCacheContext()).toEqual({ host: hostA, userScope: null });
@@ -924,7 +936,8 @@ describe('booklistCache', () => {
       expect(await readBookSummaryCache(42)).toBeNull();
 
       await writeBooklistListCache('public', [makeBooklist(1)], 1);
-      expect((await readBooklistListCache('public'))?.total).toBe(1);
+      expect(persistence.stores.lists.size).toBe(0);
+      expect(await readBooklistListCache('public')).toBeNull();
     });
 
     it('never stores or returns private detail entries in the public scope', async () => {

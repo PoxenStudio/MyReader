@@ -498,6 +498,8 @@ export function isSettled(position: number, target: number, velocity: number): b
 }
 
 /** Wheel pixels → books. A mouse notch (~100px) moves roughly one book ahead. */
-export function wheelDeltaToBooks(deltaPixels: number, metrics: ShelfMetrics): number {
-  return deltaPixels / Math.max(metrics.gap, 1);
+export const WHEEL_PIXELS_PER_BOOK = 100;
+
+export function wheelDeltaToBooks(deltaPixels: number): number {
+  return deltaPixels / WHEEL_PIXELS_PER_BOOK;
 }

@@ -216,10 +216,9 @@ describe('dragging and settling math', () => {
     expect(stepSpring({ position: 1, velocity: 0 }, 3, 0)).toEqual({ position: 1, velocity: 0 });
   });
 
-  it('maps wheel pixels to books proportionally', () => {
-    const metrics = computeShelfMetrics(1000, 700);
-    expect(wheelDeltaToBooks(metrics.gap, metrics)).toBeCloseTo(1);
-    expect(wheelDeltaToBooks(-metrics.gap / 2, metrics)).toBeCloseTo(-0.5);
+  it('maps wheel pixels to books proportionally with one mouse notch per book', () => {
+    expect(wheelDeltaToBooks(100)).toBeCloseTo(1);
+    expect(wheelDeltaToBooks(-50)).toBeCloseTo(-0.5);
   });
 
   it('returns visible ranges clamped to the list', () => {
