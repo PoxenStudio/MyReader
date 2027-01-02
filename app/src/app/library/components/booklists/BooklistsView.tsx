@@ -34,6 +34,28 @@ const PUBLIC_PAGE_SIZE = 20;
 const publicPageForCount = (count: number): number =>
   Math.max(1, Math.ceil(count / PUBLIC_PAGE_SIZE));
 
+/**
+ * Work around a WebView2/Chromium rendering stall observed after traversing
+ * back over a pushState entry in the Next App Router: requestAnimationFrame
+ * callbacks and painting pause for several seconds, freezing the whole app
+ * (including the in-webview titlebar minimize/close buttons). Starting and
+ * immediately skipping a View Transition wakes the renderer's frame pipeline
+ * without producing any visible animation.
+ */
+const wakeRendererAfterHistoryTraversal = (): void => {
+  if (typeof document === 'undefined') return;
+  const doc = document as Document & {
+    startViewTransition?: (callback: () => void) => { skipTransition?: () => void } | undefined;
+  };
+  if (typeof doc.startViewTransition !== 'function') return;
+  try {
+    const transition = doc.startViewTransition(() => {});
+    transition?.skipTransition?.();
+  } catch {
+    // Best-effort only; never let the workaround break navigation.
+  }
+};
+
 type BooklistTab = 'mine' | 'public' | 'liked';
 
 interface TabState {
@@ -147,6 +169,7 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
       lastProgrammaticListRef.current = paramListId;
       detailPushedRef.current = paramListId !== null;
       setSelectedListId(paramListId);
+      wakeRendererAfterHistoryTraversal();
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
