@@ -38,7 +38,7 @@ import {
   MdHeadphones,
   MdFolderCopy,
   MdBarChart,
-  MdBookmarks,
+  MdViewList,
 } from 'react-icons/md';
 
 interface NavSubItem {
@@ -244,10 +244,10 @@ const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
 
   const nav_links = [
     {
-      icon: <MdBookmarks className='w-5 h-5' />,
+      icon: <MdViewList className='w-5 h-5' />,
       href: '/library?source=cloud&type=booklists',
       text: _('Booklists'),
-      color: 'text-rose-500',
+      color: 'text-teal-500',
       source: 'cloud',
       type: 'booklists',
     },
@@ -532,9 +532,7 @@ const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
                   idx,
                   // Public booklists are browsable without signing in; the view
                   // itself drops the mine/liked tabs when logged out.
-                  link.type === 'booklists'
-                    ? connectionStatus !== 'connected'
-                    : !isCloudAvailable,
+                  link.type === 'booklists' ? connectionStatus !== 'connected' : !isCloudAvailable,
                 ),
               )}
             </div>
