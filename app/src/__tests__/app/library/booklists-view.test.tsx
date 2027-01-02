@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { MyBooksBook, MyBooksBooklist } from '@/services/mybooksService';
 
 const mineSpy = vi.hoisted(() => vi.fn());
@@ -242,6 +242,25 @@ describe('BooklistsView', () => {
     expect(mineSpy).toHaveBeenCalledTimes(1);
     expect(backSpy).toHaveBeenCalled();
     backSpy.mockRestore();
+  });
+
+  it('wakes WebView2 frame production while handling browser back history traversal', () => {
+    const skipTransition = vi.fn();
+    const startViewTransition = vi.fn(() => ({ skipTransition }));
+    Object.defineProperty(document, 'startViewTransition', {
+      value: startViewTransition,
+      configurable: true,
+    });
+    try {
+      renderView();
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      expect(startViewTransition).toHaveBeenCalledTimes(1);
+      expect(skipTransition).toHaveBeenCalledTimes(1);
+    } finally {
+      Reflect.deleteProperty(document, 'startViewTransition');
+    }
   });
 
   it('continues public pagination from the cached page count', async () => {
