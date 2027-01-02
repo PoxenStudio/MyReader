@@ -1,0 +1,42 @@
+diff --git a/dist/index.js b/dist/index.js
+index 41ba06885ed234bc14ef6790ae9f023e3ee4886e..a5dc8506083e0ae34bd7aa285bbb243b7b2eefbe 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -23,7 +23,9 @@ function subscribeHash(onStoreChange) {
+ // the most common use cases.
+ function useBrowserNativeTransitions() {
+     const pathname = usePathname();
++    const hash = useHash();
+     const currentPathname = useRef(pathname);
++    const currentHash = useRef(hash);
+     // This is a global state to keep track of the view transition state.
+     const [currentViewTransition, setCurrentViewTransition] = useState(null);
+     useEffect(()=>{
+@@ -31,6 +33,14 @@ function useBrowserNativeTransitions() {
+             return ()=>{};
+         }
+         const onPopState = ()=>{
++            // A traversal that only changes the query string leaves pathname
++            // and hash unchanged, so the effect that resolves the pending
++            // transition below never runs. Skip starting a transition in that
++            // case instead of leaving rendering blocked until the browser
++            // aborts it.
++            if (window.location.pathname === currentPathname.current && window.location.hash === currentHash.current) {
++                return;
++            }
+             let pendingViewTransitionResolve;
+             const pendingViewTransition = new Promise((resolve)=>{
+                 pendingViewTransitionResolve = resolve;
+@@ -64,11 +74,11 @@ function useBrowserNativeTransitions() {
+     }, [
+         currentViewTransition
+     ]);
+-    const hash = useHash();
+     useEffect(()=>{
+         // When the new route component is actually mounted, we finish the view
+         // transition.
+         currentPathname.current = pathname;
++        currentHash.current = hash;
+         if (transitionRef.current) {
+             transitionRef.current[1]();
+             transitionRef.current = null;

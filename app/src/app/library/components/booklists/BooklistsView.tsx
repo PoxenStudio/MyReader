@@ -34,40 +34,6 @@ const PUBLIC_PAGE_SIZE = 20;
 const publicPageForCount = (count: number): number =>
   Math.max(1, Math.ceil(count / PUBLIC_PAGE_SIZE));
 
-/**
- * Work around a next-view-transitions deadlock on query-only history
- * traversal: its popstate listener calls `document.startViewTransition` with
- * an update callback that awaits a promise resolved only when `pathname` or
- * `hash` changes. Query-only back/forward leaves both unchanged, so the
- * callback never settles and Chromium suppresses rendering (~4s timeout)
- * until the transition is aborted. Cancelling the hung transition by starting
- * and immediately skipping a fresh one in a microtask wakes the frame
- * pipeline after all popstate listeners have run, without a visible animation.
- */
-const wakeRendererAfterHistoryTraversal = (): void => {
-  if (typeof document === 'undefined') return;
-  const cancelHungTransition = () => {
-    const doc = document as Document & {
-      startViewTransition?: (callback: () => void) => { skipTransition?: () => void } | undefined;
-    };
-    if (typeof doc.startViewTransition !== 'function') return;
-    try {
-      const transition = doc.startViewTransition(() => {});
-      transition?.skipTransition?.();
-    } catch {
-      // Best-effort only; never let the workaround break navigation.
-    }
-  };
-  // Defer to a microtask so every popstate listener (including
-  // next-view-transitions, registered earlier at app startup) has started its
-  // transition before we cancel it, regardless of listener registration order.
-  if (typeof queueMicrotask === 'function') {
-    queueMicrotask(cancelHungTransition);
-  } else {
-    window.setTimeout(cancelHungTransition, 0);
-  }
-};
-
 type BooklistTab = 'mine' | 'public' | 'liked';
 
 interface TabState {
@@ -163,7 +129,6 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
   const [selectedListId, setSelectedListId] = useState<number | null>(initialListId);
   const lastProgrammaticListRef = useRef<number | null>(initialListId);
   const detailPushedRef = useRef(false);
-  const lastPathHashRef = useRef<string>('');
 
   useEffect(() => {
     const paramListId = parseListParam(searchParams);
@@ -177,19 +142,11 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
   // the cached list appears immediately.
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    lastPathHashRef.current = `${window.location.pathname}${window.location.hash}`;
     const onPopState = () => {
       const paramListId = parseListParam(new URLSearchParams(window.location.search));
       lastProgrammaticListRef.current = paramListId;
       detailPushedRef.current = paramListId !== null;
       setSelectedListId(paramListId);
-      // Only query-only traversals deadlock next-view-transitions; pathname or
-      // hash changes resolve its pending transition normally and keep their
-      // route-transition animation.
-      const nextPathHash = `${window.location.pathname}${window.location.hash}`;
-      const pathHashUnchanged = nextPathHash === lastPathHashRef.current;
-      lastPathHashRef.current = nextPathHash;
-      if (pathHashUnchanged) wakeRendererAfterHistoryTraversal();
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);

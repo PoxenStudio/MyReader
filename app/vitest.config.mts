@@ -23,6 +23,13 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     silent: 'passed-only',
+    server: {
+      deps: {
+        // The package's ESM entry imports `next/link` without an extension,
+        // which Node cannot resolve when the dependency is externalized.
+        inline: ['next-view-transitions'],
+      },
+    },
     setupFiles: ['./vitest.setup.ts'],
     exclude: [
       '**/node_modules/**',

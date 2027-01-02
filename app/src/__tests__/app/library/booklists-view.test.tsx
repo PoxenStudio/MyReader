@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { MyBooksBook, MyBooksBooklist } from '@/services/mybooksService';
 
 const mineSpy = vi.hoisted(() => vi.fn());
@@ -242,52 +242,6 @@ describe('BooklistsView', () => {
     expect(mineSpy).toHaveBeenCalledTimes(1);
     expect(backSpy).toHaveBeenCalled();
     backSpy.mockRestore();
-  });
-
-  it('cancels a hung view transition after a query-only popstate', async () => {
-    const skipTransition = vi.fn();
-    const startViewTransition = vi.fn(() => ({ skipTransition }));
-    Object.defineProperty(document, 'startViewTransition', {
-      value: startViewTransition,
-      configurable: true,
-    });
-    try {
-      renderView();
-      act(() => {
-        window.dispatchEvent(new PopStateEvent('popstate'));
-      });
-      expect(startViewTransition).not.toHaveBeenCalled();
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(startViewTransition).toHaveBeenCalledTimes(1);
-      expect(skipTransition).toHaveBeenCalledTimes(1);
-    } finally {
-      Reflect.deleteProperty(document, 'startViewTransition');
-    }
-  });
-
-  it('keeps route view transitions when a popstate changes pathname', async () => {
-    const startViewTransition = vi.fn(() => ({ skipTransition: vi.fn() }));
-    Object.defineProperty(document, 'startViewTransition', {
-      value: startViewTransition,
-      configurable: true,
-    });
-    const originalUrl = window.location.href;
-    try {
-      renderView();
-      window.history.replaceState(null, '', '/another-route');
-      act(() => {
-        window.dispatchEvent(new PopStateEvent('popstate'));
-      });
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(startViewTransition).not.toHaveBeenCalled();
-    } finally {
-      window.history.replaceState(null, '', originalUrl);
-      Reflect.deleteProperty(document, 'startViewTransition');
-    }
   });
 
   it('continues public pagination from the cached page count', async () => {
