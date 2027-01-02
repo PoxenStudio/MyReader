@@ -636,7 +636,7 @@ describe('BookFlowShelf', () => {
     Object.defineProperty(wideImg, 'naturalHeight', { value: 400, configurable: true });
     fireEvent.load(wideImg);
 
-    expect(wideEl.style.width).toBe('378px');
-    expect(wideEl.style.height).toBe('189px');
+    expect(wideEl.style.width).toBe('934px');
+    expect(wideEl.style.height).toBe('467px');
   });
 });

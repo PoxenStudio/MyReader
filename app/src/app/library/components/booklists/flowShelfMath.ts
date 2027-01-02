@@ -31,13 +31,10 @@ export function computeBookSizeForRatio(
     return getDefaultBookSize(metrics);
   }
   const ratio = naturalRatio;
-  // Keep the standard book height as the primary constraint and allow a
-  // slightly wider face for 3:4-ish covers so they stay large instead of
-  // shrinking when their aspect ratio is preserved.
-  const maxHeight = metrics.bookHeight;
-  const maxWidth = metrics.bookWidth * 1.18;
-  const heightByWidth = maxWidth / ratio;
-  const height = Math.max(1, Math.round(Math.min(maxHeight, heightByWidth)));
+  // Every book on the shelf shares the same height; wider covers grow their
+  // width proportionally instead of shrinking the face (which made non-tall
+  // covers look tiny next to the others).
+  const height = Math.max(1, Math.round(metrics.bookHeight));
   const width = Math.max(1, Math.round(height * ratio));
   const thickness = Math.round(
     clamp(metrics.thickness * (width / Math.max(metrics.bookWidth, 1)), 6, 20),

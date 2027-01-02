@@ -157,6 +157,8 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
   const openingIdRef = useRef<number | null>(null);
   const loadSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  /** Aborts in-flight page/metadata requests when leaving the booklist. */
+  const requestAbortRef = useRef<AbortController | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const composingSearchRef = useRef(false);
   const pendingCenterBookIdRef = useRef<number | null>(null);
@@ -221,6 +223,11 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
 
   useEffect(() => {
     const seq = ++loadSeqRef.current;
+    const abortController = new AbortController();
+    const requestSignal = abortController.signal;
+    requestAbortRef.current?.abort();
+    requestAbortRef.current = abortController;
+    let pendingPersist: (() => void) | null = null;
     const isBooklistSwitch = prevBooklistIdRef.current !== booklistId;
     prevBooklistIdRef.current = booklistId;
     detailCacheRef.current.clear();
@@ -296,20 +303,31 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
       currentBooks: MyBooksBooklistCover[],
       booksTotal: number,
       updateTime: string | null,
+      persist = true,
     ) => {
-      void writeBooklistDetailCache({
-        booklistId,
-        booklist: currentBooklist,
-        books: currentBooks,
-        booksTotal,
-        updateTime,
-      });
+      void writeBooklistDetailCache(
+        {
+          booklistId,
+          booklist: currentBooklist,
+          books: currentBooks,
+          booksTotal,
+          updateTime,
+        },
+        undefined,
+        { persist },
+      );
+      if (persist) {
+        pendingPersist = null;
+      } else {
+        pendingPersist = () =>
+          writeDetailCache(currentBooklist, currentBooks, booksTotal, updateTime);
+      }
     };
 
     const load = async () => {
       // Kick off page 1 immediately; the cache read runs in parallel so a
       // slow/unavailable IndexedDB never delays the network request.
-      const page1Promise = getMyBooklistDetail(booklistId, 1, SHELF_PAGE_SIZE);
+      const page1Promise = getMyBooklistDetail(booklistId, 1, SHELF_PAGE_SIZE, requestSignal);
       page1Promise.catch(() => undefined);
       // 1. Paint any cached shelf immediately, then revalidate page 1 (SWR).
       let cachedDetail: CachedBooklistDetail | null = null;
@@ -399,9 +417,12 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
             if (!isCurrent()) return;
             setBooks(loadedBooks);
             hydrateSummaries(fresh);
-            writeDetailCache(first, loadedBooks, total, updateTime);
+            // Update the in-memory cache immediately, but only persist the
+            // full growing array once pagination settles (or on exit).
+            writeDetailCache(first, loadedBooks, total, updateTime, false);
           }
           if (!failed && nextPageToCommit > pages && isCurrent()) {
+            writeDetailCache(first, loadedBooks, total, updateTime, true);
             setPaginationLoading(false);
           }
         };
@@ -412,7 +433,12 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
             nextPageToFetch += 1;
             if (page > pages) return;
             try {
-              const next = await getMyBooklistDetail(booklistId, page, SHELF_PAGE_SIZE);
+              const next = await getMyBooklistDetail(
+                booklistId,
+                page,
+                SHELF_PAGE_SIZE,
+                requestSignal,
+              );
               if (!isCurrent() || failed) return;
               pageResults.set(page, next?.books ?? []);
               commitReadyPages();
@@ -421,6 +447,7 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
               console.error('Failed to load remaining booklist pages:', pageError);
               failed = true;
               pageResults.clear();
+              pendingPersist?.();
               setPaginationLoading(false);
               return;
             }
@@ -460,8 +487,15 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
 
     return () => {
       // Invalidate this load if the component unmounts or reloads before the
-      // background page workers finish.
+      // background page workers finish, and abort any in-flight HTTP requests
+      // so they do not saturate the connection pool for the next booklist.
+      abortController.abort();
+      if (requestAbortRef.current === abortController) {
+        requestAbortRef.current = null;
+      }
       if (loadSeqRef.current === seq) loadSeqRef.current += 1;
+      // Persist any fully-committed pages that were only kept in memory.
+      pendingPersist?.();
     };
   }, [booklistId, reloadToken]);
 
@@ -517,7 +551,11 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
     markFailed(false);
 
     try {
-      const detail = await getBookDetail(bookId, { track });
+      const abortSignal = requestAbortRef.current?.signal;
+      const detail = await getBookDetail(
+        bookId,
+        abortSignal ? { track, signal: abortSignal } : { track },
+      );
       if (loadSeqRef.current !== generation || !mountedRef.current) {
         if (!track && detailCacheRef.current.get(bookId) === 'pending') {
           detailCacheRef.current.delete(bookId);

@@ -14,15 +14,10 @@ const PANEL_RIGHT = NAV_WIDTH - 1;
 const PANEL_BASE_LEFT = 6;
 const PANEL_CAP_RADIUS = 10;
 const PANEL_OVERFLOW_LEFT = 24;
-const DOT_BASE_X = 9;
 const FOCUS_SIGMA = 2.2;
-const FOCUS_MAX_BULGE = 18;
-const FOCUS_MAX_SCALE = 0.38;
-const FOCUS_MAX_PUSH = 1.6;
-const DOT_SHIFT = FOCUS_MAX_BULGE + (NAV_WIDTH / 2 - DOT_BASE_X) * FOCUS_MAX_SCALE;
+const FOCUS_MAX_BULGE = 16;
 /** Pointer farther than this outside the rail's vertical range stops bending it. */
 const FOCUS_OUTSIDE_FADE_PX = 140;
-const FOCUS_EPSILON = 0.001;
 
 export interface BooklistAlphabetIndexProps {
   groups: BooklistIndexGroup[];
@@ -52,12 +47,12 @@ const focusWeightAtDistance = (distance: number): number =>
 /**
  * Right-side A–Z index bar for the 3D book flow shelf.
  *
- * The rail is a fisheye-style curved panel: its vertical focus follows the
- * global mouse Y coordinate (not only hovering the bar), and the letters near
- * the cursor glide left and scale up to form a smooth arc. Desktop hover shows
- * the floating bubble; press-and-drag scrubs with a throttled shelf preview;
- * release commits one jump. Keyboard users move focus with Arrow/Home/End
- * (which also commits) and activate letters with Enter.
+ * The rail backdrop is a curved panel: its vertical bulge follows the global
+ * mouse Y coordinate (not only hovering the bar). Only the panel UI bends and
+ * swells — letter labels stay fixed in size and alignment so nothing distorts.
+ * Desktop hover shows the floating bubble; press-and-drag scrubs with a
+ * throttled shelf preview; release commits one jump. Keyboard users move focus
+ * with Arrow/Home/End (which also commits) and activate letters with Enter.
  */
 const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
   groups,
@@ -362,12 +357,12 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
     focusPosition !== null && bubbleIndex >= 0
       ? focusWeightAtDistance(bubbleIndex - focusPosition)
       : 0;
-  const bubbleInlineEndMargin = 9 + bubbleWeight * (FOCUS_MAX_BULGE - 4);
+  const bubbleInlineEndMargin = 9 + bubbleWeight * (FOCUS_MAX_BULGE + 1);
   const liveText = bubbleLetter ? `${bubbleLetter} · ${bubbleCountLabel}` : '';
 
   const focusActive = focusPosition !== null;
 
-  const { panelPath, railLinePath } = useMemo(() => {
+  const panelPath = useMemo(() => {
     const height = Math.max(1, railHeight);
     const rowHeight = height / INDEX_LETTERS.length;
     const sigmaSquared = 2 * FOCUS_SIGMA * FOCUS_SIGMA;
@@ -378,7 +373,7 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
       const distance = coordinate - focusPosition;
       return Math.exp(-(distance * distance) / sigmaSquared);
     };
-    const leftEdgeAt = (y: number): number => PANEL_BASE_LEFT - DOT_SHIFT * weightAtY(y);
+    const leftEdgeAt = (y: number): number => PANEL_BASE_LEFT - FOCUS_MAX_BULGE * weightAtY(y);
 
     const radius = Math.min(PANEL_CAP_RADIUS, height / 2);
     const right = PANEL_RIGHT + offsetX;
@@ -402,17 +397,7 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
       `Q ${right.toFixed(2)} ${height.toFixed(2)} ${right.toFixed(2)} ${(height - radius).toFixed(2)}`,
     );
     path.push('Z');
-
-    const line: string[] = [];
-    const lineStep = Math.max(3, height / 120);
-    const startY = rowHeight / 2;
-    const endY = height - rowHeight / 2;
-    for (let y = startY; y <= endY + 0.01; y += lineStep) {
-      const weight = weightAtY(y);
-      const x = DOT_BASE_X + offsetX - DOT_SHIFT * weight;
-      line.push(`${line.length === 0 ? 'M' : 'L'} ${x.toFixed(2)} ${y.toFixed(2)}`);
-    }
-    return { panelPath: path.join(' '), railLinePath: line.join(' ') };
+    return path.join(' ');
   }, [focusPosition, railHeight]);
 
   return (
@@ -444,20 +429,11 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
           }}
         >
           <path
+            data-index-panel='true'
             d={panelPath}
             style={{
               fill: 'oklch(var(--b1) / 0.88)',
               filter: 'drop-shadow(0 8px 18px oklch(var(--bc) / 0.14))',
-            }}
-          />
-          <path
-            d={railLinePath}
-            fill='none'
-            style={{
-              stroke: 'oklch(var(--bc) / 0.16)',
-              strokeWidth: 1,
-              strokeLinecap: 'round',
-              strokeLinejoin: 'round',
             }}
           />
         </svg>
@@ -469,12 +445,7 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
           const weight = focusActive
             ? focusWeightAtDistance(letterIndex - (focusPosition ?? 0))
             : 0;
-          const hasCurve = weight >= FOCUS_EPSILON;
-          const isFocusHot = hasCurve && weight > 0.55 && count > 0;
-          const bulge = FOCUS_MAX_BULGE * weight;
-          const scale = 1 + FOCUS_MAX_SCALE * weight;
-          const pushY =
-            Math.sign(letterIndex - (focusPosition ?? letterIndex)) * FOCUS_MAX_PUSH * weight;
+          const isFocusHot = focusActive && weight > 0.55 && count > 0;
           const label =
             count > 0
               ? `${letter} · ${count} ${count === 1 ? _('book') : _('books')}`
@@ -538,15 +509,7 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
             >
               <span
                 data-index-inner='true'
-                className='alphabet-index-item flex w-full items-center gap-[3px] ps-[7px] pe-[4px]'
-                style={
-                  hasCurve
-                    ? {
-                        transform: `translate3d(${(-bulge).toFixed(2)}px, ${pushY.toFixed(2)}px, 0) scale(${scale.toFixed(3)})`,
-                        transformOrigin: 'center center',
-                      }
-                    : undefined
-                }
+                className='flex w-full items-center gap-[3px] ps-[7px] pe-[4px]'
               >
                 <span
                   aria-hidden='true'
@@ -568,6 +531,7 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
                   />
                 </span>
                 <span
+                  data-index-label='true'
                   className={clsx(
                     'flex h-full max-h-[1.08rem] min-w-[1.08rem] flex-1 items-center justify-center rounded-full text-[0.64rem] leading-none tracking-tight transition-all duration-150',
                     count <= 0
@@ -634,12 +598,6 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
           </div>
         ) : null}
         <style jsx>{`
-          .alphabet-index-item {
-            will-change: transform;
-            transition:
-              transform 130ms cubic-bezier(0.22, 0.61, 0.36, 1),
-              opacity 130ms ease;
-          }
           .alphabet-index-bubble {
             animation: booklist-bubble-in 140ms ease-out;
           }
@@ -654,9 +612,6 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
             }
           }
           @media (prefers-reduced-motion: reduce) {
-            .alphabet-index-item {
-              transition: none;
-            }
             .alphabet-index-bubble {
               animation: none;
             }

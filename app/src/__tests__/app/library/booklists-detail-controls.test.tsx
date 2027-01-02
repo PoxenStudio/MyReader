@@ -417,6 +417,8 @@ describe('BooklistDetail sorting, index and search', () => {
     fireEvent.pointerDown(second, { pointerId: 1, clientX: 500, clientY: 300 });
     fireEvent.pointerUp(second, { pointerId: 1, clientX: 500, clientY: 300 });
 
-    await waitFor(() => expect(bookDetailSpy).toHaveBeenCalledWith(2, { track: false }));
+    await waitFor(() =>
+      expect(bookDetailSpy).toHaveBeenCalledWith(2, expect.objectContaining({ track: false })),
+    );
   });
 });

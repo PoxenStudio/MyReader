@@ -9,9 +9,12 @@
 
 const STORAGE_KEY = 'myreader-booklist-cover-aspects';
 const MAX_ENTRIES = 400;
+const PERSIST_DELAY_MS = 400;
 
 const memory = new Map<string, number>();
 let hydrated = false;
+let persistTimer: number | null = null;
+let flushBound = false;
 
 function normalizeKey(key: string | null | undefined): string {
   const trimmed = typeof key === 'string' ? key.trim() : '';
@@ -36,6 +39,10 @@ function hydrate(): void {
   if (hydrated) return;
   hydrated = true;
   if (typeof window === 'undefined') return;
+  if (!flushBound) {
+    flushBound = true;
+    window.addEventListener('pagehide', flushPersist);
+  }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
@@ -61,6 +68,24 @@ function persist(): void {
   } catch {
     // Quota / private-mode failures fall back to the in-memory map.
   }
+}
+
+function flushPersist(): void {
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  persist();
+}
+
+// Batch localStorage serialization: a grid of covers loads many images at
+// once, and writing the whole ratio map per image janks the main thread.
+function schedulePersist(): void {
+  if (typeof window === 'undefined' || persistTimer !== null) return;
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null;
+    persist();
+  }, PERSIST_DELAY_MS);
 }
 
 export function peekCoverAspectRatio(key: string | null | undefined): number | null {
@@ -89,7 +114,7 @@ export function rememberCoverAspectRatio(
     if (oldest === undefined) break;
     memory.delete(oldest);
   }
-  persist();
+  schedulePersist();
   return ratio;
 }
 
@@ -97,6 +122,10 @@ export function rememberCoverAspectRatio(
 export function __resetCoverAspectRatioCacheForTests(): void {
   memory.clear();
   hydrated = false;
+  if (persistTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(persistTimer);
+  }
+  persistTimer = null;
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(STORAGE_KEY);

@@ -468,7 +468,7 @@ describe('Booklist cache integration', () => {
       expect(screen.getByTestId('booklist-active-title').textContent).toBe('Book 1'),
     );
     expect(screen.getByText('Syncing…')).toBeTruthy();
-    expect(detailSpy).toHaveBeenCalledWith(7, 1, 60);
+    expect(detailSpy).toHaveBeenCalledWith(7, 1, 60, expect.any(AbortSignal));
 
     await act(async () => {
       firstPage.resolve({ ...list120, name: 'My Shelf Renamed', books: books120.slice(0, 60) });
@@ -506,7 +506,7 @@ describe('Booklist cache integration', () => {
     await waitFor(() =>
       expect(screen.getByTestId('booklist-active-title').textContent).toBe('New 1'),
     );
-    await waitFor(() => expect(detailSpy).toHaveBeenCalledWith(7, 2, 60));
+    await waitFor(() => expect(detailSpy).toHaveBeenCalledWith(7, 2, 60, expect.any(AbortSignal)));
     await waitFor(async () => {
       const cached = await readBooklistDetailCache(7);
       expect(cached?.books.length).toBe(120);
@@ -544,7 +544,7 @@ describe('Booklist cache integration', () => {
     await act(async () => {
       incomplete.resolve({ ...list120, update_time: 'new', books: freshPage1, page: 1 });
     });
-    await waitFor(() => expect(detailSpy).toHaveBeenCalledWith(7, 2, 60));
+    await waitFor(() => expect(detailSpy).toHaveBeenCalledWith(7, 2, 60, expect.any(AbortSignal)));
     await waitFor(async () => {
       const cached = await readBooklistDetailCache(7);
       expect(cached?.books.length).toBe(120);
@@ -689,9 +689,17 @@ describe('Booklist cache integration', () => {
     const books120 = makeCoverRange(1, 120);
     const base = makeBooklist({ book_count: 120, books_total: 120, books: books120 });
     const page2 = createDeferred<MyBooksBooklist>();
-    detailSpy.mockImplementation((_id: number, page: number) => {
-      if (page === 1) return Promise.resolve({ ...base, books: books120.slice(0, 60), page: 1 });
-      return page2.promise;
+    const signals: AbortSignal[] = [];
+    detailSpy.mockImplementation(
+      (_id: number, page: number, _size: number, signal?: AbortSignal) => {
+        if (signal) signals.push(signal);
+        if (page === 1) return Promise.resolve({ ...base, books: books120.slice(0, 60), page: 1 });
+        return page2.promise;
+      },
+    );
+    bookDetailSpy.mockImplementation(async (id: number, options?: { signal?: AbortSignal }) => {
+      if (options?.signal) signals.push(options.signal);
+      return makeBookDetail(id);
     });
 
     const view = renderDetail();
@@ -699,11 +707,15 @@ describe('Booklist cache integration', () => {
       expect(screen.getByTestId('booklist-active-title').textContent).toBe('Book 1'),
     );
     await waitFor(() => expect(persistence.stores.details.size).toBe(1));
+    await waitFor(() => expect(bookDetailSpy).toHaveBeenCalled());
     const key = [...persistence.stores.details.keys()][0]!;
     const firstCached = await persistence.get<{ books: MyBooksBooklistCover[] }>('details', key);
     expect(firstCached?.books.length).toBe(60);
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.some((signal) => signal.aborted)).toBe(false);
 
     view.unmount();
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
     await act(async () => {
       page2.resolve({ ...base, books: books120.slice(60, 120), page: 2 });
       await Promise.resolve();
@@ -752,7 +764,9 @@ describe('Booklist cache integration', () => {
     fireEvent.pointerDown(second, { pointerId: 1, clientX: 500, clientY: 300 });
     fireEvent.pointerUp(second, { pointerId: 1, clientX: 500, clientY: 300 });
 
-    await waitFor(() => expect(bookDetailSpy).toHaveBeenCalledWith(2, { track: false }));
+    await waitFor(() =>
+      expect(bookDetailSpy).toHaveBeenCalledWith(2, expect.objectContaining({ track: false })),
+    );
     await waitFor(() => {
       const back = document.querySelector('[data-book-index="1"] .bookflow-back');
       expect(back?.textContent).toContain('Cached Author');
@@ -813,7 +827,9 @@ describe('Booklist cache integration', () => {
     fireEvent.pointerDown(second, { pointerId: 1, clientX: 500, clientY: 300 });
     fireEvent.pointerUp(second, { pointerId: 1, clientX: 500, clientY: 300 });
 
-    await waitFor(() => expect(bookDetailSpy).toHaveBeenCalledWith(2, { track: false }));
+    await waitFor(() =>
+      expect(bookDetailSpy).toHaveBeenCalledWith(2, expect.objectContaining({ track: false })),
+    );
     await waitFor(() => {
       const back = document.querySelector('[data-book-index="1"] .bookflow-back');
       expect(back?.textContent).toContain('Frank Herbert');

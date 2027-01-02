@@ -1152,13 +1152,21 @@ export async function searchBooks(
  */
 export async function getBookDetail(
   id: number,
-  options?: { track?: boolean },
+  options?: { track?: boolean; signal?: AbortSignal },
 ): Promise<MyBooksBook | null> {
   // MyBooks records a book visit on GET /book/{id} unless track=0. Prefetching
   // metadata for a shelf should not pollute reading history, while opening a
   // book keeps the server's default tracking.
   const params = options?.track === false ? { track: 0 } : undefined;
-  const response = await fetchMyBooks<{ book: MyBooksBook }>(`/book/${id}`, params);
+  const response = await fetchMyBooks<{ book: MyBooksBook }>(
+    `/book/${id}`,
+    params,
+    'GET',
+    null,
+    undefined,
+    undefined,
+    options?.signal,
+  );
   return response.data?.book || response.book || null;
 }
 
@@ -1203,11 +1211,20 @@ export async function getMyBooklistDetail(
   booklistId: number,
   page: number = 1,
   pageSize: number = 60,
+  signal?: AbortSignal,
 ): Promise<MyBooksBooklist | null> {
-  const response = await fetchMyBooks<{ booklist: MyBooksBooklist }>(`/booklist/${booklistId}`, {
-    page,
-    page_size: pageSize,
-  });
+  const response = await fetchMyBooks<{ booklist: MyBooksBooklist }>(
+    `/booklist/${booklistId}`,
+    {
+      page,
+      page_size: pageSize,
+    },
+    'GET',
+    null,
+    undefined,
+    undefined,
+    signal,
+  );
   return response.booklist || null;
 }
 

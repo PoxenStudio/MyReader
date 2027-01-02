@@ -97,6 +97,44 @@ const USER_INFO_STORAGE_KEY = 'mybooks_user_info';
 const memoryLists = new Map<string, CachedBooklistList>();
 const memoryDetails = new Map<string, CachedBooklistDetail>();
 const memorySummaries = new Map<string, CachedBookSummary>();
+/** True once the first IndexedDB summary table scan has populated memory. */
+let summariesStoreHydrated = false;
+let summariesStoreGeneration = 0;
+let summariesHydration: Promise<void> | null = null;
+
+async function ensureSummariesStoreHydrated(): Promise<void> {
+  if (summariesStoreHydrated) return;
+  if (summariesHydration) return summariesHydration;
+  const generation = summariesStoreGeneration;
+  const task = (async () => {
+    const storedEntries = await safeGetAll<CachedBookSummary>('summaries');
+    if (generation !== summariesStoreGeneration) return;
+    for (const entry of storedEntries) {
+      if (
+        typeof entry !== 'object' ||
+        entry === null ||
+        typeof (entry as { key?: unknown }).key !== 'string'
+      ) {
+        continue;
+      }
+      const stored = entry as CachedBookSummary;
+      const storedKey = stored.key;
+      if (!hasCurrentSchema(stored)) {
+        memorySummaries.delete(storedKey);
+        await safeDelete('summaries', storedKey);
+        continue;
+      }
+      memorySummaries.set(storedKey, stored);
+    }
+    summariesStoreHydrated = true;
+  })();
+  summariesHydration = task;
+  try {
+    await task;
+  } finally {
+    if (summariesHydration === task) summariesHydration = null;
+  }
+}
 
 // ---- IndexedDB persistence (default) ----
 
@@ -378,6 +416,9 @@ export function clearBooklistMemoryCache(options?: { keepPublic?: boolean }): vo
   pruneMemoryMap(memoryLists, keepPublic);
   pruneMemoryMap(memoryDetails, keepPublic);
   pruneMemoryMap(memorySummaries, keepPublic);
+  summariesStoreGeneration += 1;
+  summariesStoreHydrated = false;
+  summariesHydration = null;
 }
 
 function buildKey(host: string, scope: string, suffix: string): string {
@@ -753,6 +794,7 @@ export async function readBooklistDetailCache(
 export async function writeBooklistDetailCache(
   input: WriteBooklistDetailInput,
   context?: BooklistCacheContext,
+  options?: { persist?: boolean },
 ): Promise<void> {
   try {
     const hasExplicit = context !== undefined;
@@ -772,15 +814,18 @@ export async function writeBooklistDetailCache(
       schemaVersion: BOOKLIST_CACHE_SCHEMA_VERSION,
     };
     memoryDetails.set(key, entry);
-    await safePut('details', entry);
-    const shouldPrunePersisted =
-      memoryDetails.size > BOOKLIST_DETAIL_LRU_LIMIT || ++detailWritesSincePrune >= 8;
-    if (shouldPrunePersisted) {
-      detailWritesSincePrune = 0;
-      await enforceLruLimit('details', memoryDetails, BOOKLIST_DETAIL_LRU_LIMIT);
-    } else {
-      pruneMemoryMapToLimit(memoryDetails, BOOKLIST_DETAIL_LRU_LIMIT);
+    const persist = options?.persist !== false;
+    if (persist) {
+      await safePut('details', entry);
+      const shouldPrunePersisted =
+        memoryDetails.size > BOOKLIST_DETAIL_LRU_LIMIT || ++detailWritesSincePrune >= 8;
+      if (shouldPrunePersisted) {
+        detailWritesSincePrune = 0;
+        await enforceLruLimit('details', memoryDetails, BOOKLIST_DETAIL_LRU_LIMIT);
+        return;
+      }
     }
+    pruneMemoryMapToLimit(memoryDetails, BOOKLIST_DETAIL_LRU_LIMIT);
   } catch {
     // never throw
   }
@@ -968,31 +1013,15 @@ export async function readBookSummaryCaches(
     }
 
     if (pendingIds.length > 0) {
-      const storedEntries = await safeGetAll<CachedBookSummary>('summaries');
-      const storedByKey = new Map<string, CachedBookSummary>();
-      for (const entry of storedEntries) {
-        if (
-          typeof entry === 'object' &&
-          entry !== null &&
-          typeof (entry as { key?: unknown }).key === 'string'
-        ) {
-          storedByKey.set(entry.key, entry);
-        }
-      }
+      await ensureSummariesStoreHydrated();
       for (const bookId of pendingIds) {
         const key = keysById.get(bookId);
         if (!key) continue;
-        const stored = storedByKey.get(key);
+        const stored = memorySummaries.get(key);
         if (!stored) continue;
-        if (!hasCurrentSchema(stored)) {
-          memorySummaries.delete(key);
-          await safeDelete('summaries', key);
-          continue;
-        }
         if (!ignoreTtl && !isBookSummaryCacheFresh(stored, now)) {
           continue;
         }
-        memorySummaries.set(key, stored);
         found.set(bookId, stored);
       }
     }

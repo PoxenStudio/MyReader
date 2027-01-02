@@ -312,7 +312,7 @@ describe('BooklistsView', () => {
     fireEvent.click(readButtons[0]!);
 
     await waitFor(() => expect(openBookSpy).toHaveBeenCalledTimes(1));
-    expect(bookDetailSpy).toHaveBeenCalledWith(42, { track: true });
+    expect(bookDetailSpy).toHaveBeenCalledWith(42, expect.objectContaining({ track: true }));
     expect(openBookSpy.mock.calls[0]![0]).toMatchObject({
       hash: 'cloud-42-epub',
       title: 'Dune',
@@ -331,7 +331,7 @@ describe('BooklistsView', () => {
 
     expect(await screen.findByText('My Shelf')).toBeTruthy();
     expect((await screen.findAllByText('Frank Herbert')).length).toBeGreaterThan(0);
-    await waitFor(() => expect(detailSpy).toHaveBeenCalledWith(7, 2, 60));
+    await waitFor(() => expect(detailSpy).toHaveBeenCalledWith(7, 2, 60, expect.any(AbortSignal)));
     expect(screen.queryByText('Failed to load this booklist')).toBeNull();
     errorSpy.mockRestore();
   });

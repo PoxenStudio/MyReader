@@ -73,9 +73,14 @@ describe('flow shelf cover aspect ratios', () => {
     expect(threeFour.width / threeFour.height).toBeCloseTo(0.75, 2);
 
     const square = computeBookSizeForRatio(1, metrics);
-    expect(square.width).toBeGreaterThan(metrics.bookWidth);
-    expect(square.height).toBeLessThan(metrics.bookHeight);
+    expect(square.height).toBe(metrics.bookHeight);
+    expect(square.width).toBe(metrics.bookHeight);
     expect(square.width / square.height).toBeCloseTo(1, 2);
+
+    const wide = computeBookSizeForRatio(2, metrics);
+    expect(wide.height).toBe(metrics.bookHeight);
+    expect(wide.width).toBe(Math.round(metrics.bookHeight * 2));
+    expect(wide.width / wide.height).toBeCloseTo(2, 2);
 
     expect(computeBookSizeForRatio(null, metrics)).toEqual(getDefaultBookSize(metrics));
   });

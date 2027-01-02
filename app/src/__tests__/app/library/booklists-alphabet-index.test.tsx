@@ -269,7 +269,7 @@ describe('BooklistAlphabetIndex', () => {
     );
   });
 
-  it('follows the global mouse Y with a curved magnified rail', () => {
+  it('bends only the panel UI to follow the global mouse Y without altering labels', () => {
     render(<BooklistAlphabetIndex groups={groups} activeLetter={null} onSelect={vi.fn()} />);
     const nav = getNav();
     vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue({
@@ -283,20 +283,27 @@ describe('BooklistAlphabetIndex', () => {
       y: 0,
       toJSON: () => ({}),
     } as DOMRect);
-
+    const panel = nav.querySelector('[data-index-panel]') as SVGPathElement;
     const inner = (letter: string) =>
       nav.querySelector(`[data-index-letter="${letter}"] [data-index-inner]`) as HTMLElement;
+    const flatPath = panel.getAttribute('d')!;
 
-    fireEvent.pointerMove(window, { pointerType: 'mouse', clientY: 135 });
-    expect(inner('N').style.transform).toContain('translate3d(-18.00px');
-    expect(inner('N').style.transform).toContain('scale(1.380)');
+    fireEvent.pointerMove(window, { pointerType: 'mouse', clientY: 95 });
+    expect(panel.getAttribute('d')).not.toBe(flatPath);
+    // Letters are never transformed or scaled by the curve.
+    expect(inner('J').style.transform).toBe('');
     expect(inner('A').style.transform).toBe('');
+    const focusedLabel = inner('J').querySelector('[data-index-label]') as HTMLElement;
+    expect(focusedLabel.className).toContain('text-primary');
 
     fireEvent.pointerMove(window, { pointerType: 'mouse', clientY: 5 });
-    expect(inner('A').style.transform).toContain('translate3d(-18.00px');
-    expect(inner('N').style.transform).toBe('');
+    expect(panel.getAttribute('d')).not.toBe(flatPath);
+    expect(inner('A').style.transform).toBe('');
+    expect((inner('A').querySelector('[data-index-label]') as HTMLElement).className).toContain(
+      'text-primary',
+    );
 
     fireEvent.pointerOut(window, { pointerType: 'mouse', relatedTarget: null });
-    expect(inner('A').style.transform).toBe('');
+    expect(panel.getAttribute('d')).toBe(flatPath);
   });
 });
