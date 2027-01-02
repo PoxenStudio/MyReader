@@ -35,6 +35,10 @@ function isUsableRatio(ratio: unknown): ratio is number {
   return typeof ratio === 'number' && Number.isFinite(ratio) && ratio > 0.2 && ratio < 5;
 }
 
+function isUsableDimension(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
 function hydrate(): void {
   if (hydrated) return;
   hydrated = true;
@@ -102,7 +106,7 @@ export function rememberCoverAspectRatio(
 ): number | null {
   hydrate();
   const normalized = normalizeKey(key);
-  if (!normalized || !isUsableRatio(width) || !isUsableRatio(height)) return null;
+  if (!normalized || !isUsableDimension(width) || !isUsableDimension(height)) return null;
   const ratio = width / height;
   if (!isUsableRatio(ratio)) return null;
   const existing = memory.get(normalized);

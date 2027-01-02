@@ -31,6 +31,9 @@ import { getBooklistErrorKey } from './booklistErrors';
 
 const PUBLIC_PAGE_SIZE = 20;
 
+const publicPageForCount = (count: number): number =>
+  Math.max(1, Math.ceil(count / PUBLIC_PAGE_SIZE));
+
 type BooklistTab = 'mine' | 'public' | 'liked';
 
 interface TabState {
@@ -94,6 +97,7 @@ const createSeededTabs = (includePrivate: boolean): TabsData => {
       ...tabs[tab],
       items,
       total: cached.total ?? items.length,
+      page: tab === 'public' ? publicPageForCount(items.length) : 1,
       loaded: true,
       fetchedAt: cached.fetchedAt,
     };
@@ -174,7 +178,7 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
       patchTab(tab, {
         items,
         total: entry.total ?? items.length,
-        page: 1,
+        page: tab === 'public' ? publicPageForCount(items.length) : 1,
         loaded: true,
         loading: false,
         loadingMore: false,
@@ -450,9 +454,11 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
         window.history.back();
         return;
       }
-      if (typeof window.history.pushState === 'function') {
+      if (typeof window.history.replaceState === 'function') {
         try {
-          window.history.pushState(null, '', url);
+          // Deep-linked detail had no pushed entry of its own; replace it with
+          // the list URL so browser Back does not reopen the detail view.
+          window.history.replaceState(null, '', url);
           return;
         } catch {
           // Fall through to router.

@@ -115,6 +115,7 @@ const DRAG_VELOCITY_IDLE_MS = 80;
 const COMPACT_BOOK_WIDTH = 160;
 const COMPACT_BOOK_HEIGHT = 240;
 const WHEEL_LINE_PX = 40;
+const WHEEL_PAGE_PX = 300;
 /** Jumps farther than this land directly instead of springing across. */
 const FAST_JUMP_DISTANCE = 3;
 
@@ -466,11 +467,10 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
         const motion = motionRef.current;
         if (motion.dragging) return;
         event.preventDefault();
-        const metricsNow = metricsRef.current;
         const dominant =
           Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
         const unit =
-          event.deltaMode === 1 ? WHEEL_LINE_PX : event.deltaMode === 2 ? metricsNow.gap * 3 : 1;
+          event.deltaMode === 1 ? WHEEL_LINE_PX : event.deltaMode === 2 ? WHEEL_PAGE_PX : 1;
         const deltaPixels = dominant * unit;
         if (!deltaPixels) return;
         // A wheel gesture takes over from any running spring; cancel the
@@ -479,7 +479,7 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
           window.cancelAnimationFrame(rafRef.current);
           rafRef.current = null;
         }
-        const deltaBooks = wheelDeltaToBooks(deltaPixels, metricsNow);
+        const deltaBooks = wheelDeltaToBooks(deltaPixels);
         const next = clampPosition(motion.position + deltaBooks, count);
         if (Math.abs(next - motion.position) < 0.0005) return;
         motion.position = next;
@@ -711,7 +711,10 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
       const motion = motionRef.current;
       if (motion.dragging) return;
       const index = nearestIndex(motion.position, count);
-      if (Math.abs(motion.position - index) > 0.08) return;
+      const targetIndex = clamp(Math.round(motion.target), 0, count - 1);
+      // Ignore flips while a spring is still heading to a different book;
+      // otherwise clicking/Entering before the first frame flips the old cover.
+      if (targetIndex !== index || Math.abs(motion.position - index) > 0.08) return;
       const book = booksRef.current[index];
       if (!book) return;
       const next = flippedIdRef.current === book.book_id ? null : book.book_id;
@@ -891,6 +894,14 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
     };
 
     const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+      // Escape closes a flipped cover even when focus is inside its back-face
+      // controls (e.g. the Read Now button).
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        clearPendingFlipRef.current();
+        if (flippedIdRef.current !== null) clearFlipped();
+        return;
+      }
       // Let focused descendants (e.g. the back-face Read button) handle their
       // own keys instead of flipping the book underneath them.
       if (event.target !== event.currentTarget) return;
@@ -906,10 +917,6 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
       } else if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         toggleFlipInternal();
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        clearPendingFlipRef.current();
-        if (flippedIdRef.current !== null) clearFlipped();
       }
     };
 

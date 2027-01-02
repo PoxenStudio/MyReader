@@ -726,6 +726,49 @@ describe('Booklist cache integration', () => {
     expect(afterUnmount?.books.some((book) => book.book_id > 60)).toBe(false);
   });
 
+  it('persists committed pages under the initiating scope after logout', async () => {
+    const books180 = makeCoverRange(1, 180);
+    const base = makeBooklist({ book_count: 180, books_total: 180, books: books180 });
+    const page2 = createDeferred<MyBooksBooklist>();
+    const page3 = createDeferred<MyBooksBooklist>();
+    detailSpy.mockImplementation((_id: number, page: number) => {
+      if (page === 1) return Promise.resolve({ ...base, books: books180.slice(0, 60), page: 1 });
+      if (page === 2) return page2.promise;
+      return page3.promise;
+    });
+
+    const view = renderDetail();
+    await waitFor(() =>
+      expect(screen.getByTestId('booklist-active-title').textContent).toBe('Book 1'),
+    );
+    await waitFor(() => expect(detailSpy).toHaveBeenCalledWith(7, 2, 60, expect.any(AbortSignal)));
+    await act(async () => {
+      page2.resolve({ ...base, books: books180.slice(60, 120), page: 2 });
+      await Promise.resolve();
+    });
+    await waitFor(async () => {
+      expect((await readBooklistDetailCache(7))?.books.length).toBe(120);
+    });
+
+    // Account switch/logout happens before the component cleans up its
+    // pending persist: the write must stay in the initiator's scope.
+    localStorage.removeItem('mybooks_user_info');
+    view.unmount();
+    await act(async () => {
+      page3.resolve({ ...base, books: books180.slice(120, 180), page: 3 });
+      await Promise.resolve();
+    });
+
+    const keys = [...persistence.stores.details.keys()];
+    expect(keys.some((key) => key.includes('|user:9|'))).toBe(true);
+    expect(keys.some((key) => key.includes('|public|'))).toBe(false);
+    const stored = await persistence.get<{ books: MyBooksBooklistCover[] }>(
+      'details',
+      `${authState.host}|user:9|booklist:7`,
+    );
+    expect(stored?.books.length).toBe(120);
+  });
+
   it('keeps a stale summary cache visible when the refresh fails', async () => {
     await writeBookSummaryCache({
       bookId: 2,

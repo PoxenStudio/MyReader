@@ -215,6 +215,17 @@ describe('BookFlowShelf', () => {
     expect(activeChanges[activeChanges.length - 1]).toBe(1);
   });
 
+  it('advances one book for a single pixel-mode mouse wheel notch', () => {
+    renderShelf();
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+    act(() => {
+      stage.dispatchEvent(
+        new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100 }),
+      );
+    });
+    expect(activeChanges).toContain(1);
+  });
+
   it('normalizes line-mode wheel deltas and ignores Ctrl+wheel zoom', () => {
     renderShelf();
     const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
@@ -227,7 +238,7 @@ describe('BookFlowShelf', () => {
 
     act(() => {
       stage.dispatchEvent(
-        new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 6, deltaMode: 1 }),
+        new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 3, deltaMode: 1 }),
       );
     });
     expect(activeChanges).toContain(1);
@@ -255,6 +266,39 @@ describe('BookFlowShelf', () => {
     });
     runFrames(16, 240);
     expect(activeChanges[activeChanges.length - 1]).toBe(0);
+  });
+
+  it('does not flip the old cover when Enter arrives during an in-flight navigation', () => {
+    renderShelf();
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+
+    act(() => {
+      fireEvent.keyDown(stage, { key: 'ArrowRight' });
+      fireEvent.keyDown(stage, { key: 'Enter' });
+    });
+    expect(document.querySelector('.bookflow-flip.is-flipped')).toBeNull();
+    expect(sfxSpies.flip).not.toHaveBeenCalled();
+
+    runFrames();
+    expect(activeChanges[activeChanges.length - 1]).toBe(1);
+    expect(document.querySelector('.bookflow-flip.is-flipped')).toBeNull();
+    expect(sfxSpies.flip).not.toHaveBeenCalled();
+  });
+
+  it('closes a flipped cover with Escape from inside its back-face controls', () => {
+    renderShelf();
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+    act(() => {
+      fireEvent.keyDown(stage, { key: 'Enter' });
+    });
+    const bookEl = stage.querySelector('[data-book-index="0"]') as HTMLElement;
+    expect(bookEl.querySelector('.bookflow-flip')?.className).toContain('is-flipped');
+
+    const backButton = bookEl.querySelector('.bookflow-back button') as HTMLButtonElement;
+    act(() => {
+      fireEvent.keyDown(backButton, { key: 'Escape' });
+    });
+    expect(bookEl.querySelector('.bookflow-flip')?.className).not.toContain('is-flipped');
   });
 
   it('drags horizontally, follows the pointer, and snaps to the next book', () => {

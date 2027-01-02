@@ -285,12 +285,11 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
     const letter = resolvePointerLetter(event);
     if (!letter || letter === active.letter) return;
     active.letter = letter;
-    showBubble(letter);
     const group = groupByLetter.get(letter);
-    if (group && group.count > 0) {
-      active.lastValidLetter = letter;
-      emitPreview(letter);
-    }
+    if (!group || group.count <= 0) return;
+    showBubble(letter);
+    active.lastValidLetter = letter;
+    emitPreview(letter);
   };
 
   const finishPointer = (event: React.PointerEvent<HTMLElement>, cancelled: boolean) => {

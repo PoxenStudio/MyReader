@@ -107,8 +107,16 @@ async function ensureSummariesStoreHydrated(): Promise<void> {
   if (summariesHydration) return summariesHydration;
   const generation = summariesStoreGeneration;
   const task = (async () => {
-    const storedEntries = await safeGetAll<CachedBookSummary>('summaries');
-    if (generation !== summariesStoreGeneration) return;
+    let storedEntries: CachedBookSummary[];
+    try {
+      const result = await activePersistence.getAll<CachedBookSummary>('summaries');
+      // A failed scan must not mark the store hydrated, or batch reads would
+      // stay disabled for the rest of the session.
+      if (!Array.isArray(result) || generation !== summariesStoreGeneration) return;
+      storedEntries = result;
+    } catch {
+      return;
+    }
     for (const entry of storedEntries) {
       if (
         typeof entry !== 'object' ||
@@ -124,6 +132,8 @@ async function ensureSummariesStoreHydrated(): Promise<void> {
         await safeDelete('summaries', storedKey);
         continue;
       }
+      const existing = memorySummaries.get(storedKey);
+      if (existing && existing.fetchedAt > stored.fetchedAt) continue;
       memorySummaries.set(storedKey, stored);
     }
     summariesStoreHydrated = true;
@@ -437,8 +447,15 @@ function summaryCacheKey(host: string, scope: string, bookId: number): string {
   return buildKey(host, scope, `book:${bookId}`);
 }
 
-function resolveListScope(tab: BooklistTab, context: BooklistCacheContext): string | null {
-  if (tab === 'public') return 'public';
+function resolveListScope(
+  tab: BooklistTab,
+  context: BooklistCacheContext,
+  hasExplicitContext: boolean,
+): string | null {
+  // Public tab responses are viewer-filtered by the server (private books in
+  // a public list are hidden per reader), so they must be scoped by viewer
+  // rather than shared across accounts. Signed-out guests share `public`.
+  if (tab === 'public') return resolveSharedScope(context, hasExplicitContext);
   return context.userScope ?? null;
 }
 
@@ -608,7 +625,13 @@ function writeBooklistListMirror(entry: CachedBooklistList): void {
     }
     window.localStorage.setItem(mirrorKey, serialized);
   } catch {
-    // Quota / private-mode failures fall back to memory + IndexedDB.
+    // Quota / private-mode failures fall back to memory + IndexedDB. Drop any
+    // older mirror entry so it cannot shadow the fresher IndexedDB copy.
+    try {
+      window.localStorage.removeItem(listMirrorKey(entry.key));
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -626,8 +649,9 @@ export function peekBooklistListCache(
   context?: BooklistCacheContext,
 ): CachedBooklistList | null {
   try {
+    const hasExplicit = context !== undefined;
     const resolved = context ?? getBooklistCacheContext();
-    const scope = resolveListScope(tab, resolved);
+    const scope = resolveListScope(tab, resolved, hasExplicit);
     if (!scope) return null;
     const key = listCacheKey(resolved.host, scope, tab);
     const entry = memoryLists.get(key);
@@ -654,8 +678,9 @@ export async function readBooklistListCache(
   context?: BooklistCacheContext,
 ): Promise<CachedBooklistList | null> {
   try {
+    const hasExplicit = context !== undefined;
     const resolved = context ?? getBooklistCacheContext();
-    const scope = resolveListScope(tab, resolved);
+    const scope = resolveListScope(tab, resolved, hasExplicit);
     if (!scope) return null;
     const key = listCacheKey(resolved.host, scope, tab);
 
@@ -696,8 +721,9 @@ export async function writeBooklistListCache(
   context?: BooklistCacheContext,
 ): Promise<void> {
   try {
+    const hasExplicit = context !== undefined;
     const resolved = context ?? getBooklistCacheContext();
-    const scope = resolveListScope(tab, resolved);
+    const scope = resolveListScope(tab, resolved, hasExplicit);
     if (!scope) return;
     const key = listCacheKey(resolved.host, scope, tab);
     const entry: CachedBooklistList = {
