@@ -158,16 +158,16 @@ export function computeShelfMetrics(stageWidth: number, stageHeight: number): Sh
   const width = Math.max(1, stageWidth);
   const height = Math.max(1, stageHeight);
 
-  // Center cover: roughly a third of the stage width, clamped to a sane size
-  // and always leaving vertical room for the shelf + floor shadow.
-  let bookWidth = clamp(width * 0.36, 132, 236);
-  const maxWidthByHeight = (height * 0.72) / 1.46;
+  // Center cover: nearly half the stage width on phones, capped for large
+  // screens, and always leaving vertical room for the shelf + floor shadow.
+  let bookWidth = clamp(width * 0.48, 156, 320);
+  const maxWidthByHeight = (height * 0.78) / 1.46;
   if (maxWidthByHeight > 72) {
     bookWidth = Math.min(bookWidth, maxWidthByHeight);
   }
   bookWidth = Math.round(bookWidth);
   const bookHeight = Math.round(bookWidth * 1.46);
-  const thickness = Math.round(clamp(bookWidth * 0.055, 6, 16));
+  const thickness = Math.round(clamp(bookWidth * 0.055, 6, 20));
   const perspective = Math.round(clamp(width * 1.55, 760, 1800));
 
   const neighbor = layoutOffset(1, bookWidth, thickness, perspective);

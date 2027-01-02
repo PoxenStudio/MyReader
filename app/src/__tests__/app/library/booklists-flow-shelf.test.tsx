@@ -19,6 +19,7 @@ const sfxSpies = vi.hoisted(() => ({
   tick: vi.fn(),
   snap: vi.fn(),
   flip: vi.fn(),
+  fastFlip: vi.fn(),
   unlock: vi.fn(),
 }));
 vi.mock('@/services/booklistSfx', () => ({
@@ -30,6 +31,7 @@ vi.mock('@/services/booklistSfx', () => ({
     playTick: () => sfxSpies.tick(),
     playSnap: () => sfxSpies.snap(),
     playFlip: () => sfxSpies.flip(),
+    playFastFlip: () => sfxSpies.fastFlip(),
   },
 }));
 
@@ -225,7 +227,7 @@ describe('BookFlowShelf', () => {
 
     act(() => {
       stage.dispatchEvent(
-        new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 3, deltaMode: 1 }),
+        new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 6, deltaMode: 1 }),
       );
     });
     expect(activeChanges).toContain(1);
@@ -265,13 +267,13 @@ describe('BookFlowShelf', () => {
     flushFrame(16);
     for (let i = 0; i < 4; i++) {
       now += 30;
-      fireEvent.pointerMove(stage, { pointerId: 1, clientX: 500 - (i + 1) * 15, clientY: 300 });
+      fireEvent.pointerMove(stage, { pointerId: 1, clientX: 500 - (i + 1) * 40, clientY: 300 });
       flushFrame(16 + (i + 1) * 30);
     }
     expect(bookEl.style.transform).not.toContain('translate3d(0.00px, 0.00px, 0.00px)');
 
     now += 30;
-    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 440, clientY: 300 });
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 340, clientY: 300 });
     runFrames(100, 240);
 
     expect(activeChanges).toContain(1);
@@ -361,13 +363,248 @@ describe('BookFlowShelf', () => {
     fireEvent.pointerMove(stage, { pointerId: 1, clientX: 400, clientY: 300 });
     flushFrame(50);
     now = 1060;
-    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 300, clientY: 300 });
+    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 200, clientY: 300 });
     flushFrame(80);
     now = 1300; // held still for 240ms before releasing
-    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 300, clientY: 300 });
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 200, clientY: 300 });
     runFrames(100, 240);
 
-    // Position (~0.57) rounds to 1; stale velocity would have flung to 2.
+    // Position (~0.77) rounds to 1; stale velocity would have flung to 2.
     expect(activeChanges[activeChanges.length - 1]).toBe(1);
+  });
+
+  it('centers a side book and flips it only after the spring settles', () => {
+    const intents: Array<number | null> = [];
+    render(
+      <BookFlowShelf
+        books={books}
+        onActiveChange={(index) => activeChanges.push(index)}
+        onFlipIntent={(index) => intents.push(index)}
+        renderBack={renderBack}
+      />,
+    );
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+    const second = stage.querySelector('[data-book-index="1"]') as HTMLElement;
+
+    fireEvent.pointerDown(second, { pointerId: 1, clientX: 500, clientY: 300 });
+    fireEvent.pointerUp(second, { pointerId: 1, clientX: 500, clientY: 300 });
+
+    expect(intents).toEqual([1]);
+    expect(second.querySelector('.bookflow-flip')?.className).not.toContain('is-flipped');
+    flushFrame(16);
+    expect(second.querySelector('.bookflow-flip')?.className).not.toContain('is-flipped');
+
+    runFrames(40, 240);
+    expect(activeChanges[activeChanges.length - 1]).toBe(1);
+    expect(second.querySelector('.bookflow-flip')?.className).toContain('is-flipped');
+    expect(sfxSpies.flip).toHaveBeenCalledTimes(1);
+    expect(intents[intents.length - 1]).toBeNull();
+  });
+
+  it('only flips the final target when another side book is tapped mid-flight', () => {
+    renderShelf();
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+    const second = stage.querySelector('[data-book-index="1"]') as HTMLElement;
+    const third = stage.querySelector('[data-book-index="2"]') as HTMLElement;
+
+    fireEvent.pointerDown(second, { pointerId: 1, clientX: 500, clientY: 300 });
+    fireEvent.pointerUp(second, { pointerId: 1, clientX: 500, clientY: 300 });
+    flushFrame(16);
+    flushFrame(32);
+
+    fireEvent.pointerDown(third, { pointerId: 1, clientX: 500, clientY: 300 });
+    fireEvent.pointerUp(third, { pointerId: 1, clientX: 500, clientY: 300 });
+    runFrames(60, 240);
+
+    expect(activeChanges[activeChanges.length - 1]).toBe(2);
+    expect(third.querySelector('.bookflow-flip')?.className).toContain('is-flipped');
+    expect(second.querySelector('.bookflow-flip')?.className).not.toContain('is-flipped');
+    expect(sfxSpies.flip).toHaveBeenCalledTimes(1);
+  });
+
+  it('flips immediately when reduced motion is preferred', () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) =>
+        ({
+          matches: query.includes('prefers-reduced-motion'),
+          media: query,
+          onchange: null,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          addListener: () => {},
+          removeListener: () => {},
+          dispatchEvent: () => false,
+        }) as MediaQueryList,
+    );
+    renderShelf();
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+    const second = stage.querySelector('[data-book-index="1"]') as HTMLElement;
+
+    fireEvent.pointerDown(second, { pointerId: 1, clientX: 500, clientY: 300 });
+    fireEvent.pointerUp(second, { pointerId: 1, clientX: 500, clientY: 300 });
+
+    expect(activeChanges[activeChanges.length - 1]).toBe(1);
+    expect(second.querySelector('.bookflow-flip')?.className).toContain('is-flipped');
+    expect(sfxSpies.flip).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a pending flip when a drag starts before arrival', () => {
+    renderShelf();
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+    const second = stage.querySelector('[data-book-index="1"]') as HTMLElement;
+
+    fireEvent.pointerDown(second, { pointerId: 1, clientX: 500, clientY: 300 });
+    fireEvent.pointerUp(second, { pointerId: 1, clientX: 500, clientY: 300 });
+    flushFrame(16);
+
+    now = 1200;
+    fireEvent.pointerDown(stage, { pointerId: 2, clientX: 500, clientY: 300 });
+    now += 20;
+    fireEvent.pointerMove(stage, { pointerId: 2, clientX: 450, clientY: 300 });
+    flushFrame(50);
+    now += 20;
+    fireEvent.pointerUp(stage, { pointerId: 2, clientX: 440, clientY: 300 });
+    runFrames(100, 240);
+
+    expect(document.querySelector('.bookflow-flip.is-flipped')).toBeNull();
+    expect(sfxSpies.flip).not.toHaveBeenCalled();
+  });
+
+  it('cancels a pending flip on a blank stage tap without stopping navigation', () => {
+    renderShelf();
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+    const second = stage.querySelector('[data-book-index="1"]') as HTMLElement;
+
+    fireEvent.pointerDown(second, { pointerId: 1, clientX: 500, clientY: 300 });
+    fireEvent.pointerUp(second, { pointerId: 1, clientX: 500, clientY: 300 });
+    flushFrame(16);
+
+    fireEvent.pointerDown(stage, { pointerId: 2, clientX: 40, clientY: 40 });
+    fireEvent.pointerUp(stage, { pointerId: 2, clientX: 40, clientY: 40 });
+    runFrames(40, 240);
+
+    expect(activeChanges[activeChanges.length - 1]).toBe(1);
+    expect(document.querySelector('.bookflow-flip.is-flipped')).toBeNull();
+    expect(sfxSpies.flip).not.toHaveBeenCalled();
+  });
+
+  it('cancels a pending flip when the wheel takes over', () => {
+    renderShelf();
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+    const second = stage.querySelector('[data-book-index="1"]') as HTMLElement;
+
+    fireEvent.pointerDown(second, { pointerId: 1, clientX: 500, clientY: 300 });
+    fireEvent.pointerUp(second, { pointerId: 1, clientX: 500, clientY: 300 });
+    flushFrame(16);
+
+    act(() => {
+      stage.dispatchEvent(
+        new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100 }),
+      );
+    });
+    runFrames(40, 240);
+
+    expect(document.querySelector('.bookflow-flip.is-flipped')).toBeNull();
+    expect(sfxSpies.flip).not.toHaveBeenCalled();
+  });
+
+  it('fast-jumps far destinations without ticks and flips on arrival', () => {
+    const many: MyBooksBooklistCover[] = Array.from({ length: 30 }, (_, index) => ({
+      book_id: index + 1,
+      title: `Book ${index + 1}`,
+      img: `/get/cover/${index + 1}.jpg`,
+      thumb: '',
+      href: `/book/${index + 1}`,
+    }));
+    const ref = { current: null as BookFlowShelfHandle | null };
+    render(
+      <BookFlowShelf
+        ref={ref}
+        books={many}
+        onActiveChange={(index) => activeChanges.push(index)}
+        renderBack={renderBack}
+      />,
+    );
+
+    act(() => {
+      ref.current?.jumpTo(20, { flipOnArrive: true });
+    });
+
+    expect(activeChanges).toEqual([20]);
+    expect(sfxSpies.tick).not.toHaveBeenCalled();
+    expect(sfxSpies.fastFlip).toHaveBeenCalledTimes(1);
+    expect(sfxSpies.flip).toHaveBeenCalledTimes(1);
+    const target = document.querySelector('[data-book-index="20"]');
+    expect(target?.querySelector('.bookflow-flip')?.className).toContain('is-flipped');
+    expect(ref.current?.getActiveIndex()).toBe(20);
+  });
+
+  it('keeps the landing feedback for index jumps under reduced motion', () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) =>
+        ({
+          matches: query.includes('prefers-reduced-motion'),
+          media: query,
+          onchange: null,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          addListener: () => {},
+          removeListener: () => {},
+          dispatchEvent: () => false,
+        }) as MediaQueryList,
+    );
+    const ref = { current: null as BookFlowShelfHandle | null };
+    renderShelf(ref);
+
+    act(() => {
+      ref.current?.jumpTo(1, { feedback: true });
+    });
+    expect(activeChanges[activeChanges.length - 1]).toBe(1);
+    expect(sfxSpies.fastFlip).toHaveBeenCalledTimes(1);
+  });
+
+  it('remaps a pending flip when the books array reorders', () => {
+    const reordered: MyBooksBooklistCover[] = [
+      { book_id: 9, title: 'Nine', img: '', thumb: '', href: '' },
+      ...books,
+    ];
+    const ref = { current: null as BookFlowShelfHandle | null };
+    const view = render(
+      <BookFlowShelf
+        ref={ref}
+        books={books}
+        onActiveChange={(index) => activeChanges.push(index)}
+        renderBack={renderBack}
+      />,
+    );
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+    const second = stage.querySelector('[data-book-index="1"]') as HTMLElement;
+    fireEvent.pointerDown(second, { pointerId: 1, clientX: 500, clientY: 300 });
+    fireEvent.pointerUp(second, { pointerId: 1, clientX: 500, clientY: 300 });
+
+    view.rerender(
+      <BookFlowShelf
+        ref={ref}
+        books={reordered}
+        onActiveChange={(index) => activeChanges.push(index)}
+        renderBack={renderBack}
+      />,
+    );
+    runFrames(40, 240);
+
+    const moved = document.querySelector('[data-book-index="2"]');
+    expect(moved?.querySelector('.bookflow-flip')?.className).toContain('is-flipped');
+  });
+
+  it('springs to nearby destinations when jumping by index', () => {
+    const ref = { current: null as BookFlowShelfHandle | null };
+    renderShelf(ref);
+
+    act(() => {
+      ref.current?.jumpTo(2);
+    });
+    expect(sfxSpies.fastFlip).not.toHaveBeenCalled();
+    runFrames();
+    expect(ref.current?.getActiveIndex()).toBe(2);
   });
 });

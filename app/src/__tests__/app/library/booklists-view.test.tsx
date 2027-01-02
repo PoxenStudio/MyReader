@@ -78,6 +78,7 @@ const sfxState = vi.hoisted(() => ({
   playTick: vi.fn(),
   playSnap: vi.fn(),
   playFlip: vi.fn(),
+  playFastFlip: vi.fn(),
 }));
 vi.mock('@/services/booklistSfx', () => ({
   booklistSfx: {
@@ -95,6 +96,7 @@ vi.mock('@/services/booklistSfx', () => ({
     playTick: (...args: unknown[]) => sfxState.playTick(...args),
     playSnap: () => sfxState.playSnap(),
     playFlip: () => sfxState.playFlip(),
+    playFastFlip: () => sfxState.playFastFlip(),
   },
 }));
 
@@ -116,6 +118,7 @@ vi.mock('@/hooks/useResolvedCoverUrl', () => ({
 }));
 
 import BooklistsView from '@/app/library/components/booklists/BooklistsView';
+import { clearBooklistMemoryCache } from '@/services/booklistCache';
 
 const coverBook = (id: number, title: string) => ({
   book_id: id,
@@ -179,6 +182,8 @@ const renderView = () => render(<BooklistsView handleBookDownload={handleBookDow
 describe('BooklistsView', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearBooklistMemoryCache();
+    localStorage.clear();
     navState.params = new URLSearchParams();
     authState.status = 'logged_in';
     viewState.isEink = false;
@@ -230,7 +235,7 @@ describe('BooklistsView', () => {
     expect(publicSpy).toHaveBeenCalledWith(1, 20);
   });
 
-  it('reloads the public tab after logging out while public is selected', async () => {
+  it('keeps the cached public tab after logging out while public is selected', async () => {
     const view = renderView();
     expect(await screen.findByText('My Shelf')).toBeTruthy();
     fireEvent.click(screen.getByText('Public'));
@@ -240,8 +245,10 @@ describe('BooklistsView', () => {
     authState.status = 'logged_out';
     view.rerender(<BooklistsView handleBookDownload={handleBookDownload} />);
 
-    await waitFor(() => expect(publicSpy).toHaveBeenCalledTimes(2));
+    // Public lists are retained across account changes (per host), so the
+    // cached tab renders immediately without a second request.
     expect(await screen.findByText('Public Shelf')).toBeTruthy();
+    expect(publicSpy).toHaveBeenCalledTimes(1);
   });
 
   it('shows a module-disabled message with a retry button', async () => {
@@ -332,5 +339,8 @@ describe('BooklistsView', () => {
 
     expect(await screen.findByText('Dune')).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Book Flow Shelf' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Alphabet index' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Search books' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'A–Z' })).toBeNull();
   });
 });

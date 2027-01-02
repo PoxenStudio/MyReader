@@ -55,6 +55,7 @@ class BooklistSfx {
   private decodePromise: Promise<void> | null = null;
   private samplesSettled = false;
   private pendingFlipAt: number | null = null;
+  private pendingFastAt: number | null = null;
   private pendingSnapAt: number | null = null;
   private resumeRequested = false;
   private settings: BooklistSfxSettings = readStoredSettings();
@@ -154,6 +155,20 @@ class BooklistSfx {
     this.playFastTick(output.ctx, output.master, buffer, intensity);
   }
 
+  /** One quick page riffle for long direct jumps (instead of a tick storm). */
+  playFastFlip(): void {
+    const output = this.getOutput();
+    if (!output) return;
+    const buffer = this.sampleBuffers.fast;
+    if (buffer) {
+      this.playFastRiffle(output.ctx, output.master, buffer);
+      return;
+    }
+    if (this.samplesSettled) return;
+    this.pendingFastAt = Date.now();
+    void this.ensureBuffers();
+  }
+
   /** Soft paper settle when the shelf comes to rest on a book. */
   playSnap(): void {
     const output = this.getOutput();
@@ -228,19 +243,28 @@ class BooklistSfx {
     const now = Date.now();
     const flipAt = this.pendingFlipAt;
     this.pendingFlipAt = null;
+    const fastAt = this.pendingFastAt;
+    this.pendingFastAt = null;
     const snapAt = this.pendingSnapAt;
     this.pendingSnapAt = null;
     const output = this.getOutput();
     if (!output) return;
-    let playedFlip = false;
+    let played = false;
     if (flipAt !== null && now - flipAt <= PENDING_PLAY_MAX_MS) {
       const buffer = this.sampleBuffers.slow;
       if (buffer) {
         this.playSlowFlip(output.ctx, output.master, buffer);
-        playedFlip = true;
+        played = true;
       }
     }
-    if (!playedFlip && snapAt !== null && now - snapAt <= PENDING_PLAY_MAX_MS) {
+    if (!played && fastAt !== null && now - fastAt <= PENDING_PLAY_MAX_MS) {
+      const buffer = this.sampleBuffers.fast;
+      if (buffer) {
+        this.playFastRiffle(output.ctx, output.master, buffer);
+        played = true;
+      }
+    }
+    if (!played && snapAt !== null && now - snapAt <= PENDING_PLAY_MAX_MS) {
       const buffer = this.sampleBuffers.slow ?? this.sampleBuffers.fast;
       if (buffer) this.playSettle(output.ctx, output.master, buffer);
     }
@@ -283,6 +307,24 @@ class BooklistSfx {
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(level, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + slice / rate);
+    source.connect(gain);
+    gain.connect(master);
+    source.start(now, offset, slice);
+  }
+
+  private playFastRiffle(ctx: AudioContext, master: GainNode, buffer: AudioBuffer): void {
+    const now = ctx.currentTime;
+    const slice = 0.26;
+    const maxOffset = Math.max(0, buffer.duration - slice - 0.02);
+    const offset = Math.random() * maxOffset;
+    const rate = 1.08 + Math.random() * 0.08;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.7, now + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + slice / rate);
     source.connect(gain);
     gain.connect(master);

@@ -32,12 +32,30 @@ import {
   type ShelfMetrics,
 } from './flowShelfMath';
 
+export interface BookFlowShelfGoToOptions {
+  /** Open the target book's back face once the shelf has settled on it. */
+  flipOnArrive?: boolean;
+  /** Skip intermediate positions (no spring travel, ticks or prefetch storm). */
+  fast?: boolean;
+  /** Suppress sounds/haptics (used while scrubbing the alphabet index). */
+  silent?: boolean;
+  /** Play a landing sound/haptic even when the shelf is already on the target. */
+  feedback?: boolean;
+}
+
 export interface BookFlowShelfHandle {
-  goTo: (index: number) => void;
+  goTo: (index: number, options?: BookFlowShelfGoToOptions) => void;
+  /** Index-bar style jump: spring for nearby books, direct landing for long jumps. */
+  jumpTo: (
+    index: number,
+    options?: Pick<BookFlowShelfGoToOptions, 'flipOnArrive' | 'feedback'>,
+  ) => void;
   next: () => void;
   prev: () => void;
   toggleFlip: () => void;
   getActiveIndex: () => number;
+  /** Move keyboard focus back to the shelf stage. */
+  focus: () => void;
 }
 
 export interface ShelfBackRenderOptions {
@@ -52,6 +70,9 @@ export interface BookFlowShelfProps {
   books: MyBooksBooklistCover[];
   initialIndex?: number;
   onActiveChange?: (index: number) => void;
+  /** Fires as soon as a tap/search asks to open a book N stops away (index) or
+   * when that intent is dropped (null), so metadata prefetch can start early. */
+  onFlipIntent?: (index: number | null) => void;
   renderBack: (
     book: MyBooksBooklistCover,
     index: number,
@@ -88,8 +109,10 @@ const DRAG_THRESHOLD_PX = 6;
 const TAP_MAX_MS = 500;
 const WHEEL_SNAP_MS = 140;
 const DRAG_VELOCITY_IDLE_MS = 80;
-const COMPACT_BOOK_WIDTH = 175;
+const COMPACT_BOOK_WIDTH = 160;
 const WHEEL_LINE_PX = 40;
+/** Jumps farther than this land directly instead of springing across. */
+const FAST_JUMP_DISTANCE = 3;
 
 const prefersReducedMotion = (): boolean => {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -97,7 +120,7 @@ const prefersReducedMotion = (): boolean => {
 };
 
 const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
-  ({ books, initialIndex = 0, onActiveChange, renderBack, className }, ref) => {
+  ({ books, initialIndex = 0, onActiveChange, onFlipIntent, renderBack, className }, ref) => {
     const _ = useTranslation();
     const { appService } = useEnv();
     const hapticsAvailableRef = useRef(!!appService?.hasHaptics);
@@ -120,7 +143,9 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
     const rangeRef = useRef<[number, number]>(range);
     const activeRef = useRef(startIndex);
     const flippedIdRef = useRef<number | null>(null);
+    const pendingFlipRef = useRef<{ index: number; bookId: number } | null>(null);
     const onActiveChangeRef = useRef(onActiveChange);
+    const onFlipIntentRef = useRef(onFlipIntent);
     const bookElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
     const bookRefCallbacksRef = useRef<Map<number, (el: HTMLDivElement | null) => void>>(new Map());
     const lastStyleRef = useRef<
@@ -154,6 +179,7 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
     countRef.current = books.length;
     rangeRef.current = range;
     onActiveChangeRef.current = onActiveChange;
+    onFlipIntentRef.current = onFlipIntent;
 
     const triggerHaptic = useCallback(() => {
       if (!hapticsAvailableRef.current || typeof navigator === 'undefined') return;
@@ -184,6 +210,41 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
       flippedIdRef.current = null;
       setFlippedId(null);
     }, []);
+
+    const clearPendingFlip = useCallback(() => {
+      if (pendingFlipRef.current === null) return;
+      pendingFlipRef.current = null;
+      onFlipIntentRef.current?.(null);
+    }, []);
+
+    const armPendingFlip = useCallback((index: number) => {
+      const book = booksRef.current[index];
+      if (!book) return;
+      pendingFlipRef.current = { index, bookId: book.book_id };
+      onFlipIntentRef.current?.(index);
+    }, []);
+
+    const applyFlipped = useCallback(
+      (bookId: number | null, options?: { silent?: boolean; haptic?: boolean }) => {
+        if (flippedIdRef.current === bookId) return;
+        flippedIdRef.current = bookId;
+        setFlippedId(bookId);
+        if (options?.silent) return;
+        booklistSfx.unlock();
+        booklistSfx.playFlip();
+        if (options?.haptic !== false) triggerHaptic();
+      },
+      [triggerHaptic],
+    );
+
+    const openBookFlip = useCallback(
+      (index: number, options?: { silent?: boolean; haptic?: boolean }) => {
+        const book = booksRef.current[index];
+        if (!book) return;
+        applyFlipped(book.book_id, options);
+      },
+      [applyFlipped],
+    );
 
     const applyPosition = useCallback((position: number) => {
       const metricsNow = metricsRef.current;
@@ -247,9 +308,13 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
     const applyPositionRef = useRef(applyPosition);
     const syncActiveRef = useRef(syncActive);
     const clearFlippedRef = useRef(clearFlipped);
+    const clearPendingFlipRef = useRef(clearPendingFlip);
+    const openBookFlipRef = useRef(openBookFlip);
     applyPositionRef.current = applyPosition;
     syncActiveRef.current = syncActive;
     clearFlippedRef.current = clearFlipped;
+    clearPendingFlipRef.current = clearPendingFlip;
+    openBookFlipRef.current = openBookFlip;
 
     // rAF driver: spring physics while settling, direct pointer mapping while dragging.
     useEffect(() => {
@@ -295,6 +360,17 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
             motion.snapAnnounced = true;
             booklistSfx.playSnap();
             triggerHaptic();
+          }
+          const pending = pendingFlipRef.current;
+          if (pending !== null && pending.index === motion.target) {
+            const pendingBook = booksRef.current[pending.index];
+            if (pendingBook && pendingBook.book_id === pending.bookId) {
+              pendingFlipRef.current = null;
+              onFlipIntentRef.current?.(null);
+              openBookFlipRef.current(pending.index);
+            } else {
+              clearPendingFlipRef.current();
+            }
           }
           return;
         }
@@ -392,6 +468,7 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
         motion.target = next;
         motion.snapAnnounced = false;
         motion.lastFrameTime = null;
+        clearPendingFlipRef.current();
         if (flippedIdRef.current !== null) {
           clearFlippedRef.current();
           booklistSfx.playFlip();
@@ -453,6 +530,7 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
         activeRef.current = 0;
         setActiveIndex(0);
         clearFlippedRef.current();
+        clearPendingFlipRef.current();
         if (rangeRef.current[0] !== 0 || rangeRef.current[1] !== -1) {
           rangeRef.current = [0, -1];
           setRange([0, -1]);
@@ -479,6 +557,23 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
       applyPositionRef.current(motion.position);
     }, [books.length]);
 
+    // A reorder/replacement can move the book we promised to open; follow the
+    // same book to its new index instead of dropping the pending flip.
+    useEffect(() => {
+      const pending = pendingFlipRef.current;
+      if (!pending) return;
+      const sameSlot = books[pending.index];
+      if (sameSlot && sameSlot.book_id === pending.bookId) return;
+      const movedIndex = books.findIndex((book) => book.book_id === pending.bookId);
+      if (movedIndex >= 0) {
+        const motion = motionRef.current;
+        if (motion.target === pending.index) motion.target = movedIndex;
+        pendingFlipRef.current = { index: movedIndex, bookId: pending.bookId };
+      } else {
+        clearPendingFlipRef.current();
+      }
+    }, [books]);
+
     const setBookEl = useCallback((bookId: number, el: HTMLDivElement | null) => {
       if (el) {
         bookElsRef.current.set(bookId, el);
@@ -503,7 +598,7 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
     );
 
     const goToInternal = useCallback(
-      (index: number, options?: { silent?: boolean }) => {
+      (index: number, options?: BookFlowShelfGoToOptions) => {
         const count = countRef.current;
         if (count <= 0) return;
         const motion = motionRef.current;
@@ -512,6 +607,8 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
         motion.dragging = false;
         motion.pointerActive = false;
         motion.pointerId = null;
+        // A new navigation supersedes any earlier "flip when you arrive".
+        clearPendingFlip();
         const alreadyThere =
           Math.abs(motion.position - target) < 0.0005 &&
           Math.abs(motion.velocity) < 0.02 &&
@@ -519,7 +616,45 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
         if (!alreadyThere) {
           clearFlippedRef.current();
         }
-        if (alreadyThere) return;
+        if (alreadyThere) {
+          if (options?.flipOnArrive) {
+            onFlipIntentRef.current?.(target);
+            onFlipIntentRef.current?.(null);
+            openBookFlip(target);
+          } else if (options?.feedback && !options.silent) {
+            booklistSfx.playFastFlip();
+            triggerHaptic();
+          }
+          return;
+        }
+        if (options?.fast) {
+          if (rafRef.current !== null) {
+            window.cancelAnimationFrame(rafRef.current);
+            rafRef.current = null;
+          }
+          motion.position = target;
+          motion.velocity = 0;
+          motion.target = target;
+          motion.snapAnnounced = true;
+          motion.lastFrameTime = null;
+          syncActiveRef.current(target, { silent: true });
+          applyPositionRef.current(target);
+          if (!options.silent) {
+            booklistSfx.playFastFlip();
+            triggerHaptic();
+          }
+          if (options.flipOnArrive) {
+            onFlipIntentRef.current?.(target);
+            onFlipIntentRef.current?.(null);
+            // Keep the slow cover-flip sound audible (the fast riffle already
+            // played above); skip the duplicate haptic pulse.
+            openBookFlip(target, { silent: options.silent, haptic: false });
+          }
+          return;
+        }
+        if (options?.flipOnArrive) {
+          armPendingFlip(target);
+        }
         if (prefersReducedMotion()) {
           motion.position = target;
           motion.velocity = 0;
@@ -527,6 +662,13 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
           motion.snapAnnounced = true;
           syncActiveRef.current(target, { silent: options?.silent });
           applyPositionRef.current(target);
+          if (options?.flipOnArrive) {
+            clearPendingFlip();
+            openBookFlip(target, { silent: options?.silent });
+          } else if (options?.feedback && !options?.silent) {
+            booklistSfx.playFastFlip();
+            triggerHaptic();
+          }
           return;
         }
         motion.target = target;
@@ -534,7 +676,14 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
         motion.lastFrameTime = null;
         scheduleFrame();
       },
-      [clearWheelTimer, scheduleFrame],
+      [
+        armPendingFlip,
+        clearPendingFlip,
+        clearWheelTimer,
+        openBookFlip,
+        scheduleFrame,
+        triggerHaptic,
+      ],
     );
 
     const toggleFlipInternal = useCallback(() => {
@@ -546,18 +695,25 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
       if (Math.abs(motion.position - index) > 0.08) return;
       const book = booksRef.current[index];
       if (!book) return;
-      booklistSfx.unlock();
       const next = flippedIdRef.current === book.book_id ? null : book.book_id;
-      flippedIdRef.current = next;
-      setFlippedId(next);
-      booklistSfx.playFlip();
-      triggerHaptic();
-    }, [triggerHaptic]);
+      if (next === null) clearPendingFlip();
+      applyFlipped(next);
+    }, [applyFlipped, clearPendingFlip]);
 
     useImperativeHandle(
       ref,
       () => ({
-        goTo: (index: number) => goToInternal(index),
+        goTo: (index: number, options?: BookFlowShelfGoToOptions) => goToInternal(index, options),
+        jumpTo: (
+          index: number,
+          options?: Pick<BookFlowShelfGoToOptions, 'flipOnArrive' | 'feedback'>,
+        ) => {
+          const count = countRef.current;
+          if (count <= 0) return;
+          const target = clamp(Math.round(index), 0, count - 1);
+          const fast = Math.abs(target - motionRef.current.position) > FAST_JUMP_DISTANCE;
+          goToInternal(target, { ...options, fast });
+        },
         next: () => {
           const count = countRef.current;
           if (count <= 0) return;
@@ -578,6 +734,13 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
         },
         toggleFlip: toggleFlipInternal,
         getActiveIndex: () => nearestIndex(motionRef.current.position, countRef.current),
+        focus: () => {
+          try {
+            stageRef.current?.focus({ preventScroll: true });
+          } catch {
+            stageRef.current?.focus();
+          }
+        },
       }),
       [goToInternal, toggleFlipInternal],
     );
@@ -637,6 +800,7 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
         motion.dragLastTime = now;
         motion.dragVelocity = 0;
         motion.velocity = 0;
+        clearPendingFlipRef.current();
         clearFlippedRef.current();
         scheduleFrame();
         return;
@@ -673,9 +837,13 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
         if (wasTap) {
           const index = motion.downBookIndex;
           const active = nearestIndex(motion.position, count);
-          if (index !== null && index !== active) {
-            goToInternal(index);
-          } else if (index === active && isSettled(motion.position, active, motion.velocity)) {
+          if (index === null) {
+            // A tap on empty stage cancels any pending flip but leaves an
+            // in-flight navigation alone.
+            clearPendingFlipRef.current();
+          } else if (index !== active) {
+            goToInternal(index, { flipOnArrive: true });
+          } else if (isSettled(motion.position, active, motion.velocity)) {
             toggleFlipInternal();
           }
         }
@@ -719,9 +887,10 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
       } else if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         toggleFlipInternal();
-      } else if (event.key === 'Escape' && flippedIdRef.current !== null) {
+      } else if (event.key === 'Escape') {
         event.preventDefault();
-        clearFlipped();
+        clearPendingFlipRef.current();
+        if (flippedIdRef.current !== null) clearFlipped();
       }
     };
 

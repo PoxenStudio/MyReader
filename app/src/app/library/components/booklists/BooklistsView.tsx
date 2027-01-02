@@ -16,6 +16,15 @@ import {
   getMyBooklistsPublic,
   type MyBooksBooklist,
 } from '@/services/mybooksService';
+import {
+  BOOKLIST_LIST_TTL_MS,
+  clearBooklistMemoryCache,
+  isBooklistListCacheFresh,
+  peekBooklistListCache,
+  readBooklistListCache,
+  writeBooklistListCache,
+  type CachedBooklistList,
+} from '@/services/booklistCache';
 import BooklistCard from './BooklistCard';
 import BooklistDetail from './BooklistDetail';
 import { getBooklistErrorKey } from './booklistErrors';
@@ -31,7 +40,10 @@ interface TabState {
   loaded: boolean;
   loading: boolean;
   loadingMore: boolean;
+  refreshing: boolean;
   error: string | null;
+  refreshError: string | null;
+  fetchedAt: number | null;
 }
 
 type TabsData = Record<BooklistTab, TabState>;
@@ -43,7 +55,10 @@ const createEmptyTab = (): TabState => ({
   loaded: false,
   loading: false,
   loadingMore: false,
+  refreshing: false,
   error: null,
+  refreshError: null,
+  fetchedAt: null,
 });
 
 const createInitialTabs = (): TabsData => ({
@@ -51,6 +66,31 @@ const createInitialTabs = (): TabsData => ({
   public: createEmptyTab(),
   liked: createEmptyTab(),
 });
+
+const ALL_TABS: BooklistTab[] = ['mine', 'public', 'liked'];
+
+/**
+ * Seed tab state synchronously from the session memory cache so remounts
+ * paint cached lists on the very first frame (no loading flash).
+ */
+const createSeededTabs = (includePrivate: boolean): TabsData => {
+  const tabs = createInitialTabs();
+  if (typeof window === 'undefined') return tabs;
+  for (const tab of ALL_TABS) {
+    if (tab !== 'public' && !includePrivate) continue;
+    const cached = peekBooklistListCache(tab);
+    if (!cached) continue;
+    const items = cached.booklists ?? [];
+    tabs[tab] = {
+      ...tabs[tab],
+      items,
+      total: cached.total ?? items.length,
+      loaded: true,
+      fetchedAt: cached.fetchedAt,
+    };
+  }
+  return tabs;
+};
 
 interface BooklistsViewProps {
   handleBookDownload: (
@@ -64,9 +104,10 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
   const _ = useTranslation();
   const searchParams = useSearchParams();
   const router = useAppRouter();
-  const { status } = useAuth();
+  const { status, host, user } = useAuth();
   const connectionStatus = useMyBooksConnectionStatus();
   const isLoggedIn = status === 'logged_in';
+  const authUserId = user?.id ?? null;
 
   const listParam = searchParams?.get('list');
   const selectedListId = useMemo(() => {
@@ -83,23 +124,64 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
         ? 'mine'
         : 'public';
 
-  const [tabsData, setTabsData] = useState<TabsData>(createInitialTabs);
+  const [tabsData, setTabsData] = useState<TabsData>(() => createSeededTabs(isLoggedIn));
   const tabsDataRef = useRef(tabsData);
   tabsDataRef.current = tabsData;
   const [resetNonce, setResetNonce] = useState(0);
   const requestSeqRef = useRef<Record<BooklistTab, number>>({ mine: 0, public: 0, liked: 0 });
+  const inflightRef = useRef<Record<BooklistTab, number>>({ mine: 0, public: 0, liked: 0 });
+  const hydrationEpochRef = useRef(0);
 
   const patchTab = useCallback((tab: BooklistTab, patch: Partial<TabState>) => {
     setTabsData((prev) => ({ ...prev, [tab]: { ...prev[tab], ...patch } }));
   }, []);
 
+  const applyCachedTab = useCallback(
+    (tab: BooklistTab, entry: CachedBooklistList) => {
+      const items = entry.booklists ?? [];
+      patchTab(tab, {
+        items,
+        total: entry.total ?? items.length,
+        page: 1,
+        loaded: true,
+        loading: false,
+        loadingMore: false,
+        refreshing: false,
+        error: null,
+        refreshError: null,
+        fetchedAt: entry.fetchedAt,
+      });
+    },
+    [patchTab],
+  );
+
   const loadTab = useCallback(
-    async (tab: BooklistTab, options?: { force?: boolean }) => {
+    async (tab: BooklistTab, options?: { force?: boolean; background?: boolean }) => {
       const current = tabsDataRef.current[tab];
-      if (current.loading) return;
-      if (current.loaded && !options?.force) return;
+      if (current.loading || current.refreshing) return;
+      if (inflightRef.current[tab] !== 0) return;
+      if (current.loaded && !options?.force && !options?.background) return;
       const seq = ++requestSeqRef.current[tab];
-      patchTab(tab, { loading: true, error: null });
+      inflightRef.current[tab] = seq;
+      const showRefreshing = options?.background === true || current.loaded;
+      patchTab(
+        tab,
+        showRefreshing
+          ? {
+              refreshing: true,
+              loading: false,
+              loadingMore: false,
+              error: null,
+              refreshError: null,
+            }
+          : {
+              loading: true,
+              loadingMore: false,
+              refreshing: false,
+              error: null,
+              refreshError: null,
+            },
+      );
       try {
         let items: MyBooksBooklist[];
         let total: number;
@@ -115,30 +197,100 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
           total = Math.max(page.total, items.length);
         }
         if (requestSeqRef.current[tab] !== seq) return;
-        patchTab(tab, { items, total, page: 1, loaded: true, loading: false, error: null });
+        patchTab(tab, {
+          items,
+          total,
+          page: 1,
+          loaded: true,
+          loading: false,
+          loadingMore: false,
+          refreshing: false,
+          error: null,
+          refreshError: null,
+          fetchedAt: Date.now(),
+        });
+        void writeBooklistListCache(tab, items, total);
       } catch (error) {
         if (requestSeqRef.current[tab] !== seq) return;
         console.error('Failed to load booklists:', error);
-        patchTab(tab, {
-          loading: false,
-          loaded: false,
-          error: getBooklistErrorKey(error, 'Failed to load booklists'),
-        });
+        const latest = tabsDataRef.current[tab];
+        if (showRefreshing || latest.loaded) {
+          patchTab(tab, {
+            loading: false,
+            loadingMore: false,
+            refreshing: false,
+            refreshError: getBooklistErrorKey(error, 'Unable to refresh booklists'),
+          });
+        } else {
+          patchTab(tab, {
+            loading: false,
+            loadingMore: false,
+            refreshing: false,
+            loaded: false,
+            error: getBooklistErrorKey(error, 'Failed to load booklists'),
+          });
+        }
+      } finally {
+        if (inflightRef.current[tab] === seq) inflightRef.current[tab] = 0;
       }
     },
     [patchTab],
   );
 
+  const hydrateCacheOnly = useCallback(
+    async (tab: BooklistTab) => {
+      const current = tabsDataRef.current[tab];
+      if (current.loaded || current.loading || current.refreshing) return;
+      const epoch = hydrationEpochRef.current;
+      const cached = await readBooklistListCache(tab);
+      if (epoch !== hydrationEpochRef.current) return;
+      const latest = tabsDataRef.current[tab];
+      if (latest.loaded || latest.loading || latest.refreshing) return;
+      if (cached) applyCachedTab(tab, cached);
+    },
+    [applyCachedTab],
+  );
+
+  const hydrateTab = useCallback(
+    async (tab: BooklistTab) => {
+      const current = tabsDataRef.current[tab];
+      if (current.loading || current.refreshing) return;
+      if (current.loaded) {
+        const fetchedAt = current.fetchedAt;
+        if (fetchedAt !== null && Date.now() - fetchedAt < BOOKLIST_LIST_TTL_MS) return;
+        void loadTab(tab, { force: true, background: true });
+        return;
+      }
+      const epoch = hydrationEpochRef.current;
+      const cached = await readBooklistListCache(tab);
+      if (epoch !== hydrationEpochRef.current) return;
+      const latest = tabsDataRef.current[tab];
+      if (latest.loaded || latest.loading || latest.refreshing) return;
+      if (cached) {
+        applyCachedTab(tab, cached);
+        if (!isBooklistListCacheFresh(cached)) {
+          void loadTab(tab, { force: true, background: true });
+        }
+        return;
+      }
+      void loadTab(tab);
+    },
+    [applyCachedTab, loadTab],
+  );
+
   const loadMorePublic = useCallback(async () => {
     const current = tabsDataRef.current.public;
-    if (current.loading || current.loadingMore) return;
+    if (current.loading || current.loadingMore || current.refreshing) return;
     if (current.items.length >= current.total) return;
     const seq = requestSeqRef.current.public;
     const nextPage = current.page + 1;
     patchTab('public', { loadingMore: true });
     try {
       const page = await getMyBooklistsPublic(nextPage, PUBLIC_PAGE_SIZE);
-      if (requestSeqRef.current.public !== seq) return;
+      if (requestSeqRef.current.public !== seq) {
+        if (tabsDataRef.current.public.loadingMore) patchTab('public', { loadingMore: false });
+        return;
+      }
       const prev = tabsDataRef.current.public;
       const seen = new Set(prev.items.map((item) => item.id));
       const fresh = page.booklists.filter((item) => !seen.has(item.id));
@@ -152,9 +304,14 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
         total,
         page: nextPage,
         loadingMore: false,
+        fetchedAt: Date.now(),
       });
+      void writeBooklistListCache('public', merged, total);
     } catch (error) {
-      if (requestSeqRef.current.public !== seq) return;
+      if (requestSeqRef.current.public !== seq) {
+        if (tabsDataRef.current.public.loadingMore) patchTab('public', { loadingMore: false });
+        return;
+      }
       console.error('Failed to load more booklists:', error);
       patchTab('public', { loadingMore: false });
       eventDispatcher.dispatch('toast', {
@@ -165,25 +322,45 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
     }
   }, [_, patchTab]);
 
+  // Hydrate the active tab (from cache or network) and warm only the cached
+  // state of the other tabs so switching tabs later is instant and offline-safe.
   useEffect(() => {
-    if (!tabsDataRef.current[activeTab].loaded) {
-      void loadTab(activeTab);
+    void hydrateTab(activeTab);
+    for (const tab of ALL_TABS) {
+      if (tab === activeTab) continue;
+      if (tab !== 'public' && !isLoggedIn) continue;
+      void hydrateCacheOnly(tab);
     }
-  }, [activeTab, loadTab, resetNonce]);
+  }, [activeTab, hydrateCacheOnly, hydrateTab, isLoggedIn, resetNonce]);
 
-  // A login/logout changes which booklists are visible; drop cached tabs.
-  // Bumping `resetNonce` re-runs the load effect after the reset state has
-  // committed, including when the active tab itself did not change.
-  const prevStatusRef = useRef(status);
+  // A login/logout or host switch changes which booklists are visible; drop
+  // private tabs and restart hydration. Public tabs survive account changes
+  // (per host) and are cleared when the host changes.
+  const prevAuthRef = useRef({ status, host, userId: authUserId });
   useEffect(() => {
-    if (prevStatusRef.current === status) return;
-    prevStatusRef.current = status;
+    const prev = prevAuthRef.current;
+    if (prev.status === status && prev.host === host && prev.userId === authUserId) return;
+    const hostChanged = prev.host !== host;
+    prevAuthRef.current = { status, host, userId: authUserId };
+    hydrationEpochRef.current += 1;
     requestSeqRef.current.mine += 1;
     requestSeqRef.current.public += 1;
     requestSeqRef.current.liked += 1;
-    setTabsData(createInitialTabs());
+    inflightRef.current = { mine: 0, public: 0, liked: 0 };
+    clearBooklistMemoryCache({ keepPublic: !hostChanged });
+    setTabsData(createSeededTabs(status === 'logged_in'));
     setResetNonce((nonce) => nonce + 1);
-  }, [status]);
+  }, [authUserId, host, status]);
+
+  useEffect(() => {
+    return () => {
+      hydrationEpochRef.current += 1;
+      requestSeqRef.current.mine += 1;
+      requestSeqRef.current.public += 1;
+      requestSeqRef.current.liked += 1;
+      inflightRef.current = { mine: 0, public: 0, liked: 0 };
+    };
+  }, []);
 
   const buildLibraryUrl = useCallback(
     (nextListId: number | null) => {
@@ -214,7 +391,7 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
   if (selectedListId !== null) {
     return (
       <BooklistDetail
-        key={selectedListId}
+        key={`${selectedListId}:${status}:${host ?? ''}:${authUserId ?? ''}`}
         booklistId={selectedListId}
         onBack={backToList}
         handleBookDownload={handleBookDownload}
@@ -234,7 +411,11 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
   const data = tabsData[activeTab];
   const isLoading = data.loading || (!data.loaded && !data.error);
   const showLoadMore =
-    activeTab === 'public' && !isLoading && !data.error && data.items.length < data.total;
+    activeTab === 'public' &&
+    !isLoading &&
+    !data.refreshing &&
+    !data.error &&
+    data.items.length < data.total;
 
   const renderTabContent = () => {
     if (isLoading) {
@@ -279,6 +460,24 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
     }
     return (
       <>
+        {data.refreshing ? (
+          <div className='text-base-content/60 mb-2 flex items-center gap-1.5 text-xs'>
+            <span className='loading loading-spinner loading-xs' aria-hidden />
+            {_('Syncing…')}
+          </div>
+        ) : null}
+        {data.refreshError ? (
+          <div className='text-warning mb-2 flex flex-wrap items-center gap-2 text-xs'>
+            <span>{_(data.refreshError)}</span>
+            <button
+              type='button'
+              className='link link-hover font-medium'
+              onClick={() => void loadTab(activeTab, { force: true })}
+            >
+              {_('Retry')}
+            </button>
+          </div>
+        ) : null}
         <div className='grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3'>
           {data.items.map((booklist) => (
             <BooklistCard key={booklist.id} booklist={booklist} onOpen={openBooklist} />

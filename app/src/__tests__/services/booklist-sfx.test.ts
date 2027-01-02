@@ -277,6 +277,41 @@ describe('booklistSfx', () => {
     }
   });
 
+  it('plays one fast riffle for long jumps, even when queued before decode finishes', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => ({
+      ok: true,
+      arrayBuffer: async () => new ArrayBuffer(String(input).includes('slow') ? 100 : 200),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const instances: FakeAudioContext[] = [];
+    class Ctor extends FakeAudioContext {
+      constructor() {
+        super();
+        instances.push(this);
+      }
+    }
+    const win = window as unknown as { AudioContext?: unknown };
+    const previous = win.AudioContext;
+    win.AudioContext = Ctor;
+    try {
+      const sfx = await importFresh();
+      sfx.unlock();
+      sfx.playFastFlip();
+      await vi.waitFor(() => expect(instances[0]?.sources).toHaveLength(1));
+      expect(instances[0]?.sources[0]?.buffer).toBe(instances[0]?.fastBuffer);
+      expect(instances[0]?.sources[0]?.start).toHaveBeenCalledWith(
+        0,
+        expect.any(Number),
+        expect.any(Number),
+      );
+      expect(() => sfx.playFastFlip()).not.toThrow();
+      expect(instances[0]?.sources).toHaveLength(2);
+    } finally {
+      if (previous === undefined) delete win.AudioContext;
+      else win.AudioContext = previous;
+    }
+  });
+
   it('decodes the slow/fast clips and uses them for flip, tick, and settle', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

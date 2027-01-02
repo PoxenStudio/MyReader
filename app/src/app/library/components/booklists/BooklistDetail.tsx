@@ -1,19 +1,22 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import {
   MdArrowBack,
   MdChevronLeft,
   MdChevronRight,
+  MdClose,
   MdLockOutline,
   MdPlayArrow,
   MdRefresh,
+  MdSearch,
   MdVolumeOff,
   MdVolumeUp,
 } from 'react-icons/md';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
+import SegmentedControl from '@/components/SegmentedControl';
 import { useOpenBook } from '@/app/library/hooks/useOpenBook';
 import { eventDispatcher } from '@/utils/event';
 import { convertMyBooksToLocalBook } from '@/utils/bookConverter';
@@ -21,20 +24,66 @@ import { booklistSfx, type BooklistSfxSettings } from '@/services/booklistSfx';
 import {
   getBookDetail,
   getMyBooklistDetail,
+  MyBooksApiError,
   type MyBooksBook,
   type MyBooksBooklist,
   type MyBooksBooklistCover,
 } from '@/services/mybooksService';
+import {
+  deleteBooklistDetailCache,
+  isBookSummaryCacheFresh,
+  peekBooklistDetailCache,
+  peekBookSummaryCache,
+  readBooklistDetailCache,
+  readBookSummaryCache,
+  readBookSummaryCaches,
+  summarizeMyBooksBook,
+  writeBooklistDetailCache,
+  writeBookSummaryCache,
+  type CachedBooklistDetail,
+  type CachedBookSummary,
+} from '@/services/booklistCache';
 import type { Book } from '@/types/book';
 import BookFlowShelf, {
   type BookFlowShelfHandle,
   type ShelfBackRenderOptions,
 } from './BookFlowShelf';
+import BooklistAlphabetIndex from './BooklistAlphabetIndex';
 import BooklistCover from './BooklistCover';
 import { getBooklistErrorKey } from './booklistErrors';
+import {
+  buildBooklistIndex,
+  filterBooklistBooks,
+  getBooklistLetter,
+  sortBooklistBooks,
+  type IndexLetter,
+} from './booklistIndex';
 
 const SHELF_PAGE_SIZE = 60;
 const MAX_SHELF_PAGES = 12;
+const PAGE_FETCH_CONCURRENCY = 4;
+const SEARCH_RESULT_LIMIT = 12;
+const SORT_MODE_STORAGE_KEY = 'readest:booklist-sort-mode';
+
+type BooklistSortMode = 'default' | 'title';
+
+const readSortModePreference = (): BooklistSortMode => {
+  if (typeof window === 'undefined') return 'default';
+  try {
+    return window.localStorage.getItem(SORT_MODE_STORAGE_KEY) === 'title' ? 'title' : 'default';
+  } catch {
+    return 'default';
+  }
+};
+
+const persistSortModePreference = (mode: BooklistSortMode): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SORT_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Private mode / quota failures must never break sorting.
+  }
+};
 
 const htmlToPlainText = (value: string | null | undefined): string => {
   if (!value) return '';
@@ -75,23 +124,73 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
   const _ = useTranslation();
   const isEink = useSettingsStore((state) => !!state.settings?.globalViewSettings?.isEink);
 
-  const [booklist, setBooklist] = useState<MyBooksBooklist | null>(null);
-  const [books, setBooks] = useState<MyBooksBooklistCover[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialCachedDetail] = useState<CachedBooklistDetail | null>(() =>
+    typeof window === 'undefined' ? null : peekBooklistDetailCache(booklistId),
+  );
+  const [booklist, setBooklist] = useState<MyBooksBooklist | null>(
+    () => initialCachedDetail?.booklist ?? null,
+  );
+  const [books, setBooks] = useState<MyBooksBooklistCover[]>(
+    () => initialCachedDetail?.books ?? [],
+  );
+  const [loading, setLoading] = useState(() => initialCachedDetail === null);
+  const [refreshing, setRefreshing] = useState(() => initialCachedDetail !== null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [paginationLoading, setPaginationLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
   const [details, setDetails] = useState<Map<number, MyBooksBook>>(() => new Map());
+  const [summaries, setSummaries] = useState<Map<number, CachedBookSummary>>(() => new Map());
   const [failedIds, setFailedIds] = useState<ReadonlySet<number>>(() => new Set());
   const [openingId, setOpeningId] = useState<number | null>(null);
   const [, setDownloadLoading] = useState(false);
   const [sfx, setSfx] = useState<BooklistSfxSettings>(() => booklistSfx.getSettings());
+  const [sortMode, setSortMode] = useState<BooklistSortMode>(() => readSortModePreference());
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchInput, setSearchInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [highlightedResult, setSearchResultsHighlight] = useState(0);
 
   const shelfRef = useRef<BookFlowShelfHandle | null>(null);
   const detailCacheRef = useRef<Map<number, MyBooksBook | 'pending'>>(new Map());
   const openingIdRef = useRef<number | null>(null);
   const loadSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const composingSearchRef = useRef(false);
+  const pendingCenterBookIdRef = useRef<number | null>(null);
+  const flipIntentBookIdRef = useRef<number | null>(null);
+  const hydratedSummaryIdsRef = useRef<Set<number>>(new Set());
+  const visibleBooklistRef = useRef<MyBooksBooklist | null>(booklist);
+  visibleBooklistRef.current = booklist;
+  const prevBooklistIdRef = useRef(booklistId);
+  const activeBookIdRef = useRef<number | null>(null);
+  const orderedBooksRef = useRef<MyBooksBooklistCover[]>([]);
+
+  const orderedBooks = useMemo(
+    () => (sortMode === 'title' ? sortBooklistBooks(books) : books),
+    [books, sortMode],
+  );
+  orderedBooksRef.current = orderedBooks;
+  const titleIndexGroups = useMemo(
+    () => (sortMode === 'title' ? buildBooklistIndex(orderedBooks) : []),
+    [orderedBooks, sortMode],
+  );
+  // Filtering <=720 titles is cheap enough to run synchronously with the
+  // input, so results / Enter selection never lag behind the typed query.
+  const searchResults = useMemo(
+    () => (searchQuery.trim() ? filterBooklistBooks(orderedBooks, searchQuery) : []),
+    [orderedBooks, searchQuery],
+  );
+  const visibleSearchResults = useMemo(
+    () => searchResults.slice(0, SEARCH_RESULT_LIMIT),
+    [searchResults],
+  );
+  const resultsOpen = searchOpen && searchQuery.trim().length > 0;
+  const activeBook = orderedBooks[activeIndex];
+  const activeLetter: IndexLetter | null =
+    sortMode === 'title' && activeBook ? getBooklistLetter(activeBook.title) : null;
 
   const { openBook } = useOpenBook({ setLoading: setDownloadLoading, handleBookDownload });
 
@@ -122,60 +221,246 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
 
   useEffect(() => {
     const seq = ++loadSeqRef.current;
+    const isBooklistSwitch = prevBooklistIdRef.current !== booklistId;
+    prevBooklistIdRef.current = booklistId;
     detailCacheRef.current.clear();
+    hydratedSummaryIdsRef.current = new Set();
     openingIdRef.current = null;
-    setBooklist(null);
-    setBooks([]);
-    setDetails(new Map());
-    setFailedIds(new Set());
-    setActiveIndex(0);
     setError(null);
-    setLoading(true);
+    setRefreshError(null);
+    setPaginationLoading(false);
+    if (isBooklistSwitch) {
+      setBooklist(null);
+      setBooks([]);
+      setSummaries(new Map());
+      setDetails(new Map());
+      setFailedIds(new Set());
+      setActiveIndex(0);
+      setLoading(true);
+      setRefreshing(false);
+      setSearchOpen(false);
+      setSearchInput('');
+      setSearchQuery('');
+      setSearchResultsHighlight(0);
+      composingSearchRef.current = false;
+    } else if (visibleBooklistRef.current) {
+      // Seeded from the session cache on mount, or keeping visible content
+      // during a retry: never flash the full-screen spinner.
+      setLoading(false);
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+      setRefreshing(false);
+    }
+
+    const isCurrent = () => seq === loadSeqRef.current && mountedRef.current;
+
+    const mergeSummaries = (entries: Iterable<CachedBookSummary>) => {
+      const incoming = [...entries];
+      if (incoming.length === 0) return;
+      setSummaries((prev) => {
+        let changed = false;
+        const next = new Map(prev);
+        for (const summary of incoming) {
+          if (!next.has(summary.bookId)) {
+            next.set(summary.bookId, summary);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    };
+
+    const hydrateSummaries = (list: MyBooksBooklistCover[]) => {
+      if (list.length === 0) return;
+      const peeked: CachedBookSummary[] = [];
+      const pendingIds: number[] = [];
+      for (const book of list) {
+        if (hydratedSummaryIdsRef.current.has(book.book_id)) continue;
+        hydratedSummaryIdsRef.current.add(book.book_id);
+        const peek = peekBookSummaryCache(book.book_id);
+        if (peek) peeked.push(peek);
+        else pendingIds.push(book.book_id);
+      }
+      mergeSummaries(peeked);
+      if (pendingIds.length === 0) return;
+      void (async () => {
+        const loaded = await readBookSummaryCaches(pendingIds, { ignoreTtl: true });
+        if (!isCurrent() || loaded.size === 0) return;
+        mergeSummaries(loaded.values());
+      })();
+    };
+
+    const writeDetailCache = (
+      currentBooklist: MyBooksBooklist,
+      currentBooks: MyBooksBooklistCover[],
+      booksTotal: number,
+      updateTime: string | null,
+    ) => {
+      void writeBooklistDetailCache({
+        booklistId,
+        booklist: currentBooklist,
+        books: currentBooks,
+        booksTotal,
+        updateTime,
+      });
+    };
 
     const load = async () => {
+      // Kick off page 1 immediately; the cache read runs in parallel so a
+      // slow/unavailable IndexedDB never delays the network request.
+      const page1Promise = getMyBooklistDetail(booklistId, 1, SHELF_PAGE_SIZE);
+      page1Promise.catch(() => undefined);
+      // 1. Paint any cached shelf immediately, then revalidate page 1 (SWR).
+      let cachedDetail: CachedBooklistDetail | null = null;
       try {
-        const first = await getMyBooklistDetail(booklistId, 1, SHELF_PAGE_SIZE);
-        if (seq !== loadSeqRef.current) return;
+        cachedDetail = await readBooklistDetailCache(booklistId);
+      } catch {
+        cachedDetail = null;
+      }
+      if (!isCurrent()) return;
+      if (cachedDetail) {
+        const cachedBooks = cachedDetail.books ?? [];
+        setBooklist(cachedDetail.booklist);
+        setBooks(cachedBooks);
+        setLoading(false);
+        setRefreshing(true);
+        hydrateSummaries(cachedBooks);
+      }
+
+      try {
+        const first = await page1Promise;
+        if (!isCurrent()) return;
         if (!first) {
+          await deleteBooklistDetailCache(booklistId);
+          if (!isCurrent()) return;
           setError('This booklist no longer exists');
           setLoading(false);
+          setRefreshing(false);
+          setPaginationLoading(false);
           return;
         }
-        setBooklist(first);
         const firstBooks = first.books ?? [];
+        const total = Math.max(first.books_total ?? 0, first.book_count ?? 0, firstBooks.length);
+        const updateTime = first.update_time ?? null;
+        const pages = Math.min(Math.ceil(total / SHELF_PAGE_SIZE), MAX_SHELF_PAGES);
+        const expectedBooks = Math.min(total, pages * SHELF_PAGE_SIZE);
+        const cachedBooks = cachedDetail?.books ?? [];
+        const cachedMatches =
+          cachedDetail !== null &&
+          cachedDetail.booksTotal === total &&
+          (cachedDetail.updateTime ?? null) === updateTime &&
+          cachedBooks.length >= expectedBooks;
+
+        if (cachedMatches) {
+          // update_time and book_count unchanged: cached pages stay valid.
+          setBooklist(first);
+          setLoading(false);
+          setRefreshing(false);
+          setPaginationLoading(false);
+          setError(null);
+          setRefreshError(null);
+          writeDetailCache(first, cachedBooks, total, updateTime);
+          return;
+        }
+
+        setBooklist(first);
         setBooks(firstBooks);
         setLoading(false);
+        setRefreshing(false);
+        setError(null);
+        setRefreshError(null);
+        setDetails(new Map());
+        hydrateSummaries(firstBooks);
+        writeDetailCache(first, firstBooks, total, updateTime);
 
-        // Fetch remaining pages in the background. A failure here must never
-        // replace the already-usable first page with a fatal error screen.
-        try {
-          const total = Math.max(first.books_total ?? firstBooks.length, firstBooks.length);
-          const pages = Math.min(Math.ceil(total / SHELF_PAGE_SIZE), MAX_SHELF_PAGES);
-          const seen = new Set(firstBooks.map((book) => book.book_id));
-          for (let page = 2; page <= pages; page++) {
-            const next = await getMyBooklistDetail(booklistId, page, SHELF_PAGE_SIZE);
-            if (seq !== loadSeqRef.current) return;
-            const batch = next?.books ?? [];
-            const fresh = batch.filter((book) => !seen.has(book.book_id));
-            if (fresh.length === 0) break;
-            fresh.forEach((book) => seen.add(book.book_id));
-            setBooks((prev) => [...prev, ...fresh]);
-          }
-        } catch (pageError) {
-          console.error('Failed to load remaining booklist pages:', pageError);
+        if (pages <= 1) {
+          setPaginationLoading(false);
+          return;
         }
+
+        setPaginationLoading(true);
+        const seen = new Set(firstBooks.map((book) => book.book_id));
+        let loadedBooks = [...firstBooks];
+        let nextPageToCommit = 2;
+        let nextPageToFetch = 2;
+        let failed = false;
+        const pageResults = new Map<number, MyBooksBooklistCover[]>();
+
+        const commitReadyPages = () => {
+          while (!failed && pageResults.has(nextPageToCommit)) {
+            const batch = pageResults.get(nextPageToCommit) ?? [];
+            pageResults.delete(nextPageToCommit);
+            nextPageToCommit += 1;
+            const fresh = batch.filter((book) => !seen.has(book.book_id));
+            if (fresh.length === 0) continue;
+            fresh.forEach((book) => seen.add(book.book_id));
+            loadedBooks = [...loadedBooks, ...fresh];
+            if (!isCurrent()) return;
+            setBooks(loadedBooks);
+            hydrateSummaries(fresh);
+            writeDetailCache(first, loadedBooks, total, updateTime);
+          }
+          if (!failed && nextPageToCommit > pages && isCurrent()) {
+            setPaginationLoading(false);
+          }
+        };
+
+        const worker = async () => {
+          while (!failed && isCurrent()) {
+            const page = nextPageToFetch;
+            nextPageToFetch += 1;
+            if (page > pages) return;
+            try {
+              const next = await getMyBooklistDetail(booklistId, page, SHELF_PAGE_SIZE);
+              if (!isCurrent() || failed) return;
+              pageResults.set(page, next?.books ?? []);
+              commitReadyPages();
+            } catch (pageError) {
+              if (!isCurrent()) return;
+              console.error('Failed to load remaining booklist pages:', pageError);
+              failed = true;
+              pageResults.clear();
+              setPaginationLoading(false);
+              return;
+            }
+          }
+        };
+
+        const workers = Math.min(PAGE_FETCH_CONCURRENCY, pages - 1);
+        void Promise.all(Array.from({ length: workers }, () => worker()));
       } catch (err) {
-        if (seq !== loadSeqRef.current) return;
+        if (!isCurrent()) return;
         console.error('Failed to load booklist detail:', err);
+        const cacheInvalid =
+          err instanceof MyBooksApiError &&
+          (err.err === 'booklist.not_found' || err.err === 'permission.denied');
+        if (cacheInvalid) {
+          await deleteBooklistDetailCache(booklistId);
+          if (!isCurrent()) return;
+          setError(getBooklistErrorKey(err, 'Failed to load this booklist'));
+          setLoading(false);
+          setRefreshing(false);
+          setPaginationLoading(false);
+          return;
+        }
+        if (cachedDetail) {
+          setLoading(false);
+          setRefreshing(false);
+          setRefreshError('Unable to refresh');
+          return;
+        }
         setError(getBooklistErrorKey(err, 'Failed to load this booklist'));
         setLoading(false);
+        setRefreshing(false);
+        setPaginationLoading(false);
       }
     };
     void load();
 
     return () => {
       // Invalidate this load if the component unmounts or reloads before the
-      // background page loop finishes.
+      // background page workers finish.
       if (loadSeqRef.current === seq) loadSeqRef.current += 1;
     };
   }, [booklistId, reloadToken]);
@@ -185,7 +470,6 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
     if (cached && cached !== 'pending' && !track) return cached;
     if (cached === 'pending' && !track) return null;
     const generation = loadSeqRef.current;
-    if (!track) detailCacheRef.current.set(bookId, 'pending');
     const markFailed = (failed: boolean) => {
       setFailedIds((prev) => {
         if (failed === prev.has(bookId)) return prev;
@@ -195,6 +479,43 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
         return next;
       });
     };
+    const applySummary = (summary: CachedBookSummary) => {
+      setSummaries((prev) => {
+        const existing = prev.get(bookId);
+        if (existing && existing.fetchedAt >= summary.fetchedAt) return prev;
+        const next = new Map(prev);
+        next.set(bookId, summary);
+        return next;
+      });
+    };
+
+    let fallbackSummary: CachedBookSummary | null = null;
+    if (!track) {
+      const peek = peekBookSummaryCache(bookId);
+      const cachedSummary = peek ?? (await readBookSummaryCache(bookId, { ignoreTtl: true }));
+      if (loadSeqRef.current !== generation || !mountedRef.current) return null;
+      const fullNow = detailCacheRef.current.get(bookId);
+      if (fullNow && fullNow !== 'pending') return fullNow;
+      if (fullNow === 'pending') return null;
+      if (cachedSummary) {
+        applySummary(cachedSummary);
+        if (isBookSummaryCacheFresh(cachedSummary)) {
+          markFailed(false);
+          return null;
+        }
+        fallbackSummary = cachedSummary;
+      }
+    }
+
+    const currentAfterCache = detailCacheRef.current.get(bookId);
+    if (!track) {
+      if (currentAfterCache && currentAfterCache !== 'pending') return currentAfterCache;
+      if (currentAfterCache === 'pending') return null;
+      detailCacheRef.current.set(bookId, 'pending');
+    }
+    // A retry should show the skeleton again instead of the empty failed state.
+    markFailed(false);
+
     try {
       const detail = await getBookDetail(bookId, { track });
       if (loadSeqRef.current !== generation || !mountedRef.current) {
@@ -211,14 +532,16 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
           return next;
         });
         markFailed(false);
+        void writeBookSummaryCache(summarizeMyBooksBook(detail));
         return detail;
       }
       detailCacheRef.current.delete(bookId);
-      markFailed(true);
+      markFailed(!fallbackSummary);
       return cached && cached !== 'pending' ? cached : null;
     } catch {
-      if (loadSeqRef.current === generation) detailCacheRef.current.delete(bookId);
-      markFailed(true);
+      if (loadSeqRef.current !== generation || !mountedRef.current) return null;
+      detailCacheRef.current.delete(bookId);
+      markFailed(!fallbackSummary);
       return cached && cached !== 'pending' ? cached : null;
     }
   }, []);
@@ -226,15 +549,15 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
   // Lazily fetch the focused book's metadata for the back face, plus its
   // immediate neighbours so the next flip is already populated.
   useEffect(() => {
-    if (isEink || books.length === 0) return;
-    const current = books[activeIndex];
+    if (isEink || orderedBooks.length === 0) return;
+    const current = orderedBooks[activeIndex];
     if (!current) return;
     const primaryTimer = window.setTimeout(() => {
       void requestBookDetail(current.book_id, false);
     }, 80);
     const neighborTimer = window.setTimeout(() => {
-      const next = books[activeIndex + 1];
-      const prev = books[activeIndex - 1];
+      const next = orderedBooks[activeIndex + 1];
+      const prev = orderedBooks[activeIndex - 1];
       if (next) void requestBookDetail(next.book_id, false);
       if (prev) void requestBookDetail(prev.book_id, false);
     }, 350);
@@ -242,7 +565,7 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
       window.clearTimeout(primaryTimer);
       window.clearTimeout(neighborTimer);
     };
-  }, [activeIndex, books, isEink, requestBookDetail]);
+  }, [activeIndex, orderedBooks, isEink, requestBookDetail]);
 
   useEffect(() => {
     setSfx(booklistSfx.getSettings());
@@ -297,19 +620,195 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
 
   const handleActiveChange = useCallback((index: number) => {
     setActiveIndex(index);
+    activeBookIdRef.current = orderedBooksRef.current[index]?.book_id ?? null;
   }, []);
+
+  const handleFlipIntent = useCallback(
+    (index: number | null) => {
+      if (index === null) {
+        flipIntentBookIdRef.current = null;
+        return;
+      }
+      const book = orderedBooksRef.current[index];
+      if (!book) return;
+      flipIntentBookIdRef.current = book.book_id;
+      // Start the metadata request immediately when a tap/search promises to
+      // open this book, instead of waiting for the 80ms active-index delay.
+      void requestBookDetail(book.book_id, false);
+    },
+    [requestBookDetail],
+  );
+
+  const changeSortMode = useCallback(
+    (mode: BooklistSortMode) => {
+      if (mode === sortMode) return;
+      const current = orderedBooks[activeIndex];
+      pendingCenterBookIdRef.current = current ? current.book_id : null;
+      setSortMode(mode);
+      persistSortModePreference(mode);
+    },
+    [activeIndex, orderedBooks, sortMode],
+  );
+
+  // Keep the book that was centered centered after a reorder (sort switch or
+  // newly loaded pages inserting before it): find its new index in the
+  // freshly ordered list and teleport the shelf there.
+  useLayoutEffect(() => {
+    const pendingBookId = pendingCenterBookIdRef.current;
+    pendingCenterBookIdRef.current = null;
+    const flipBookId = flipIntentBookIdRef.current;
+    const targetId = pendingBookId ?? flipBookId ?? activeBookIdRef.current;
+    if (targetId !== null) {
+      const nextIndex = orderedBooks.findIndex((book) => book.book_id === targetId);
+      if (nextIndex >= 0) {
+        activeBookIdRef.current = targetId;
+        if (nextIndex !== activeIndex) {
+          setActiveIndex(nextIndex);
+          if (flipBookId !== null) {
+            // Keep a pending "tap a side book" flip alive when pages land
+            // before it in A–Z order.
+            shelfRef.current?.goTo(nextIndex, { fast: true, flipOnArrive: true });
+          } else {
+            shelfRef.current?.goTo(nextIndex, { fast: true, silent: true });
+          }
+        }
+        return;
+      }
+    }
+    const fallbackIndex = Math.min(activeIndex, Math.max(0, orderedBooks.length - 1));
+    activeBookIdRef.current = orderedBooks[fallbackIndex]?.book_id ?? null;
+  }, [orderedBooks]);
+
+  const focusSearchInput = useCallback(() => {
+    searchInputRef.current?.focus();
+  }, []);
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    setSearchInput('');
+    setSearchQuery('');
+    setSearchResultsHighlight(0);
+    composingSearchRef.current = false;
+  }, []);
+
+  const clearSearch = useCallback(() => {
+    setSearchInput('');
+    setSearchQuery('');
+    setSearchResultsHighlight(0);
+    searchInputRef.current?.focus();
+  }, []);
+
+  const openSearch = useCallback(() => {
+    setSearchOpen(true);
+  }, []);
+
+  const toggleSearch = useCallback(() => {
+    if (searchOpen) closeSearch();
+    else openSearch();
+  }, [closeSearch, openSearch, searchOpen]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    focusSearchInput();
+  }, [focusSearchInput, searchOpen]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.('[data-booklist-search]')) return;
+      closeSearch();
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [closeSearch, searchOpen]);
+
+  useEffect(() => {
+    if (visibleSearchResults.length === 0) {
+      setSearchResultsHighlight(0);
+      return;
+    }
+    setSearchResultsHighlight((prev) => Math.min(prev, visibleSearchResults.length - 1));
+  }, [visibleSearchResults]);
+
+  useEffect(() => {
+    if (!resultsOpen) return;
+    const target = visibleSearchResults[highlightedResult];
+    if (!target) return;
+    const element = document.getElementById(`booklist-search-option-${target.index}`);
+    if (element && typeof element.scrollIntoView === 'function') {
+      element.scrollIntoView({ block: 'nearest' });
+    }
+  }, [highlightedResult, resultsOpen, visibleSearchResults]);
+
+  const selectSearchResult = useCallback(
+    (index: number, bookId?: number) => {
+      let targetIndex = index;
+      if (bookId !== undefined) {
+        const currentIndex = orderedBooksRef.current.findIndex((book) => book.book_id === bookId);
+        if (currentIndex >= 0) targetIndex = currentIndex;
+      }
+      closeSearch();
+      shelfRef.current?.jumpTo(targetIndex, { flipOnArrive: true });
+      shelfRef.current?.focus();
+    },
+    [closeSearch],
+  );
+
+  const handleSearchKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.nativeEvent.isComposing || composingSearchRef.current) return;
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (visibleSearchResults.length === 0) return;
+        setSearchResultsHighlight((prev) => Math.min(visibleSearchResults.length - 1, prev + 1));
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        event.stopPropagation();
+        setSearchResultsHighlight((prev) => Math.max(0, prev - 1));
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        event.stopPropagation();
+        const target =
+          visibleSearchResults[Math.min(highlightedResult, visibleSearchResults.length - 1)];
+        if (target) selectSearchResult(target.index, target.book.book_id);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (searchInput.length > 0 || searchQuery.length > 0) {
+          clearSearch();
+        } else {
+          closeSearch();
+          shelfRef.current?.focus();
+        }
+      }
+    },
+    [
+      clearSearch,
+      closeSearch,
+      highlightedResult,
+      searchInput,
+      searchQuery,
+      selectSearchResult,
+      visibleSearchResults,
+    ],
+  );
 
   const renderBack = useCallback(
     (book: MyBooksBooklistCover, _index: number, options: ShelfBackRenderOptions) => {
       const detail = details.get(book.book_id);
+      const summary = summaries.get(book.book_id);
       // Treat "not loaded yet" as pending so the back never flashes
       // "Unknown author" before the metadata request settles.
-      const pending = !detail && !failedIds.has(book.book_id);
+      const pending = !detail && !summary && !failedIds.has(book.book_id);
       const opening = openingId === book.book_id;
-      const description = htmlToPlainText(detail?.comments);
-      const published = formatPubdate(detail?.pubdate);
-      const author = detail?.author?.trim();
-      const title = detail?.title || book.title;
+      const description = detail ? htmlToPlainText(detail.comments) : (summary?.description ?? '');
+      const published = formatPubdate(detail?.pubdate ?? summary?.pubdate);
+      const author = (detail?.author ?? summary?.author)?.trim();
+      const publisher = detail?.publisher ?? summary?.publisher;
+      const isbn = detail?.isbn ?? summary?.isbn;
+      const title = detail?.title || summary?.title || book.title;
       const compact = options.compact;
       const interactive = options.interactive;
 
@@ -355,11 +854,11 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
               </>
             ) : (
               <>
-                {detail?.publisher ? <div className='truncate'>{detail.publisher}</div> : null}
+                {publisher ? <div className='truncate'>{publisher}</div> : null}
                 {published ? <div>{published}</div> : null}
-                {detail?.isbn ? <div className='truncate'>ISBN {detail.isbn}</div> : null}
+                {isbn ? <div className='truncate'>ISBN {isbn}</div> : null}
                 {description ? (
-                  <p className={compact ? 'line-clamp-1' : 'line-clamp-2 sm:line-clamp-4'}>
+                  <p className={compact ? 'line-clamp-2' : 'line-clamp-3 sm:line-clamp-4'}>
                     {description}
                   </p>
                 ) : null}
@@ -387,11 +886,13 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
         </div>
       );
     },
-    [_, details, failedIds, handleOpen, openingId],
+    [_, details, failedIds, handleOpen, openingId, summaries],
   );
 
-  const activeBook = books[activeIndex];
   const activeDetail = activeBook ? details.get(activeBook.book_id) : undefined;
+  const activeSummary = activeBook ? summaries.get(activeBook.book_id) : undefined;
+  const activeAuthor = activeDetail?.author ?? activeSummary?.author;
+  const activePubdate = activeDetail?.pubdate ?? activeSummary?.pubdate;
   const totalBooks = Math.max(booklist?.book_count ?? 0, books.length);
   const unit = totalBooks === 1 ? _('book') : _('books');
   // If the list is longer than what we paged in (or still loading pages),
@@ -399,6 +900,8 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
   const bookCountLabel =
     books.length < totalBooks ? `${books.length} / ${totalBooks} ${unit}` : `${totalBooks} ${unit}`;
   const showSfxControls = !isEink && books.length > 0;
+  const showShelfControls = !isEink && books.length > 0;
+  const emptySearchText = _('No matching books found');
 
   const renderBody = () => {
     if (loading) {
@@ -478,10 +981,113 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
         <div className='relative min-h-0 flex-1'>
           <BookFlowShelf
             ref={shelfRef}
-            books={books}
+            books={orderedBooks}
             onActiveChange={handleActiveChange}
+            onFlipIntent={handleFlipIntent}
             renderBack={renderBack}
           />
+          {sortMode === 'title' && titleIndexGroups.length > 0 ? (
+            <BooklistAlphabetIndex
+              groups={titleIndexGroups}
+              activeLetter={activeLetter}
+              loadingMore={paginationLoading}
+              onSelect={(_letter: IndexLetter, group) => {
+                if (group.count <= 0) return;
+                shelfRef.current?.jumpTo(group.startIndex, { feedback: true });
+              }}
+              onPreview={(_letter: IndexLetter, group) => {
+                if (group.count <= 0) return;
+                shelfRef.current?.goTo(group.startIndex, { fast: true, silent: true });
+              }}
+            />
+          ) : null}
+          {searchOpen ? (
+            <div
+              data-testid='booklist-search-backdrop'
+              data-booklist-search
+              aria-hidden='true'
+              className='absolute inset-0 z-10'
+              onPointerDown={(event) => {
+                event.preventDefault();
+                closeSearch();
+              }}
+            />
+          ) : null}
+          {resultsOpen ? (
+            <div
+              data-booklist-search
+              className='absolute inset-x-0 top-0 z-30 mx-auto w-full max-w-2xl px-3 pt-1 sm:px-6'
+            >
+              <div className='border-base-300 bg-base-100/95 overflow-hidden rounded-xl border shadow-xl backdrop-blur'>
+                <div className='text-base-content/60 flex items-center justify-between gap-2 px-3 py-1.5 text-[0.7rem]'>
+                  <span>
+                    {paginationLoading
+                      ? _('Searching {{loaded}} / {{total}} books…', {
+                          loaded: books.length,
+                          total: totalBooks,
+                        })
+                      : `${searchResults.length} / ${totalBooks} ${unit}`}
+                  </span>
+                  {paginationLoading ? (
+                    <span className='loading loading-spinner loading-xs' aria-hidden />
+                  ) : null}
+                </div>
+                {visibleSearchResults.length > 0 ? (
+                  <ul
+                    id='booklist-search-results'
+                    role='listbox'
+                    aria-label={_('Search results')}
+                    className='max-h-[min(30rem,60vh)] overflow-y-auto py-1'
+                  >
+                    {visibleSearchResults.map(({ book, index }, position) => {
+                      const detail = details.get(book.book_id);
+                      const summary = summaries.get(book.book_id);
+                      const author = (detail?.author ?? summary?.author)?.trim();
+                      const highlighted = position === highlightedResult;
+                      return (
+                        <li
+                          key={`${book.book_id}-${index}`}
+                          id={`booklist-search-option-${index}`}
+                          role='option'
+                          aria-selected={highlighted}
+                          onMouseEnter={() => setSearchResultsHighlight(position)}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => selectSearchResult(index, book.book_id)}
+                          className={clsx(
+                            'flex cursor-pointer items-center gap-2.5 px-3 py-1.5',
+                            highlighted ? 'bg-base-200' : 'hover:bg-base-200/60',
+                          )}
+                        >
+                          <div className='aspect-[2/3] w-8 shrink-0 overflow-hidden rounded'>
+                            <BooklistCover book={book} preferThumb decorative />
+                          </div>
+                          <div className='min-w-0 flex-1'>
+                            <div className='truncate text-sm font-medium'>{book.title}</div>
+                            <div className='text-base-content/60 truncate text-xs'>
+                              {[author, `${index + 1} / ${totalBooks}`].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <div
+                    id='booklist-search-results'
+                    role='status'
+                    className='px-3 py-5 text-center text-sm'
+                  >
+                    <div>{emptySearchText}</div>
+                    {paginationLoading ? (
+                      <div className='text-base-content/60 mt-1 text-xs'>
+                        {_('Still loading more books…')}
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
         </div>
         <div className='flex shrink-0 items-center gap-3 px-3 pt-1 pb-2 sm:px-6 sm:pb-4'>
           <button
@@ -494,12 +1100,14 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
             <MdChevronLeft className='h-5 w-5' aria-hidden />
           </button>
           <div className='min-w-0 flex-1 text-center'>
-            <div className='truncate text-sm font-medium'>{activeBook?.title ?? ''}</div>
+            <div data-testid='booklist-active-title' className='truncate text-sm font-medium'>
+              {activeBook?.title ?? ''}
+            </div>
             <div className='text-base-content/70 truncate text-xs'>
               {[
-                activeDetail?.author,
-                formatPubdate(activeDetail?.pubdate),
-                `${activeIndex + 1} / ${books.length}`,
+                activeAuthor,
+                formatPubdate(activePubdate),
+                `${activeIndex + 1} / ${orderedBooks.length}`,
               ]
                 .filter(Boolean)
                 .join(' · ')}
@@ -511,7 +1119,7 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
           <button
             type='button'
             className='btn btn-ghost btn-circle btn-sm touch-target h-9 min-h-9 w-9'
-            disabled={activeIndex >= books.length - 1}
+            disabled={activeIndex >= orderedBooks.length - 1}
             onClick={() => shelfRef.current?.next()}
             aria-label={_('Next book')}
           >
@@ -552,9 +1160,55 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
                   · {booklist.description}
                 </span>
               ) : null}
+              {refreshError ? (
+                <span className='text-warning inline-flex items-center gap-1'>
+                  <span>{_(refreshError)}</span>
+                  <span aria-hidden>·</span>
+                  <button
+                    type='button'
+                    onClick={() => setReloadToken((token) => token + 1)}
+                    className='link link-hover font-medium'
+                  >
+                    {_('Retry')}
+                  </button>
+                </span>
+              ) : refreshing ? (
+                <span className='inline-flex items-center gap-1'>
+                  <span className='loading loading-spinner loading-xs' aria-hidden />
+                  {_('Syncing…')}
+                </span>
+              ) : null}
             </div>
           ) : null}
         </div>
+        {showShelfControls && (
+          <div className='flex items-center gap-1.5'>
+            <SegmentedControl<BooklistSortMode>
+              options={[
+                { value: 'default', label: _('Default order') },
+                { value: 'title', label: _('A–Z') },
+              ]}
+              value={sortMode}
+              onChange={changeSortMode}
+              ariaLabel={_('Sort order')}
+            />
+            <button
+              type='button'
+              data-booklist-search
+              onClick={toggleSearch}
+              aria-label={searchOpen ? _('Close search') : _('Search books')}
+              title={searchOpen ? _('Close search') : _('Search books')}
+              aria-expanded={searchOpen}
+              className='btn btn-ghost btn-sm touch-target focus-visible:ring-base-content/15 h-8 min-h-8 w-8 p-0 focus-visible:ring-2 focus-visible:outline-none'
+            >
+              {searchOpen ? (
+                <MdClose className='h-4 w-4' aria-hidden />
+              ) : (
+                <MdSearch className='h-4 w-4' aria-hidden />
+              )}
+            </button>
+          </div>
+        )}
         {showSfxControls && (
           <div className='flex items-center gap-1.5'>
             <button
@@ -586,6 +1240,67 @@ const BooklistDetail: React.FC<BooklistDetailProps> = ({
             />
           </div>
         )}
+        {searchOpen && showShelfControls ? (
+          <div className='w-full' data-booklist-search>
+            <div className='relative flex items-center'>
+              <MdSearch
+                className='text-base-content/50 pointer-events-none absolute start-2.5 h-4 w-4'
+                aria-hidden
+              />
+              <input
+                ref={searchInputRef}
+                type='text'
+                inputMode='search'
+                enterKeyHint='search'
+                autoComplete='off'
+                spellCheck={false}
+                role='combobox'
+                aria-label={_('Search books')}
+                aria-expanded={resultsOpen}
+                aria-controls={resultsOpen ? 'booklist-search-results' : undefined}
+                aria-autocomplete='list'
+                aria-activedescendant={
+                  resultsOpen && visibleSearchResults[highlightedResult]
+                    ? `booklist-search-option-${visibleSearchResults[highlightedResult].index}`
+                    : undefined
+                }
+                placeholder={_('Search by title or pinyin initials')}
+                value={searchInput}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setSearchInput(value);
+                  if (!composingSearchRef.current) {
+                    setSearchQuery(value);
+                    setSearchResultsHighlight(0);
+                  }
+                }}
+                onCompositionStart={() => {
+                  composingSearchRef.current = true;
+                }}
+                onCompositionEnd={(event) => {
+                  composingSearchRef.current = false;
+                  const value = event.currentTarget.value;
+                  setSearchInput(value);
+                  setSearchQuery(value);
+                  setSearchResultsHighlight(0);
+                }}
+                onKeyDown={handleSearchKeyDown}
+                className='input input-sm input-bordered w-full ps-8 pe-9'
+              />
+              {searchInput ? (
+                <button
+                  type='button'
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={clearSearch}
+                  aria-label={_('Clear search')}
+                  className='btn btn-ghost btn-xs btn-circle absolute end-1 h-6 min-h-6 w-6 p-0'
+                >
+                  <MdClose className='h-3.5 w-3.5' aria-hidden />
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
       </div>
       {renderBody()}
       <div aria-hidden style={{ height: bottomInset }} />

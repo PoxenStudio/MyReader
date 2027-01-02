@@ -16,8 +16,8 @@ import {
 describe('flow shelf metrics', () => {
   it('sizes the center book within bounds and leaves vertical room on short stages', () => {
     const desktop = computeShelfMetrics(1000, 700);
-    expect(desktop.bookWidth).toBeGreaterThanOrEqual(132);
-    expect(desktop.bookWidth).toBeLessThanOrEqual(236);
+    expect(desktop.bookWidth).toBeGreaterThanOrEqual(156);
+    expect(desktop.bookWidth).toBeLessThanOrEqual(320);
     expect(desktop.bookHeight).toBe(Math.round(desktop.bookWidth * 1.46));
     expect(desktop.gap).toBeGreaterThan(40);
     expect(desktop.thickness).toBeGreaterThanOrEqual(6);
@@ -25,8 +25,19 @@ describe('flow shelf metrics', () => {
     expect(desktop.radius).toBeGreaterThanOrEqual(4);
 
     const short = computeShelfMetrics(600, 320);
-    expect(short.bookHeight).toBeLessThanOrEqual(Math.ceil(320 * 0.72) + 2);
+    expect(short.bookHeight).toBeLessThanOrEqual(Math.ceil(320 * 0.78) + 2);
     expect(short.bookWidth).toBeLessThan(220);
+  });
+
+  it('renders noticeably larger covers on phones and desktops', () => {
+    const phone = computeShelfMetrics(390, 640);
+    expect(phone.bookWidth).toBeGreaterThan(175);
+    expect(phone.bookWidth).toBeGreaterThanOrEqual(Math.round(390 * 0.48) - 1);
+    expect(phone.bookHeight).toBe(Math.round(phone.bookWidth * 1.46));
+
+    const desktop = computeShelfMetrics(1400, 800);
+    expect(desktop.bookWidth).toBe(320);
+    expect(desktop.bookHeight).toBe(Math.round(320 * 1.46));
   });
 
   it('never collapses on a zero-sized stage', () => {

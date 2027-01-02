@@ -2293,5 +2293,19 @@
   "Mine": "我的",
   "Public": "公開",
   "Liked": "讚過",
-  "Read Now: {{title}}": "開始閱讀：{{title}}"
+  "Read Now: {{title}}": "開始閱讀：{{title}}",
+  "Default order": "預設順序",
+  "Sort order": "排序方式",
+  "A–Z": "A–Z",
+  "Search books": "搜尋書籍",
+  "Close search": "關閉搜尋",
+  "Clear search": "清除搜尋",
+  "Search by title or pinyin initials": "按書名或拼音首字母搜尋",
+  "Search results": "搜尋結果",
+  "Searching {{loaded}} / {{total}} books…": "正在搜尋已載入的 {{loaded}} / {{total}} 本…",
+  "Still loading more books…": "仍在載入更多書籍…",
+  "Alphabet index": "字母索引",
+  "No books": "無書籍",
+  "Unable to refresh": "無法重新整理",
+  "Unable to refresh booklists": "無法重新整理書單"
 }

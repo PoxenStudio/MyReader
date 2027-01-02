@@ -2293,5 +2293,19 @@
   "Mine": "我的",
   "Public": "公开",
   "Liked": "赞过",
-  "Read Now: {{title}}": "开始阅读：{{title}}"
+  "Read Now: {{title}}": "开始阅读：{{title}}",
+  "Default order": "默认顺序",
+  "Sort order": "排序方式",
+  "A–Z": "A–Z",
+  "Search books": "搜索书籍",
+  "Close search": "关闭搜索",
+  "Clear search": "清除搜索",
+  "Search by title or pinyin initials": "按书名或拼音首字母搜索",
+  "Search results": "搜索结果",
+  "Searching {{loaded}} / {{total}} books…": "正在搜索已加载的 {{loaded}} / {{total}} 本…",
+  "Still loading more books…": "仍在加载更多书籍…",
+  "Alphabet index": "字母索引",
+  "No books": "无书籍",
+  "Unable to refresh": "无法刷新",
+  "Unable to refresh booklists": "无法刷新书单"
 }
