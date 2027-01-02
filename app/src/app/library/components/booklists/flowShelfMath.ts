@@ -7,6 +7,197 @@
  * the spring do next".
  */
 
+export const DEFAULT_BOOK_ASPECT_RATIO = 1 / 1.46;
+
+export function getDefaultBookSize(metrics: ShelfMetrics): ShelfBookSize {
+  return {
+    width: metrics.bookWidth,
+    height: metrics.bookHeight,
+    thickness: metrics.thickness,
+  };
+}
+
+/**
+ * Fit a cover of `naturalRatio` (width / height) into the shelf's standard
+ * book box while preserving its original aspect ratio. Normal 2:3 / 1:1.46
+ * covers fill the box; unusually wide or tall covers shrink on the other axis
+ * instead of being cropped or stretched.
+ */
+export function computeBookSizeForRatio(
+  naturalRatio: number | null | undefined,
+  metrics: ShelfMetrics,
+): ShelfBookSize {
+  if (typeof naturalRatio !== 'number' || !Number.isFinite(naturalRatio) || naturalRatio <= 0) {
+    return getDefaultBookSize(metrics);
+  }
+  const ratio = naturalRatio;
+  // Keep the standard book height as the primary constraint and allow a
+  // slightly wider face for 3:4-ish covers so they stay large instead of
+  // shrinking when their aspect ratio is preserved.
+  const maxHeight = metrics.bookHeight;
+  const maxWidth = metrics.bookWidth * 1.18;
+  const heightByWidth = maxWidth / ratio;
+  const height = Math.max(1, Math.round(Math.min(maxHeight, heightByWidth)));
+  const width = Math.max(1, Math.round(height * ratio));
+  const thickness = Math.round(
+    clamp(metrics.thickness * (width / Math.max(metrics.bookWidth, 1)), 6, 20),
+  );
+  return { width, height, thickness };
+}
+
+/**
+ * Layout sample for every visible book when `centerIndex` is centered.
+ * `centerIndex` may sit just outside the list (-1 or count) during
+ * rubber-band over-drag; the virtual center then uses the standard book box.
+ */
+function buildShelfLayoutConfig(
+  centerIndex: number,
+  sizes: ShelfBookSize[],
+  metrics: ShelfMetrics,
+  startIndex: number,
+  endIndex: number,
+): Map<number, ShelfLayoutSample> {
+  const count = sizes.length;
+  const result = new Map<number, ShelfLayoutSample>();
+  const fallback = getDefaultBookSize(metrics);
+  const centerSize =
+    centerIndex >= 0 && centerIndex < count ? (sizes[centerIndex] ?? fallback) : fallback;
+  const minIndex = Math.max(0, startIndex);
+  const maxIndex = Math.min(count - 1, endIndex);
+
+  if (centerIndex >= startIndex && centerIndex <= endIndex) {
+    result.set(centerIndex, { x: 0, z: 0, rotateY: 0, scale: 1, screenCenter: 0 });
+  }
+
+  for (const direction of [1, -1] as const) {
+    let prevOuter = centerSize.width / 2;
+    for (let distance = 1; distance <= MAX_RADIUS * 2; distance++) {
+      const index = centerIndex + direction * distance;
+      if (index < 0 || index >= count) break;
+      if (direction > 0 && index > maxIndex) break;
+      if (direction < 0 && index < minIndex) break;
+
+      const size = sizes[index] ?? fallback;
+      const angle = Math.min(distance * ANGLE_PER_UNIT, MAX_ANGLE);
+      const rad = angle * DEG_TO_RAD;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const z = -Math.min(distance, DEPTH_UNITS) * metrics.bookWidth * DEPTH_FACTOR;
+      const scale = 1 - Math.min(distance, 2) * 0.015;
+      const halfWidth = (size.width / 2) * scale;
+      const halfThickness = (size.thickness / 2) * scale;
+
+      // Right-side book rotated inward by -angle: inner front corner is the
+      // left edge (local -halfWidth, +halfThickness). The left side mirrors it.
+      const innerX = -halfWidth * cos - halfThickness * sin;
+      const innerZ = -halfWidth * sin + halfThickness * cos;
+      const innerScreen = prevOuter + metrics.bookWidth * FAN_GAP_RATIO;
+      const innerK = metrics.perspective / Math.max(metrics.perspective - (z + innerZ), 1);
+      const worldX = innerScreen / innerK - innerX;
+
+      // The outer silhouette is the farther of the front cover corner and the
+      // pages-block corner at the outer edge.
+      const frontOuterX = halfWidth * cos - halfThickness * sin;
+      const frontOuterZ = halfWidth * sin + halfThickness * cos;
+      const pagesOuterX = halfWidth * cos + halfThickness * sin;
+      const pagesOuterZ = halfWidth * sin - halfThickness * cos;
+      const frontOuterScreen =
+        (worldX + frontOuterX) *
+        (metrics.perspective / Math.max(metrics.perspective - (z + frontOuterZ), 1));
+      const pagesOuterScreen =
+        (worldX + pagesOuterX) *
+        (metrics.perspective / Math.max(metrics.perspective - (z + pagesOuterZ), 1));
+      const outer = Math.max(frontOuterScreen, pagesOuterScreen);
+      const screenCenter = (innerScreen + outer) / 2;
+
+      if (index >= minIndex && index <= maxIndex) {
+        const sign = direction as 1 | -1;
+        result.set(index, {
+          x: sign * worldX,
+          z,
+          rotateY: -sign * angle,
+          scale,
+          screenCenter,
+        });
+      }
+      prevOuter = outer;
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Transforms for a visible slice of the shelf at a potentially fractional
+ * `position`. Each book keeps its own fitted width/height, and side fan
+ * spacing is solved from the actual neighbouring book sizes. For identical
+ * sizes this matches `computeBookTransform(index - position, metrics)`.
+ */
+export function computeShelfTransforms(
+  position: number,
+  sizes: ShelfBookSize[],
+  metrics: ShelfMetrics,
+  startIndex: number,
+  endIndex: number,
+): ShelfBookTransform[] {
+  const count = sizes.length;
+  if (count === 0 || endIndex < startIndex) return [];
+
+  const floorPosition = Math.floor(position);
+  const fraction = position - floorPosition;
+  const config0 = buildShelfLayoutConfig(floorPosition, sizes, metrics, startIndex, endIndex);
+  const config1 =
+    fraction > 1e-9
+      ? buildShelfLayoutConfig(floorPosition + 1, sizes, metrics, startIndex, endIndex)
+      : config0;
+
+  const fallback = getDefaultBookSize(metrics);
+  const fadeStart = metrics.stageWidth / 2 - metrics.bookWidth * 0.1;
+  const fadeEnd = metrics.stageWidth / 2 + metrics.bookWidth * 0.6;
+  const fadeSpan = Math.max(fadeEnd - fadeStart, 1);
+  const transforms: ShelfBookTransform[] = [];
+
+  for (let index = startIndex; index <= endIndex; index++) {
+    const size = sizes[index] ?? fallback;
+    const a = config0.get(index);
+    const b = config1.get(index);
+    if (!a || !b) {
+      transforms.push({
+        x: 0,
+        y: 0,
+        z: 0,
+        rotateY: 0,
+        scale: 1,
+        opacity: 0,
+        zIndex: 0,
+      });
+      continue;
+    }
+    const mix = (from: number, to: number) => from + (to - from) * fraction;
+    const x = mix(a.x, b.x);
+    const z = mix(a.z, b.z);
+    const scale = mix(a.scale, b.scale);
+    const rotateY = mix(a.rotateY, b.rotateY);
+    const screenCenter = mix(a.screenCenter, b.screenCenter);
+    // Align every book's projected bottom edge to the same shelf baseline;
+    // shorter (wider-than-tall) covers then stand on the floor instead of
+    // floating in the middle of the shelf.
+    const y = (metrics.bookHeight / 2) * (1 - z / metrics.perspective) - scale * (size.height / 2);
+    const abs = Math.abs(index - position);
+    transforms.push({
+      x,
+      y,
+      z,
+      rotateY,
+      scale,
+      opacity: clamp((fadeEnd - screenCenter) / fadeSpan, 0, 1),
+      zIndex: 1000 - Math.round(abs * 100),
+    });
+  }
+
+  return transforms;
+}
+
 export interface ShelfMetrics {
   stageWidth: number;
   stageHeight: number;
@@ -29,6 +220,23 @@ export interface ShelfBookTransform {
   scale: number;
   opacity: number;
   zIndex: number;
+}
+
+/** Per-book face dimensions; all covers fit the same shelf box at native ratio. */
+export interface ShelfBookSize {
+  width: number;
+  height: number;
+  thickness: number;
+}
+
+interface ShelfLayoutSample {
+  /** Signed world-space x offset from the centered book. */
+  x: number;
+  z: number;
+  rotateY: number;
+  scale: number;
+  /** Projected horizontal distance of the book center from the stage center. */
+  screenCenter: number;
 }
 
 export interface SpringState {

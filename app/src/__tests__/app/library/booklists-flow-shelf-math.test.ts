@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   clamp,
   clampPosition,
+  computeBookSizeForRatio,
   computeBookTransform,
   computeShelfMetrics,
+  computeShelfTransforms,
+  getDefaultBookSize,
   isSettled,
   nearestIndex,
   rubberBand,
@@ -45,6 +48,78 @@ describe('flow shelf metrics', () => {
     expect(tiny.bookWidth).toBeGreaterThan(0);
     expect(tiny.bookHeight).toBeGreaterThan(0);
     expect(tiny.radius).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('flow shelf cover aspect ratios', () => {
+  const metrics = computeShelfMetrics(1000, 600);
+
+  it('fits each cover into the standard book box without distorting its ratio', () => {
+    const standard = computeBookSizeForRatio(1 / 1.46, metrics);
+    expect(standard).toEqual({
+      width: metrics.bookWidth,
+      height: metrics.bookHeight,
+      thickness: metrics.thickness,
+    });
+
+    const tall = computeBookSizeForRatio(400 / 800, metrics);
+    expect(tall.height).toBe(metrics.bookHeight);
+    expect(tall.width).toBeLessThan(metrics.bookWidth);
+    expect(tall.width / tall.height).toBeCloseTo(0.5, 2);
+
+    const threeFour = computeBookSizeForRatio(3 / 4, metrics);
+    expect(threeFour.height).toBe(metrics.bookHeight);
+    expect(threeFour.width).toBeGreaterThan(metrics.bookWidth);
+    expect(threeFour.width / threeFour.height).toBeCloseTo(0.75, 2);
+
+    const square = computeBookSizeForRatio(1, metrics);
+    expect(square.width).toBeGreaterThan(metrics.bookWidth);
+    expect(square.height).toBeLessThan(metrics.bookHeight);
+    expect(square.width / square.height).toBeCloseTo(1, 2);
+
+    expect(computeBookSizeForRatio(null, metrics)).toEqual(getDefaultBookSize(metrics));
+  });
+
+  it('matches the uniform transform math when every book has the standard size', () => {
+    const sizes = Array.from({ length: 8 }, () => getDefaultBookSize(metrics));
+    for (const position of [0, 0.3, 1, 1.7, 4.2, 7]) {
+      const start = Math.max(0, Math.floor(position) - 3);
+      const end = Math.min(sizes.length - 1, Math.floor(position) + 3);
+      const transforms = computeShelfTransforms(position, sizes, metrics, start, end);
+      for (let index = start; index <= end; index++) {
+        const actual = transforms[index - start]!;
+        const expected = computeBookTransform(index - position, metrics);
+        expect(actual.x).toBeCloseTo(expected.x, 5);
+        expect(actual.y).toBeCloseTo(expected.y, 5);
+        expect(actual.z).toBeCloseTo(expected.z, 5);
+        expect(actual.rotateY).toBeCloseTo(expected.rotateY, 5);
+        expect(actual.scale).toBeCloseTo(expected.scale, 5);
+        expect(actual.opacity).toBeCloseTo(expected.opacity, 5);
+        expect(actual.zIndex).toBe(expected.zIndex);
+      }
+    }
+  });
+
+  it('keeps mixed-size side books visually separated and aligned to the floor', () => {
+    const sizes = [
+      computeBookSizeForRatio(0.6, metrics),
+      computeBookSizeForRatio(1, metrics),
+      computeBookSizeForRatio(1 / 1.46, metrics),
+      computeBookSizeForRatio(0.5, metrics),
+    ];
+    const transforms = computeShelfTransforms(1, sizes, metrics, 0, 3);
+    const [left, center, right, farRight] = transforms;
+    expect(center!.x).toBe(0);
+    expect(left!.x).toBeLessThan(0);
+    expect(right!.x).toBeGreaterThan(0);
+    expect(farRight!.x).toBeGreaterThan(right!.x);
+    // Each book's bottom world edge projects to the shared shelf baseline.
+    for (let index = 0; index < sizes.length; index++) {
+      const t = transforms[index]!;
+      const size = sizes[index]!;
+      const k = metrics.perspective / (metrics.perspective - t.z);
+      expect((t.y + t.scale * (size.height / 2)) * k).toBeCloseTo(metrics.bookHeight / 2, 3);
+    }
   });
 });
 

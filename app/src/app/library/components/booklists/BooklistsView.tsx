@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { MdBookmarks, MdRefresh } from 'react-icons/md';
 import { useAppRouter } from '@/hooks/useAppRouter';
@@ -47,6 +47,15 @@ interface TabState {
 }
 
 type TabsData = Record<BooklistTab, TabState>;
+
+const parseListParam = (
+  searchParams: { get(name: string): string | null } | null | undefined,
+): number | null => {
+  const listParam = searchParams?.get('list');
+  if (!listParam) return null;
+  const parsed = Number(listParam);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+};
 
 const createEmptyTab = (): TabState => ({
   items: [],
@@ -109,12 +118,35 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
   const isLoggedIn = status === 'logged_in';
   const authUserId = user?.id ?? null;
 
-  const listParam = searchParams?.get('list');
-  const selectedListId = useMemo(() => {
-    if (!listParam) return null;
-    const parsed = Number(listParam);
-    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
-  }, [listParam]);
+  const initialListId = parseListParam(searchParams);
+  // Keep the list/detail switch in local state so opening a booklist and
+  // returning are immediate (no waiting for the route/searchParams update or
+  // a Suspense fallback). The URL stays shareable/back-button friendly.
+  const [selectedListId, setSelectedListId] = useState<number | null>(initialListId);
+  const lastProgrammaticListRef = useRef<number | null>(initialListId);
+  const detailPushedRef = useRef(false);
+
+  useEffect(() => {
+    const paramListId = parseListParam(searchParams);
+    if (paramListId === lastProgrammaticListRef.current) return;
+    lastProgrammaticListRef.current = paramListId;
+    setSelectedListId(paramListId);
+  }, [searchParams]);
+
+  // Browser/hardware back (including Android system back) changes the URL
+  // without a React Router transition; mirror it into local state at once so
+  // the cached list appears immediately.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      const paramListId = parseListParam(new URLSearchParams(window.location.search));
+      lastProgrammaticListRef.current = paramListId;
+      detailPushedRef.current = paramListId !== null;
+      setSelectedListId(paramListId);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const [selectedTab, setSelectedTab] = useState<BooklistTab | null>(null);
   const activeTab: BooklistTab =
@@ -379,26 +411,56 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
 
   const openBooklist = useCallback(
     (id: number) => {
-      router.push(buildLibraryUrl(id));
+      lastProgrammaticListRef.current = id;
+      setSelectedListId(id);
+      const url = buildLibraryUrl(id);
+      if (
+        typeof window !== 'undefined' &&
+        window.history &&
+        typeof window.history.pushState === 'function'
+      ) {
+        try {
+          // Shallow history update: Next.js syncs searchParams without a
+          // navigation transition, avoiding Suspense white flashes and
+          // keeping the list subtree mounted underneath the detail view.
+          // State stays null so Next's internal history state is untouched.
+          window.history.pushState(null, '', url);
+          detailPushedRef.current = true;
+          return;
+        } catch {
+          // Fall back to the router if history manipulation is unavailable.
+        }
+      }
+      detailPushedRef.current = false;
+      router.push(url);
     },
     [buildLibraryUrl, router],
   );
 
   const backToList = useCallback(() => {
-    router.push(buildLibraryUrl(null));
+    lastProgrammaticListRef.current = null;
+    setSelectedListId(null);
+    const canPop = detailPushedRef.current;
+    detailPushedRef.current = false;
+    const url = buildLibraryUrl(null);
+    if (typeof window !== 'undefined' && window.history) {
+      if (canPop) {
+        // The detail entry was pushed by openBooklist: pop it so browser /
+        // Android back does not bounce straight back into the detail view.
+        window.history.back();
+        return;
+      }
+      if (typeof window.history.pushState === 'function') {
+        try {
+          window.history.pushState(null, '', url);
+          return;
+        } catch {
+          // Fall through to router.
+        }
+      }
+    }
+    router.push(url);
   }, [buildLibraryUrl, router]);
-
-  if (selectedListId !== null) {
-    return (
-      <BooklistDetail
-        key={`${selectedListId}:${status}:${host ?? ''}:${authUserId ?? ''}`}
-        booklistId={selectedListId}
-        onBack={backToList}
-        handleBookDownload={handleBookDownload}
-        bottomInset={bottomInset}
-      />
-    );
-  }
 
   const tabOptions: { value: BooklistTab; label: string }[] = isLoggedIn
     ? [
@@ -502,31 +564,65 @@ const BooklistsView: React.FC<BooklistsViewProps> = ({ handleBookDownload, botto
     );
   };
 
+  const detailOpen = selectedListId !== null;
+  const listWasVisibleRef = useRef(initialListId === null);
+  if (!detailOpen) listWasVisibleRef.current = true;
+  const showList = !detailOpen || listWasVisibleRef.current;
+
   return (
-    <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
-      <div className='min-h-0 flex-1 overflow-y-auto px-4 pb-10 sm:px-6'>
-        <div className='mx-auto w-full max-w-5xl pt-1'>
-          <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
-            <div>
-              <h1 className='text-xl font-semibold'>{_('Booklists')}</h1>
-              <p className='text-base-content/70 mt-0.5 text-sm'>
-                {_('Browse reading lists shared on MyBooks.')}
-              </p>
+    <div className='relative flex min-h-0 flex-1 flex-col overflow-hidden'>
+      {/* Keep the list (and its decoded cover images / scroll offset) mounted
+          underneath the detail overlay so going back never flashes gray cover
+          placeholders or refetches the list. Deep-linked detail entries skip
+          mounting the list until the user navigates back. */}
+      {showList ? (
+        <div
+          data-testid='booklist-list-panel'
+          className='flex min-h-0 flex-1 flex-col overflow-hidden'
+          aria-hidden={detailOpen || undefined}
+          inert={detailOpen}
+        >
+          <div className='min-h-0 flex-1 overflow-y-auto px-4 pb-10 sm:px-6'>
+            <div className='mx-auto w-full max-w-5xl pt-1'>
+              <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
+                <div>
+                  <h1 className='text-xl font-semibold'>{_('Booklists')}</h1>
+                  <p className='text-base-content/70 mt-0.5 text-sm'>
+                    {_('Browse reading lists shared on MyBooks.')}
+                  </p>
+                </div>
+                <SegmentedControl<BooklistTab>
+                  options={tabOptions}
+                  value={activeTab}
+                  onChange={setSelectedTab}
+                  ariaLabel={_('Booklist Categories')}
+                />
+              </div>
+              {renderTabContent()}
+              {connectionStatus === 'unreachable' ? (
+                <p className='text-base-content/70 mt-4 text-center text-xs'>
+                  {_('MyBooks Offline')}
+                </p>
+              ) : null}
             </div>
-            <SegmentedControl<BooklistTab>
-              options={tabOptions}
-              value={activeTab}
-              onChange={setSelectedTab}
-              ariaLabel={_('Booklist Categories')}
-            />
+            <div aria-hidden style={{ height: bottomInset }} />
           </div>
-          {renderTabContent()}
-          {connectionStatus === 'unreachable' ? (
-            <p className='text-base-content/70 mt-4 text-center text-xs'>{_('MyBooks Offline')}</p>
-          ) : null}
         </div>
-        <div aria-hidden style={{ height: bottomInset }} />
-      </div>
+      ) : null}
+      {selectedListId !== null ? (
+        <div
+          data-testid='booklist-detail-panel'
+          className='bg-base-100 absolute inset-0 z-30 flex min-h-0 flex-col'
+        >
+          <BooklistDetail
+            key={`${selectedListId}:${status}:${host ?? ''}:${authUserId ?? ''}`}
+            booklistId={selectedListId}
+            onBack={backToList}
+            handleBookDownload={handleBookDownload}
+            bottomInset={bottomInset}
+          />
+        </div>
+      ) : null}
     </div>
   );
 };

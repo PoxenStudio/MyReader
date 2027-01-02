@@ -269,7 +269,7 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
   return (
     <div
       className={clsx(
-        'pointer-events-none absolute inset-y-1 end-0 z-20 flex items-center pe-1',
+        'pointer-events-none absolute inset-y-1 end-0 z-20 flex items-center pe-1 sm:pe-2',
         className,
       )}
     >
@@ -277,17 +277,26 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
         ref={navRef}
         aria-label={_('Alphabet index')}
         data-shelf-nodrag
-        className='booklist-alphabet-index bg-base-100/70 border-base-300/70 pointer-events-auto relative flex w-7 flex-col rounded-full border py-0.5 shadow-sm backdrop-blur-sm select-none'
-        style={{ height: 'min(100%, 432px)', touchAction: 'none' }}
+        className='booklist-alphabet-index bg-base-100/75 ring-base-200/60 pointer-events-auto relative flex w-9 flex-col rounded-full shadow-lg ring-1 backdrop-blur-md select-none'
+        style={{ height: 'min(100%, 468px)', touchAction: 'none' }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={(event) => finishPointer(event, false)}
         onPointerCancel={(event) => finishPointer(event, true)}
       >
+        <span
+          aria-hidden='true'
+          className='pointer-events-none absolute start-[9px] top-2 bottom-2 w-px'
+          style={{
+            background:
+              'linear-gradient(to bottom, transparent, oklch(var(--bc) / 0.2) 10%, oklch(var(--bc) / 0.2) 90%, transparent)',
+          }}
+        />
         {INDEX_LETTERS.map((letter) => {
           const group = groupByLetter.get(letter);
           const count = group?.count ?? 0;
           const isActive = letter === activeLetter && count > 0;
+          const isHovered = bubbleLetter === letter && count > 0;
           const label =
             count > 0
               ? `${letter} · ${count} ${count === 1 ? _('book') : _('books')}`
@@ -345,14 +354,41 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
                 }
               }}
               className={clsx(
-                'flex min-h-0 w-full flex-1 items-center justify-center rounded-full text-[0.6rem] leading-none font-medium transition-colors sm:text-[0.65rem]',
-                count <= 0
-                  ? 'text-base-content/25 cursor-default'
-                  : 'text-base-content/70 hover:text-base-content cursor-pointer',
-                isActive && 'bg-primary/15 text-primary font-semibold',
+                'group relative flex min-h-0 w-full flex-1 items-center gap-[3px] ps-[7px] pe-[5px] outline-none',
+                count <= 0 ? 'cursor-default' : 'cursor-pointer',
               )}
             >
-              {letter}
+              <span
+                aria-hidden='true'
+                className='relative z-10 flex h-2 w-1 shrink-0 items-center justify-center'
+              >
+                <span
+                  className={clsx(
+                    'block rounded-full transition-all duration-150',
+                    count <= 0
+                      ? 'h-[2px] w-[2px] bg-base-content/10'
+                      : isActive
+                        ? 'bg-primary ring-primary/15 h-[5px] w-[5px] ring-4'
+                        : isHovered
+                          ? 'h-[4px] w-[4px] bg-base-content/60'
+                          : 'h-[3px] w-[3px] bg-base-content/35 group-hover:scale-125 group-hover:bg-base-content/60',
+                  )}
+                />
+              </span>
+              <span
+                className={clsx(
+                  'flex h-full max-h-[1.05rem] min-w-[1.05rem] flex-1 items-center justify-center rounded-full text-[0.62rem] leading-none tracking-tight transition-all duration-150',
+                  count <= 0
+                    ? 'text-base-content/20 font-medium'
+                    : isActive
+                      ? 'bg-primary/15 text-primary ring-primary/20 font-bold ring-1'
+                      : isHovered
+                        ? 'text-base-content font-semibold'
+                        : 'text-base-content/65 font-medium group-hover:text-base-content',
+                )}
+              >
+                {letter}
+              </span>
             </button>
           );
         })}
@@ -360,33 +396,68 @@ const BooklistAlphabetIndex: React.FC<BooklistAlphabetIndexProps> = ({
           <div
             data-testid='alphabet-index-bubble'
             aria-hidden='true'
-            className='border-base-300 bg-base-100/95 text-base-content pointer-events-none absolute z-30 flex w-max max-w-[12rem] flex-col gap-0.5 rounded-xl border px-2.5 py-2 shadow-lg backdrop-blur'
+            className='alphabet-index-bubble border-base-200/70 bg-base-100/95 text-base-content pointer-events-none absolute z-30 w-max max-w-[min(14rem,calc(100vw-4.5rem))] overflow-hidden rounded-2xl border shadow-2xl backdrop-blur-md'
             style={{
               insetInlineEnd: '100%',
-              marginInlineEnd: '0.5rem',
-              top: `clamp(52px, ${bubbleTopPercent.toFixed(2)}%, calc(100% - 52px))`,
+              marginInlineEnd: '0.55rem',
+              top: `clamp(62px, ${bubbleTopPercent.toFixed(2)}%, calc(100% - 62px))`,
               transform: 'translateY(-50%)',
             }}
           >
-            <div className='text-primary text-xl leading-none font-bold'>{bubbleLetter}</div>
-            <div className='text-base-content/70 text-[0.65rem] leading-tight'>
-              {bubbleCountLabel}
+            <span
+              aria-hidden='true'
+              className='bg-primary absolute start-3 top-3 bottom-3 w-[3px] rounded-full'
+            />
+            <div className='flex flex-col gap-1 py-2.5 ps-7 pe-3.5'>
+              <div className='flex items-baseline gap-1.5'>
+                <span className='text-primary text-[1.35rem] leading-none font-bold tracking-tight'>
+                  {bubbleLetter}
+                </span>
+                <span className='text-base-content/55 text-[0.68rem] leading-none font-medium'>
+                  {bubbleCountLabel}
+                </span>
+              </div>
+              {bubbleGroup.titles.length > 0 ? (
+                <div className='flex max-w-[11.5rem] flex-col gap-0.5'>
+                  {bubbleGroup.titles.slice(0, 2).map((title, index) => (
+                    <div
+                      key={`${index}-${title}`}
+                      className='text-base-content/80 truncate text-[0.68rem] leading-snug'
+                    >
+                      《{title}》
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {loadingMore ? (
+                <div className='text-base-content/50 flex items-center gap-1 text-[0.62rem] leading-snug'>
+                  <span className='loading loading-spinner loading-xs' aria-hidden />
+                  {_('Loading...')}
+                </div>
+              ) : null}
             </div>
-            {bubbleGroup.titles.slice(0, 2).map((title, index) => (
-              <div
-                key={`${index}-${title}`}
-                className='text-base-content/80 max-w-[10rem] truncate text-[0.65rem] leading-tight'
-              >
-                {title}
-              </div>
-            ))}
-            {loadingMore ? (
-              <div className='text-base-content/50 text-[0.6rem] leading-tight'>
-                {_('Loading...')}
-              </div>
-            ) : null}
           </div>
         ) : null}
+        <style jsx>{`
+          .alphabet-index-bubble {
+            animation: booklist-bubble-in 140ms ease-out;
+          }
+          @keyframes booklist-bubble-in {
+            from {
+              opacity: 0;
+              transform: translateY(-50%) scale(0.96);
+            }
+            to {
+              opacity: 1;
+              transform: translateY(-50%) scale(1);
+            }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .alphabet-index-bubble {
+              animation: none;
+            }
+          }
+        `}</style>
       </nav>
       <div className='sr-only' aria-live='polite'>
         {liveText}

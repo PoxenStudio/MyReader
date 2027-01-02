@@ -6,6 +6,7 @@ import { MdMenuBook } from 'react-icons/md';
 import { useResolvedCoverUrlState } from '@/hooks/useResolvedCoverUrl';
 import { resolveMyBooksCoverUrl } from '@/utils/bookConverter';
 import type { MyBooksBooklistCover } from '@/services/mybooksService';
+import { rememberCoverAspectRatio } from './bookCoverAspect';
 
 interface BooklistCoverProps {
   book: Pick<MyBooksBooklistCover, 'book_id' | 'title' | 'img' | 'thumb'>;
@@ -15,6 +16,14 @@ interface BooklistCoverProps {
   preferThumb?: boolean;
   /** Hide the image from assistive tech when adjacent text already names it. */
   decorative?: boolean;
+  /**
+   * How the image fits its box. `contain` keeps the complete cover visible
+   * (used by the flow shelf, where the box itself adopts the cover ratio);
+   * `cover` fills the box for fixed aspect-ratio thumbnails.
+   */
+  fit?: 'contain' | 'cover';
+  /** Reports the decoded image's natural dimensions for aspect-aware layouts. */
+  onNaturalSize?: (width: number, height: number, sourcePath: string) => void;
 }
 
 /**
@@ -23,7 +32,15 @@ interface BooklistCoverProps {
  * covers into a blob URL with the MyBooks cookies attached).
  */
 const BooklistCover: React.FC<BooklistCoverProps> = memo(
-  ({ book, className, eager, preferThumb = false, decorative = false }) => {
+  ({
+    book,
+    className,
+    eager,
+    preferThumb = false,
+    decorative = false,
+    fit = 'contain',
+    onNaturalSize,
+  }) => {
     const primary = book.img?.trim() ?? '';
     const thumb = book.thumb?.trim() ?? '';
     const ordered = preferThumb ? [thumb, primary] : [primary, thumb];
@@ -37,6 +54,8 @@ const BooklistCover: React.FC<BooklistCoverProps> = memo(
     }));
     const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
     const imgRef = useRef<HTMLImageElement | null>(null);
+    const onNaturalSizeRef = useRef(onNaturalSize);
+    onNaturalSizeRef.current = onNaturalSize;
 
     // Reset candidate state during render when the book or candidate list
     // changes so we never paint a frame with state from the previous one.
@@ -48,6 +67,13 @@ const BooklistCover: React.FC<BooklistCoverProps> = memo(
     const url = current.failed || resolved.failed ? null : resolved.url;
     const hasSource = rawPath !== null;
     const hasFallback = current.index + 1 < candidates.length;
+
+    const reportNaturalSize = useCallback((img: HTMLImageElement, sourcePath: string | null) => {
+      const { naturalWidth, naturalHeight } = img;
+      if (naturalWidth <= 0 || naturalHeight <= 0) return;
+      if (sourcePath) rememberCoverAspectRatio(sourcePath, naturalWidth, naturalHeight);
+      onNaturalSizeRef.current?.(naturalWidth, naturalHeight, sourcePath ?? '');
+    }, []);
 
     const advanceCandidate = useCallback(() => {
       setSelection((prev) => {
@@ -72,8 +98,11 @@ const BooklistCover: React.FC<BooklistCoverProps> = memo(
       if (!url || !img || !img.complete || img.naturalWidth === 0) return;
       const absoluteUrl =
         typeof window !== 'undefined' ? new URL(url, window.location.href).href : url;
-      if (img.currentSrc === absoluteUrl) setLoadedUrl(url);
-    }, [url]);
+      if (img.currentSrc === absoluteUrl || img.src === absoluteUrl) {
+        setLoadedUrl(url);
+        reportNaturalSize(img, rawPath);
+      }
+    }, [rawPath, reportNaturalSize, url]);
 
     // While a remote cover URL is resolving (or a fallback candidate is about
     // to be tried), show only the neutral surface instead of flashing the
@@ -99,10 +128,14 @@ const BooklistCover: React.FC<BooklistCoverProps> = memo(
             decoding='async'
             loading={eager ? 'eager' : 'lazy'}
             className={clsx(
-              'h-full w-full object-cover select-none transition-opacity duration-150 motion-reduce:transition-none',
+              'h-full w-full select-none transition-opacity duration-150 motion-reduce:transition-none',
+              fit === 'contain' ? 'object-contain' : 'object-cover',
               loaded ? 'opacity-100' : 'opacity-0',
             )}
-            onLoad={() => setLoadedUrl(url)}
+            onLoad={(event) => {
+              setLoadedUrl(url);
+              reportNaturalSize(event.currentTarget, rawPath);
+            }}
             onError={advanceCandidate}
           />
         ) : showPlaceholder ? (

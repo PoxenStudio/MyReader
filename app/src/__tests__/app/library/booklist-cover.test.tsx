@@ -99,4 +99,21 @@ describe('BooklistCover', () => {
       '/get/cover/5.jpg',
     );
   });
+
+  it('keeps the natural cover ratio by default and reports decoded dimensions', () => {
+    const onNaturalSize = vi.fn();
+    render(<BooklistCover book={book} onNaturalSize={onNaturalSize} />);
+    const img = screen.getByRole('img', { name: 'Dune' });
+    expect(img.className).toContain('object-contain');
+
+    Object.defineProperty(img, 'naturalWidth', { value: 300, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 600, configurable: true });
+    fireEvent.load(img);
+    expect(onNaturalSize).toHaveBeenCalledWith(300, 600, '/get/cover/5.jpg');
+  });
+
+  it('still supports object-cover for fixed-ratio boxes', () => {
+    render(<BooklistCover book={book} fit='cover' />);
+    expect(screen.getByRole('img', { name: 'Dune' }).className).toContain('object-cover');
+  });
 });

@@ -203,15 +203,45 @@ describe('BooklistsView', () => {
     cleanup();
   });
 
-  it('renders the logged-in user booklists and opens a list', async () => {
+  it('renders the logged-in user booklists and opens a list without a route transition', async () => {
     renderView();
 
     expect(await screen.findByText('My Shelf')).toBeTruthy();
     expect(mineSpy).toHaveBeenCalledTimes(1);
     expect(publicSpy).not.toHaveBeenCalled();
 
+    window.history.replaceState(null, '', '/library?source=cloud&type=booklists');
     fireEvent.click(screen.getByText('My Shelf'));
-    expect(routerSpy.push).toHaveBeenCalledWith('/library?source=cloud&type=booklists&list=7');
+
+    expect(window.location.search).toContain('list=7');
+    expect(routerSpy.push).not.toHaveBeenCalled();
+    expect(await screen.findByTestId('booklist-detail-panel')).toBeTruthy();
+    // The list stays mounted underneath the detail overlay.
+    const listPanel = screen.getByTestId('booklist-list-panel');
+    expect(listPanel.getAttribute('aria-hidden')).toBe('true');
+    expect(listPanel.hasAttribute('inert')).toBe(true);
+  });
+
+  it('returns to the mounted list instantly without refetching or remounting covers', async () => {
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    renderView();
+    expect(await screen.findByText('My Shelf')).toBeTruthy();
+    window.history.replaceState(null, '', '/library?source=cloud&type=booklists');
+    fireEvent.click(screen.getByText('My Shelf'));
+    expect(await screen.findByTestId('booklist-detail-panel')).toBeTruthy();
+    await screen.findByRole('region', { name: 'Book Flow Shelf' });
+    expect(mineSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Booklists' }));
+
+    expect(screen.queryByTestId('booklist-detail-panel')).toBeNull();
+    const listPanel = screen.getByTestId('booklist-list-panel');
+    expect(listPanel.getAttribute('aria-hidden')).toBeNull();
+    expect(listPanel.hasAttribute('inert')).toBe(false);
+    expect(screen.getByText('My Shelf')).toBeTruthy();
+    expect(mineSpy).toHaveBeenCalledTimes(1);
+    expect(backSpy).toHaveBeenCalled();
+    backSpy.mockRestore();
   });
 
   it('shows only public booklists when logged out', async () => {

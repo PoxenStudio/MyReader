@@ -21,7 +21,8 @@ import BooklistCover from './BooklistCover';
 import {
   clamp,
   clampPosition,
-  computeBookTransform,
+  computeBookSizeForRatio,
+  computeShelfTransforms,
   computeShelfMetrics,
   isSettled,
   nearestIndex,
@@ -29,8 +30,10 @@ import {
   stepSpring,
   visibleIndices,
   wheelDeltaToBooks,
+  type ShelfBookSize,
   type ShelfMetrics,
 } from './flowShelfMath';
+import { peekCoverAspectRatio, rememberCoverAspectRatio } from './bookCoverAspect';
 
 export interface BookFlowShelfGoToOptions {
   /** Open the target book's back face once the shelf has settled on it. */
@@ -110,6 +113,7 @@ const TAP_MAX_MS = 500;
 const WHEEL_SNAP_MS = 140;
 const DRAG_VELOCITY_IDLE_MS = 80;
 const COMPACT_BOOK_WIDTH = 160;
+const COMPACT_BOOK_HEIGHT = 240;
 const WHEEL_LINE_PX = 40;
 /** Jumps farther than this land directly instead of springing across. */
 const FAST_JUMP_DISTANCE = 3;
@@ -135,11 +139,23 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
     const [range, setRange] = useState<[number, number]>(() =>
       visibleIndices(startIndex, initialMetrics.radius, books.length),
     );
+    const [coverRatios, setCoverRatios] = useState<ReadonlyMap<number, number>>(() => new Map());
 
     const stageRef = useRef<HTMLDivElement | null>(null);
     const booksRef = useRef(books);
     const countRef = useRef(books.length);
     const metricsRef = useRef(initialMetrics);
+    const bookSizes = useMemo<ShelfBookSize[]>(() => {
+      return books.map((book) => {
+        const ratio =
+          coverRatios.get(book.book_id) ??
+          peekCoverAspectRatio(book.img) ??
+          peekCoverAspectRatio(book.thumb);
+        return computeBookSizeForRatio(ratio, metrics);
+      });
+    }, [books, coverRatios, metrics]);
+    const bookSizesRef = useRef(bookSizes);
+    bookSizesRef.current = bookSizes;
     const rangeRef = useRef<[number, number]>(range);
     const activeRef = useRef(startIndex);
     const flippedIdRef = useRef<number | null>(null);
@@ -249,13 +265,16 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
     const applyPosition = useCallback((position: number) => {
       const metricsNow = metricsRef.current;
       const booksNow = booksRef.current;
+      const sizesNow = bookSizesRef.current;
       const [start, end] = rangeRef.current;
+      const transforms = computeShelfTransforms(position, sizesNow, metricsNow, start, end);
       for (let index = start; index <= end; index++) {
         const book = booksNow[index];
         if (!book) continue;
         const el = bookElsRef.current.get(book.book_id);
         if (!el) continue;
-        const t = computeBookTransform(index - position, metricsNow);
+        const t = transforms[index - start];
+        if (!t) continue;
         const next = {
           transform: `translate3d(${t.x.toFixed(2)}px, ${t.y.toFixed(2)}px, ${t.z.toFixed(2)}px) rotateY(${t.rotateY.toFixed(2)}deg) scale(${t.scale.toFixed(4)})`,
           opacity: t.opacity.toFixed(3),
@@ -894,6 +913,23 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
       }
     };
 
+    const handleCoverNaturalSize = useCallback(
+      (bookId: number, width: number, height: number, sourcePath: string) => {
+        if (width <= 0 || height <= 0) return;
+        const ratio = width / height;
+        if (!Number.isFinite(ratio) || ratio <= 0) return;
+        if (sourcePath) rememberCoverAspectRatio(sourcePath, width, height);
+        setCoverRatios((prev) => {
+          const existing = prev.get(bookId);
+          if (existing !== undefined && Math.abs(existing - ratio) < 0.0005) return prev;
+          const next = new Map(prev);
+          next.set(bookId, ratio);
+          return next;
+        });
+      },
+      [],
+    );
+
     const renderedBooks = useMemo(() => {
       const items: { book: MyBooksBooklistCover; index: number }[] = [];
       for (let index = range[0]; index <= range[1]; index++) {
@@ -904,7 +940,6 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
     }, [books, range]);
 
     const activeBook = books[activeIndex];
-    const compactBack = metrics.bookWidth < COMPACT_BOOK_WIDTH;
     const stageStyle = {
       perspective: `${metrics.perspective}px`,
       '--bf-h': `${metrics.bookHeight}px`,
@@ -934,6 +969,11 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
         <div className={clsx('bookflow-track', !ready && 'opacity-0')}>
           {renderedBooks.map(({ book, index }) => {
             const flipped = flippedId === book.book_id;
+            const size = bookSizes[index] ?? bookSizes[bookSizes.length - 1];
+            const width = size?.width ?? metrics.bookWidth;
+            const height = size?.height ?? metrics.bookHeight;
+            const thickness = size?.thickness ?? metrics.thickness;
+            const compactBack = width < COMPACT_BOOK_WIDTH || height < COMPACT_BOOK_HEIGHT;
             return (
               <div
                 key={book.book_id}
@@ -942,18 +982,32 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
                 className={clsx('bookflow-book', index === activeIndex && 'is-active')}
                 style={
                   {
-                    width: `${metrics.bookWidth}px`,
-                    height: `${metrics.bookHeight}px`,
-                    marginLeft: `${-metrics.bookWidth / 2}px`,
-                    marginTop: `${-metrics.bookHeight / 2}px`,
-                    '--bf-t': `${metrics.thickness}px`,
+                    width: `${width}px`,
+                    height: `${height}px`,
+                    marginLeft: `${-width / 2}px`,
+                    marginTop: `${-height / 2}px`,
+                    '--bf-t': `${thickness}px`,
                   } as React.CSSProperties
                 }
               >
                 <div className='bookflow-book-shadow' aria-hidden />
                 <div className={clsx('bookflow-flip', flipped && 'is-flipped')}>
                   <div className='bookflow-face bookflow-front'>
-                    <BooklistCover book={book} eager decorative className='bookflow-cover' />
+                    <BooklistCover
+                      book={book}
+                      eager
+                      decorative
+                      fit='contain'
+                      className='bookflow-cover'
+                      onNaturalSize={(naturalWidth, naturalHeight, sourcePath) =>
+                        handleCoverNaturalSize(
+                          book.book_id,
+                          naturalWidth,
+                          naturalHeight,
+                          sourcePath,
+                        )
+                      }
+                    />
                   </div>
                   <div
                     className='bookflow-face bookflow-back'

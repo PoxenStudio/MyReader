@@ -493,6 +493,93 @@ let summaryWritesSincePrune = 0;
 
 // ---- Booklist list tab cache ----
 
+const LIST_MIRROR_PREFIX = 'myreader:booklist-list-cache:v1:';
+const LIST_MIRROR_MAX_CHARS = 512 * 1024;
+
+function canUseListMirror(): boolean {
+  // Custom persistence is a test seam; the sync mirror belongs to the real
+  // browser storage stack only.
+  return activePersistence === defaultPersistence;
+}
+
+function listMirrorKey(key: string): string {
+  return `${LIST_MIRROR_PREFIX}${key}`;
+}
+
+function stripBooklistForMirror(booklist: MyBooksBooklist): MyBooksBooklist {
+  const copy: MyBooksBooklist = { ...booklist };
+  delete copy.books;
+  if (Array.isArray(copy.cover_books)) {
+    copy.cover_books = copy.cover_books.slice(0, 4);
+  }
+  return copy;
+}
+
+/**
+ * Synchronous localStorage mirror of the list tabs. IndexedDB remains the
+ * durable store; this layer lets a cold mount (return from the reader, page
+ * reload, app restart) paint cached booklists on the very first frame instead
+ * of flashing a spinner while the async IDB read resolves.
+ */
+function readBooklistListMirror(key: string, tab: BooklistTab): CachedBooklistList | null {
+  if (!canUseListMirror() || typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(listMirrorKey(key));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) {
+      throw new Error('invalid mirror entry');
+    }
+    const entry = parsed as Partial<CachedBooklistList>;
+    if (
+      entry.key !== key ||
+      entry.tab !== tab ||
+      entry.schemaVersion !== BOOKLIST_CACHE_SCHEMA_VERSION ||
+      typeof entry.fetchedAt !== 'number' ||
+      !Number.isFinite(entry.fetchedAt) ||
+      !Array.isArray(entry.booklists)
+    ) {
+      throw new Error('invalid mirror entry');
+    }
+    return entry as CachedBooklistList;
+  } catch {
+    try {
+      window.localStorage.removeItem(listMirrorKey(key));
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+}
+
+function writeBooklistListMirror(entry: CachedBooklistList): void {
+  if (!canUseListMirror() || typeof window === 'undefined') return;
+  try {
+    const mirrorEntry: CachedBooklistList = {
+      ...entry,
+      booklists: entry.booklists.map(stripBooklistForMirror),
+    };
+    const serialized = JSON.stringify(mirrorEntry);
+    const mirrorKey = listMirrorKey(entry.key);
+    if (serialized.length > LIST_MIRROR_MAX_CHARS) {
+      window.localStorage.removeItem(mirrorKey);
+      return;
+    }
+    window.localStorage.setItem(mirrorKey, serialized);
+  } catch {
+    // Quota / private-mode failures fall back to memory + IndexedDB.
+  }
+}
+
+function removeBooklistListMirror(key: string): void {
+  if (!canUseListMirror() || typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(listMirrorKey(key));
+  } catch {
+    // ignore
+  }
+}
+
 export function peekBooklistListCache(
   tab: BooklistTab,
   context?: BooklistCacheContext,
@@ -503,9 +590,15 @@ export function peekBooklistListCache(
     if (!scope) return null;
     const key = listCacheKey(resolved.host, scope, tab);
     const entry = memoryLists.get(key);
-    if (!entry) return null;
+    if (!entry) {
+      const mirror = readBooklistListMirror(key, tab);
+      if (!mirror) return null;
+      memoryLists.set(key, mirror);
+      return mirror;
+    }
     if (!hasCurrentSchema(entry)) {
       memoryLists.delete(key);
+      removeBooklistListMirror(key);
       void safeDelete('lists', key);
       return null;
     }
@@ -529,17 +622,26 @@ export async function readBooklistListCache(
     if (memoryEntry) {
       if (hasCurrentSchema(memoryEntry)) return memoryEntry;
       memoryLists.delete(key);
+      removeBooklistListMirror(key);
       await safeDelete('lists', key);
       return null;
+    }
+
+    const mirrorEntry = readBooklistListMirror(key, tab);
+    if (mirrorEntry) {
+      memoryLists.set(key, mirrorEntry);
+      return mirrorEntry;
     }
 
     const stored = await safeGet<CachedBooklistList>('lists', key);
     if (!stored) return null;
     if (!hasCurrentSchema(stored)) {
       await safeDelete('lists', key);
+      removeBooklistListMirror(key);
       return null;
     }
     memoryLists.set(key, stored);
+    writeBooklistListMirror(stored);
     return stored;
   } catch {
     return null;
@@ -566,6 +668,7 @@ export async function writeBooklistListCache(
       schemaVersion: BOOKLIST_CACHE_SCHEMA_VERSION,
     };
     memoryLists.set(key, entry);
+    writeBooklistListMirror(entry);
     await safePut('lists', entry);
   } catch {
     // never throw

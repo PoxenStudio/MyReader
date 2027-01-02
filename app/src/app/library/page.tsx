@@ -1885,9 +1885,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   }
 
   const showBookshelf = !isCustomCloudView && (libraryLoaded || libraryBooks.length > 0);
-  const booklistsBottomInset = appService?.hasSafeAreaInset
-    ? (insets?.bottom ?? 0) * 0.33
-    : 0;
+  const booklistsBottomInset = appService?.hasSafeAreaInset ? (insets?.bottom ?? 0) * 0.33 : 0;
 
   return (
     <div
@@ -2291,7 +2289,13 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
 
 const LibraryPage = () => {
   return (
-    <Suspense fallback={<div className='full-height' />}>
+    <Suspense
+      fallback={
+        <div className='full-height bg-base-100 flex items-center justify-center'>
+          <span className='loading loading-spinner loading-md' role='status' aria-label='Loading' />
+        </div>
+      }
+    >
       <LibraryPageWithSearchParams />
     </Suspense>
   );

@@ -607,4 +607,36 @@ describe('BookFlowShelf', () => {
     runFrames();
     expect(ref.current?.getActiveIndex()).toBe(2);
   });
+
+  it('sizes each book face from its natural cover aspect ratio', () => {
+    const custom: MyBooksBooklistCover[] = [
+      { book_id: 501, title: 'Tall', img: '/get/cover/aspect-tall.jpg', thumb: '', href: '' },
+      { book_id: 502, title: 'Wide', img: '/get/cover/aspect-wide.jpg', thumb: '', href: '' },
+    ];
+    render(<BookFlowShelf books={custom} renderBack={renderBack} />);
+    const stage = screen.getByRole('region', { name: 'Book Flow Shelf' });
+    const tallEl = stage.querySelector('[data-book-index="0"]') as HTMLElement;
+    const wideEl = stage.querySelector('[data-book-index="1"]') as HTMLElement;
+    expect(tallEl.style.width).toBe('320px');
+    expect(tallEl.style.height).toBe('467px');
+    expect(tallEl.querySelector('img')?.className).toContain('object-contain');
+
+    const tallImg = tallEl.querySelector('img') as HTMLImageElement;
+    Object.defineProperty(tallImg, 'naturalWidth', { value: 300, configurable: true });
+    Object.defineProperty(tallImg, 'naturalHeight', { value: 600, configurable: true });
+    fireEvent.load(tallImg);
+
+    expect(tallEl.style.width).toBe('234px');
+    expect(tallEl.style.height).toBe('467px');
+    expect(tallEl.style.getPropertyValue('--bf-t')).toBe('13px');
+    expect(tallEl.style.transform).toContain('translate3d(0.00px, 0.00px, 0.00px)');
+
+    const wideImg = wideEl.querySelector('img') as HTMLImageElement;
+    Object.defineProperty(wideImg, 'naturalWidth', { value: 800, configurable: true });
+    Object.defineProperty(wideImg, 'naturalHeight', { value: 400, configurable: true });
+    fireEvent.load(wideImg);
+
+    expect(wideEl.style.width).toBe('378px');
+    expect(wideEl.style.height).toBe('189px');
+  });
 });

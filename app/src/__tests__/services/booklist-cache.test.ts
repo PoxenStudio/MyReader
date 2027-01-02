@@ -20,6 +20,7 @@ import {
   getBooklistCacheContext,
   isBooklistListCacheFresh,
   isBookSummaryCacheFresh,
+  peekBooklistListCache,
   peekBookSummaryCache,
   readBooklistDetailCache,
   readBooklistListCache,
@@ -963,6 +964,44 @@ describe('booklistCache', () => {
 
       await expect(pending).resolves.toBeNull();
       expect(open).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('synchronous list mirror', () => {
+    it('restores list tabs synchronously after the memory layer is cleared', async () => {
+      setBooklistCachePersistenceForTests(null);
+      localStorage.setItem('mybooks_host', hostA);
+      localStorage.setItem('mybooks_user_info', JSON.stringify({ id: 9, is_login: true }));
+
+      const covers = Array.from({ length: 6 }, (_, index) => makeCover(index + 1));
+      const booklist: MyBooksBooklist = {
+        ...makeBooklist(7),
+        cover_books: covers,
+        books: [makeCover(99)],
+      };
+      await writeBooklistListCache('mine', [booklist], 1);
+
+      clearBooklistMemoryCache();
+      const restored = peekBooklistListCache('mine');
+      expect(restored?.booklists[0]?.id).toBe(7);
+      expect(restored?.booklists[0]?.name).toBe('Booklist 7');
+      // The mirror keeps only the card-sized preview payload.
+      expect(restored?.booklists[0]?.cover_books).toHaveLength(4);
+      expect(restored?.booklists[0]?.books).toBeUndefined();
+
+      // Scoped to the signed-in account.
+      localStorage.setItem('mybooks_user_info', JSON.stringify({ id: 10, is_login: true }));
+      expect(peekBooklistListCache('mine')).toBeNull();
+    });
+
+    it('ignores and removes corrupt mirror entries instead of throwing', () => {
+      setBooklistCachePersistenceForTests(null);
+      const key = 'default|public|list:public';
+      const mirrorKey = `myreader:booklist-list-cache:v1:${key}`;
+      localStorage.setItem(mirrorKey, '{not json');
+
+      expect(peekBooklistListCache('public')).toBeNull();
+      expect(localStorage.getItem(mirrorKey)).toBeNull();
     });
   });
 });
