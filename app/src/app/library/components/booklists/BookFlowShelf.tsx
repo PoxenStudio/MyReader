@@ -1070,6 +1070,10 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
             transform-style: preserve-3d;
             -webkit-transform-style: preserve-3d;
             transition: opacity 220ms ease;
+            /* Side books sit at negative Z behind this full-stage plane.
+               Chromium hit-tests the z=0 transparent track above them, so
+               without this the stage itself receives side-book taps. */
+            pointer-events: none;
           }
           .bookflow-book {
             position: absolute;
@@ -1080,6 +1084,7 @@ const BookFlowShelf = forwardRef<BookFlowShelfHandle, BookFlowShelfProps>(
             transform-origin: center center;
             will-change: transform;
             backface-visibility: visible;
+            pointer-events: auto;
           }
           .bookflow-book-shadow {
             position: absolute;
