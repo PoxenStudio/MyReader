@@ -126,7 +126,7 @@ jobs:
               "os": "ubuntu-latest",
               "release": "android",
               "rust_target": "aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android",
-              "manual": true
+              "manual": false
             },
             {
               "os": "ubuntu-22.04",
@@ -134,7 +134,7 @@ jobs:
               "arch": "x86_64",
               "rust_target": "x86_64-unknown-linux-gnu",
               "args": "--bundles deb",
-              "manual": true
+              "manual": false
             },
             {
               "os": "ubuntu-22.04-arm",
@@ -158,14 +158,14 @@ jobs:
               "arch": "aarch64-only",
               "rust_target": "aarch64-apple-darwin",
               "args": "--target aarch64-apple-darwin",
-              "manual": true
+              "manual": false
             },
             {
               "os": "macos-latest",
               "release": "ios",
               "arch": "aarch64",
               "rust_target": "aarch64-apple-ios",
-              "manual": true
+              "manual": false
             },
             {
               "os": "windows-latest",
