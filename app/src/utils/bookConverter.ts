@@ -106,6 +106,23 @@ function buildDirectCoverUrl(host: string, path: string): string {
 }
 
 /**
+ * 将 MyBooks 返回的封面路径（img / thumb）解析为当前平台可直接渲染的 URL。
+ * Web 端走本地 /api/mybooks/cover 代理绕过跨域；Tauri 端直连 mybooks_host。
+ */
+export function resolveMyBooksCoverUrl(path: string | null | undefined): string | null {
+  if (!path) return null;
+  const trimmed = path.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+  const host = typeof window !== 'undefined' ? localStorage.getItem('mybooks_host') : null;
+  if (!host) return trimmed;
+  if (isTauriAppPlatform()) return buildDirectCoverUrl(host, trimmed);
+  const coverPath = buildCoverProxyPath(trimmed);
+  const separator = coverPath.includes('?') ? '&' : '?';
+  return `${coverPath}${separator}host=${encodeURIComponent(host)}`;
+}
+
+/**
  * 获取 MyBooks 书籍的最后阅读时间戳（毫秒），无效或缺失时返回 undefined
  */
 export function getCloudBookLastReadTime(cloudBook: MyBooksBook): number | undefined {

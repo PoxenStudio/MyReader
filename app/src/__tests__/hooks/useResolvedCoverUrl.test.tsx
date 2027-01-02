@@ -13,7 +13,7 @@ vi.mock('@/utils/coverObjectUrlCache', () => ({
   peekCachedCoverObjectUrl: () => undefined,
 }));
 
-import { useResolvedCoverUrl } from '@/hooks/useResolvedCoverUrl';
+import { useResolvedCoverUrl, useResolvedCoverUrlState } from '@/hooks/useResolvedCoverUrl';
 
 describe('useResolvedCoverUrl', () => {
   beforeEach(() => {
@@ -49,5 +49,35 @@ describe('useResolvedCoverUrl', () => {
       'Dune',
       '5',
     );
+  });
+
+  it('does not keep the previous resolved blob when the cover URL changes', async () => {
+    isRemoteCoverUrlMock.mockReturnValue(true);
+    fetchRemoteCoverObjectUrlMock.mockImplementation((url: string) => {
+      if (url.endsWith('one.jpg')) return Promise.resolve('blob:one');
+      return new Promise(() => {});
+    });
+
+    const { result, rerender } = renderHook(
+      ({ url }) => useResolvedCoverUrlState(url, 'Dune', '5'),
+      { initialProps: { url: 'http://mybooks.local/get/cover/one.jpg' } },
+    );
+    await waitFor(() => expect(result.current.url).toBe('blob:one'));
+
+    rerender({ url: 'http://mybooks.local/get/cover/two.jpg' });
+    expect(result.current.url).toBeNull();
+    expect(result.current.loading).toBe(true);
+  });
+
+  it('reports failed blobs so the cover can fall back to the placeholder', async () => {
+    isRemoteCoverUrlMock.mockReturnValue(true);
+    fetchRemoteCoverObjectUrlMock.mockRejectedValue(new Error('nope'));
+
+    const { result } = renderHook(() =>
+      useResolvedCoverUrlState('http://mybooks.local/get/cover/5.jpg', 'Dune', '5'),
+    );
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    expect(result.current.url).toBeNull();
+    expect(result.current.loading).toBe(false);
   });
 });

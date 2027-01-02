@@ -74,6 +74,43 @@ export interface MyBooksFolderNode {
   children: MyBooksFolderNode[];
 }
 
+export interface MyBooksBooklistCover {
+  book_id: number;
+  title: string;
+  img: string;
+  thumb: string;
+  href: string;
+}
+
+export interface MyBooksBooklistOwner {
+  id: number;
+  username: string;
+  avatar: string;
+}
+
+export interface MyBooksBooklist {
+  id: number;
+  name: string;
+  description: string;
+  color?: string | null;
+  is_public: boolean;
+  is_sticky?: boolean;
+  guest_read?: boolean;
+  view_count: number;
+  like_count: number;
+  book_count: number;
+  create_time?: string | null;
+  update_time?: string | null;
+  owner?: MyBooksBooklistOwner | null;
+  is_owner?: boolean;
+  liked_by_me?: boolean;
+  cover_books?: MyBooksBooklistCover[];
+  books?: MyBooksBooklistCover[];
+  books_total?: number;
+  page?: number;
+  page_size?: number;
+}
+
 export interface MyBooksUserInfo {
   id: number;
   username: string;
@@ -263,6 +300,8 @@ export interface MyBooksResponse<T = unknown> {
   total?: number;
   books?: MyBooksBook[];
   book?: MyBooksBook;
+  booklists?: MyBooksBooklist[];
+  booklist?: MyBooksBooklist;
   categories?: MyBooksMetaItem[];
   tags?: MyBooksMetaItem[];
   authors?: MyBooksMetaItem[];
@@ -1111,9 +1150,82 @@ export async function searchBooks(
  * 获取图书详情
  * @param id - 图书ID
  */
-export async function getBookDetail(id: number): Promise<MyBooksBook | null> {
-  const response = await fetchMyBooks<{ book: MyBooksBook }>(`/book/${id}`);
+export async function getBookDetail(
+  id: number,
+  options?: { track?: boolean; signal?: AbortSignal },
+): Promise<MyBooksBook | null> {
+  // MyBooks records a book visit on GET /book/{id} unless track=0. Prefetching
+  // metadata for a shelf should not pollute reading history, while opening a
+  // book keeps the server's default tracking.
+  const params = options?.track === false ? { track: 0 } : undefined;
+  const response = await fetchMyBooks<{ book: MyBooksBook }>(
+    `/book/${id}`,
+    params,
+    'GET',
+    null,
+    undefined,
+    undefined,
+    options?.signal,
+  );
   return response.data?.book || response.book || null;
+}
+
+/**
+ * 获取当前用户的书单列表
+ */
+export async function getMyBooklistsMine(): Promise<MyBooksBooklist[]> {
+  const response = await fetchMyBooks<{ booklists: MyBooksBooklist[] }>('/booklists/mine');
+  return response.booklists || [];
+}
+
+/**
+ * 获取公开书单（分页）
+ */
+export async function getMyBooklistsPublic(
+  page: number = 1,
+  pageSize: number = 20,
+): Promise<{ booklists: MyBooksBooklist[]; total: number }> {
+  const response = await fetchMyBooks<{
+    booklists: MyBooksBooklist[];
+    total?: number;
+  }>('/booklists/public', { page, page_size: pageSize });
+  const booklists = response.booklists || [];
+  return {
+    booklists,
+    total: response.total ?? booklists.length,
+  };
+}
+
+/**
+ * 获取当前用户点赞过的书单
+ */
+export async function getMyBooklistsLiked(): Promise<MyBooksBooklist[]> {
+  const response = await fetchMyBooks<{ booklists: MyBooksBooklist[] }>('/booklists/liked');
+  return response.booklists || [];
+}
+
+/**
+ * 获取书单详情（含一页书籍封面卡片）
+ */
+export async function getMyBooklistDetail(
+  booklistId: number,
+  page: number = 1,
+  pageSize: number = 60,
+  signal?: AbortSignal,
+): Promise<MyBooksBooklist | null> {
+  const response = await fetchMyBooks<{ booklist: MyBooksBooklist }>(
+    `/booklist/${booklistId}`,
+    {
+      page,
+      page_size: pageSize,
+    },
+    'GET',
+    null,
+    undefined,
+    undefined,
+    signal,
+  );
+  return response.booklist || null;
 }
 
 /**

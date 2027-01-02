@@ -22,6 +22,7 @@ vi.mock('@/context/EnvContext', () => ({
 let mockAuthStatus: 'logged_out' | 'logged_in' = 'logged_out';
 let mockConnectionStatus: 'unconfigured' | 'connected' = 'unconfigured';
 let mockFolderAllowed = false;
+let mockSidebarItems: string[] = [];
 
 vi.mock('@/context/AuthContext', () => ({
   useAuth: () => ({ status: mockAuthStatus }),
@@ -30,7 +31,7 @@ vi.mock('@/context/AuthContext', () => ({
 vi.mock('@/store/mybooksStatusStore', () => ({
   useMyBooksConnectionStatus: () => mockConnectionStatus,
   useMyBooksFolderAllowed: () => mockFolderAllowed,
-  useMyBooksSidebarItems: () => [],
+  useMyBooksSidebarItems: () => mockSidebarItems,
 }));
 
 vi.mock('@/components/user/UserSettingsDialog', () => ({
@@ -83,6 +84,7 @@ afterEach(() => {
   mockAuthStatus = 'logged_out';
   mockConnectionStatus = 'unconfigured';
   mockFolderAllowed = false;
+  mockSidebarItems = [];
 });
 
 describe('LibraryDrawer', () => {
@@ -163,6 +165,39 @@ describe('LibraryDrawer', () => {
 
     expect(screen.getByText('Reading Statistics').closest('a')?.getAttribute('href')).toBe(
       '/library?source=cloud&type=stats',
+    );
+  });
+
+  it('links the Booklists entry to the cloud booklists view', () => {
+    mockPathname = '/library';
+    mockAuthStatus = 'logged_in';
+    mockConnectionStatus = 'connected';
+    render(<LibraryDrawer isOpen onClose={vi.fn()} />);
+
+    expect(screen.getByText('Booklists').closest('a')?.getAttribute('href')).toBe(
+      '/library?source=cloud&type=booklists',
+    );
+  });
+
+  it('hides Booklists when the MyBooks sidebar whitelist excludes it', () => {
+    mockPathname = '/library';
+    mockAuthStatus = 'logged_in';
+    mockConnectionStatus = 'connected';
+    mockSidebarItems = ['tags'];
+    render(<LibraryDrawer isOpen onClose={vi.fn()} />);
+
+    expect(screen.queryByText('Booklists')).toBeNull();
+    expect(screen.getByText('Tags')).toBeTruthy();
+  });
+
+  it('keeps the public Booklists entry reachable while logged out if connected', () => {
+    mockPathname = '/library';
+    mockAuthStatus = 'logged_out';
+    mockConnectionStatus = 'connected';
+    render(<LibraryDrawer isOpen onClose={vi.fn()} />);
+
+    expect(screen.getByText('Booklists').closest('a')?.getAttribute('href')).toBe(
+      '/library?source=cloud&type=booklists',
     );
   });
 });

@@ -38,6 +38,7 @@ import {
   MdHeadphones,
   MdFolderCopy,
   MdBarChart,
+  MdViewList,
 } from 'react-icons/md';
 
 interface NavSubItem {
@@ -67,6 +68,7 @@ interface NavGroupItem {
 // Nav link type -> server SIDEBAR_ITEMS key; types not listed are always shown.
 const SIDEBAR_ITEM_KEYS: Record<string, string> = {
   audiobooks: 'audiobooks',
+  booklists: 'booklists',
   categories: 'categories',
   folder: 'folders',
   tag: 'tags',
@@ -241,6 +243,14 @@ const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
   ];
 
   const nav_links = [
+    {
+      icon: <MdViewList className='w-5 h-5' />,
+      href: '/library?source=cloud&type=booklists',
+      text: _('Booklists'),
+      color: 'text-teal-500',
+      source: 'cloud',
+      type: 'booklists',
+    },
     {
       icon: <MdHeadphones className='w-5 h-5' />,
       href: '/library?source=cloud&type=audiobooks',
@@ -516,7 +526,15 @@ const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
 
             {/* Navigation Links Section */}
             <div className='space-y-1 pb-4'>
-              {nav_links.map((link, idx) => renderNavLink(link, idx, !isCloudAvailable))}
+              {nav_links.map((link, idx) =>
+                renderNavLink(
+                  link,
+                  idx,
+                  // Public booklists are browsable without signing in; the view
+                  // itself drops the mine/liked tabs when logged out.
+                  link.type === 'booklists' ? connectionStatus !== 'connected' : !isCloudAvailable,
+                ),
+              )}
             </div>
           </ul>
         </div>

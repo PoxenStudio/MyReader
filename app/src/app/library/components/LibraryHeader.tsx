@@ -109,10 +109,13 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
   const [searchCategory, setSearchCategory] = useState<SearchCategory>(
     () => (searchParams?.get('cat') as SearchCategory) || 'local',
   );
-  // The statistics view reuses the library chrome but has no book list, so
-  // the search box/import/select controls would only point at the wrong view.
-  const isStatsView =
-    (searchParams?.get('source') || 'local') === 'cloud' && searchParams?.get('type') === 'stats';
+  // The statistics and booklists views reuse the library chrome but have no
+  // book list of their own, so the search box/import/select controls would
+  // only point at the wrong view.
+  const cloudType = searchParams?.get('type');
+  const isCustomCloudView =
+    (searchParams?.get('source') || 'local') === 'cloud' &&
+    (cloudType === 'stats' || cloudType === 'booklists');
   const [userInfo, setUserInfo] = useState<MyBooksUserInfo | null>(null);
   const [showUserSettings, setShowUserSettings] = useState(false);
   const [showMobileSearch, setShowMobileSearch] = useState(false);
@@ -352,13 +355,13 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
             )}
           </button>
 
-          {isMobile && (!showMobileSearch || isStatsView) && (
+          {isMobile && (!showMobileSearch || isCustomCloudView) && (
             <span className='bg-base-300/50 max-w-full truncate rounded-full px-3 py-1 text-sm font-medium'>
               {currentBookshelfTitle}
             </span>
           )}
 
-          {!isMobile && !isStatsView && (
+          {!isMobile && !isCustomCloudView && (
             <>
               <div className='relative flex h-9 w-full items-center sm:h-7'>
                 <Dropdown
@@ -473,7 +476,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
           </div>
         ) : (
           <div className='flex h-full items-center gap-x-2 sm:gap-x-4'>
-            {isMobile && !isStatsView && (
+            {isMobile && !isCustomCloudView && (
               <button
                 onClick={() => {
                   const next = !showMobileSearch;
@@ -580,7 +583,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
           </div>
         )}
       </div>
-      {isMobile && !isStatsView && showMobileSearch && (
+      {isMobile && !isCustomCloudView && showMobileSearch && (
         <div className='exclude-title-bar-mousedown relative flex w-full items-center px-2 pb-2 sm:px-4'>
           <div className='relative flex h-9 w-full items-center'>
             <Dropdown
